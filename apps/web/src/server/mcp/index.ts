@@ -8,6 +8,7 @@ import { db, getAuth, idIssuer, mcpResource } from "../auth";
 import { findAgentByKey, isAgentKey } from "../auth/agents";
 import { MCP_SCOPE } from "../auth/config";
 import { hasConsent } from "../auth/grants";
+import { readText } from "../body";
 import { type UploadAsker, uploadAddress } from "../files";
 import { findMembership, listWorkspaces, workspaceStub } from "../workspaces";
 import {
@@ -28,6 +29,7 @@ import {
 } from "./tools";
 
 const MCP_PATH = "/mcp";
+const MACHINE_REQUEST_BYTES = 1024 * 1024;
 
 export function isMcpRequest(url: URL): boolean {
 	return url.pathname === MCP_PATH;
@@ -122,31 +124,48 @@ function protect(resource: string) {
 		});
 	};
 
-	const serveMachine = async (request: Request, token: string, claims: JWTPayload) => {
-		const clientId = typeof claims.client_id === "string" ? claims.client_id : claims.sub;
-		if (typeof clientId !== "string") return invalidMachineToken();
+	const serveMachine = async (
+		request: Request,
+		token: string,
+		{ clientId, expiresAt }: { clientId: string; expiresAt: number },
+	) => {
 		const rows = await machineWorkspaces(db, clientId);
 		if (rows.length === 0) return invalidMachineToken();
-		const write = await writeToolCall(request);
-		if (write) {
-			return Response.json(
-				{
-					jsonrpc: "2.0",
-					error: {
-						code: -32001,
-						message: `The ${MACHINE_READ_SCOPE} scope does not allow ${write.name}; ask for a write scope`,
+		let mcpRequest = request;
+		if (request.method === "POST") {
+			const raw = await readText(request, MACHINE_REQUEST_BYTES);
+			if (raw === null) {
+				return Response.json(
+					{
+						jsonrpc: "2.0",
+						error: { code: -32000, message: "Machine MCP request is too large" },
+						id: null,
 					},
-					id: write.id,
-				},
-				{ status: 403 },
-			);
+					{ status: 413 },
+				);
+			}
+			const write = writeToolCall(raw);
+			if (write) {
+				return Response.json(
+					{
+						jsonrpc: "2.0",
+						error: {
+							code: -32001,
+							message: `The ${MACHINE_READ_SCOPE} scope does not allow ${write.name}; ask for a write scope`,
+						},
+						id: write.id,
+					},
+					{ status: 403 },
+				);
+			}
+			mcpRequest = new Request(request, { body: raw });
 		}
-		return mcpHandler.fetch(request, {
+		return mcpHandler.fetch(mcpRequest, {
 			authInfo: {
 				token,
 				clientId,
 				scopes: [MACHINE_READ_SCOPE],
-				expiresAt: claims.exp,
+				expiresAt,
 				resource: new URL(resource),
 				extra: { machineClientId: clientId, machineRows: JSON.stringify(rows) },
 			},
@@ -290,11 +309,10 @@ function invalidMachineToken(): Response {
 }
 
 /** Finds a direct write call in a POST's JSON-RPC body, so it can answer 403 before dispatch. */
-async function writeToolCall(request: Request): Promise<{ name: string; id: unknown } | null> {
-	if (request.method !== "POST") return null;
+function writeToolCall(raw: string): { name: string; id: unknown } | null {
 	let body: unknown;
 	try {
-		body = JSON.parse(await request.clone().text());
+		body = JSON.parse(raw);
 	} catch {
 		return null;
 	}
@@ -350,7 +368,7 @@ function machineAccessFor(clientId: string, rows: MachineWorkspace[], origin: st
 				uploadAddress: async () => forbidden(),
 				openPanel: async () => forbidden(),
 				submitPosition: async () => forbidden(),
-				getPanel: (input) => stub.getPanel(profile, input),
+				getPanel: async () => forbidden(),
 				mutate: async () => forbidden(),
 			};
 			return access;

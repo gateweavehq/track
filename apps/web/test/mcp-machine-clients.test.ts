@@ -67,7 +67,7 @@ async function machineToken(
 	}: { scope?: string; aud?: string; iss?: string } = {},
 ) {
 	return new SignJWT({ scope, client_id: clientId, azp: clientId })
-		.setProtectedHeader({ alg: "RS256", kid: "machine-test" })
+		.setProtectedHeader({ alg: "RS256", kid: "machine-test", typ: "at+jwt" })
 		.setSubject(clientId)
 		.setIssuer(iss)
 		.setAudience(aud)

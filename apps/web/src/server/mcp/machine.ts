@@ -40,16 +40,30 @@ export async function verifyMachineToken(
 	token: string,
 	issuer: string,
 	audience: string,
-): Promise<JWTPayload | null> {
+): Promise<{ clientId: string; expiresAt: number } | null> {
 	let payload: JWTPayload;
 	try {
-		({ payload } = await jwtVerify(token, keysFor(issuer), { issuer, audience }));
+		({ payload } = await jwtVerify(token, keysFor(issuer), {
+			issuer,
+			audience,
+			typ: "at+jwt",
+			requiredClaims: ["exp", "sub", "client_id"],
+		}));
 	} catch {
 		return null;
 	}
+	// ID sets the subject to the client id for this grant and issues a single-audience token.
+	if (
+		typeof payload.client_id !== "string" ||
+		payload.sub !== payload.client_id ||
+		typeof payload.exp !== "number" ||
+		(Array.isArray(payload.aud) && payload.aud.length !== 1)
+	)
+		return null;
+
 	const scopes = typeof payload.scope === "string" ? payload.scope.split(" ") : [];
 	if (!scopes.includes(MACHINE_READ_SCOPE)) throw new MissingReadScope();
-	return payload;
+	return { clientId: payload.client_id, expiresAt: payload.exp };
 }
 
 /** The workspaces whose admins have allowed one ID client id. */
