@@ -64,16 +64,17 @@ async function machineToken(
 		scope = "track:read",
 		aud = audience,
 		iss = issuer,
-	}: { scope?: string; aud?: string; iss?: string } = {},
+		expiring = true,
+	}: { scope?: string; aud?: string | string[]; iss?: string; expiring?: boolean } = {},
 ) {
-	return new SignJWT({ scope, client_id: clientId, azp: clientId })
+	const jwt = new SignJWT({ scope, client_id: clientId, azp: clientId })
 		.setProtectedHeader({ alg: "RS256", kid: "machine-test", typ: "at+jwt" })
 		.setSubject(clientId)
 		.setIssuer(iss)
 		.setAudience(aud)
-		.setIssuedAt()
-		.setExpirationTime("10m")
-		.sign(privateKey);
+		.setIssuedAt();
+	if (expiring) jwt.setExpirationTime("10m");
+	return jwt.sign(privateKey);
 }
 
 async function connect(token: string) {
@@ -122,7 +123,8 @@ describe("ID machine clients on MCP", () => {
 			expect.objectContaining({ clientId, addedBy: expect.any(String) }),
 		]);
 
-		const client = await connect(await machineToken(clientId));
+		const token = await machineToken(clientId);
+		const client = await connect(token);
 		const tools = await client.listTools();
 		const workspace = await client.callTool({
 			name: "get_workspace",
@@ -142,9 +144,16 @@ describe("ID machine clients on MCP", () => {
 			members: [{ email: "machine-owner@example.com", role: "owner" }],
 		});
 
-		const write = await writeCall(await machineToken(clientId));
+		const write = await writeCall(token);
 		expect(write.status).toBe(403);
 		expect(await write.text()).toContain("track:read");
+
+		const oversized = await track.fetch(`${origin}/mcp`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+			body: JSON.stringify({ note: "x".repeat(1024 * 1024) }),
+		});
+		expect(oversized.status).toBe(413);
 	});
 
 	it("refuses clients nobody added, removed clients, wrong audiences and missing read scope", async () => {
@@ -170,6 +179,12 @@ describe("ID machine clients on MCP", () => {
 			await machineToken(clientId, { aud: "https://track.test/elsewhere" }),
 		);
 		expect(wrongAudience.status).toBe(401);
+		const moreThanOneAudience = await writeCall(
+			await machineToken(clientId, { aud: [audience, "https://track.test/elsewhere"] }),
+		);
+		expect(moreThanOneAudience.status).toBe(401);
+		const noExpiry = await writeCall(await machineToken(clientId, { expiring: false }));
+		expect(noExpiry.status).toBe(401);
 		const noScope = await writeCall(await machineToken(clientId, { scope: "other" }));
 		expect(noScope.status).toBe(403);
 		expect(await noScope.text()).toContain("track:read");
