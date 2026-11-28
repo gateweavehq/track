@@ -19,5 +19,13 @@ function AgentsPage() {
 			<Notice title="Agents unavailable">You are no longer a member of this workspace.</Notice>
 		);
 	}
-	return <AgentsSettings admin={data.admin} agents={data.agents} mcpUrl={data.mcpUrl} />;
+	return (
+		<AgentsSettings
+			admin={data.admin}
+			agents={data.agents}
+			machineClients={data.machineClients}
+			machineReaders={data.machineReaders}
+			mcpUrl={data.mcpUrl}
+		/>
+	);
 }

@@ -292,6 +292,11 @@ const SERVED = [
 	"POST /agents/revoke-key",
 	"POST /agents/update",
 
+	// Machine clients of Gateweave ID that may read a workspace over MCP. Admins only.
+	"GET /machine-clients/list",
+	"POST /machine-clients/add",
+	"POST /machine-clients/remove",
+
 	// What the one who runs the server decides. Each is a 404 to anyone else, and changes want a fresh session.
 	"GET /deployment/get",
 	"POST /deployment/allow/add",

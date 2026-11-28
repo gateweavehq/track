@@ -787,6 +787,17 @@ large file's bytes.
 The panel tools are `open_panel`, `submit_position` and `get_panel`. Their visibility rules and
 reveal timing are described in [Panels](#panels).
 
+**Machine readers.** When `ID_ISSUER` names a Gateweave ID issuer, `/mcp` also accepts a
+client-credentials token that ID signed for a machine client. The gateway checks it against ID's public
+JWKS, the exact issuer and this `/mcp` audience, and wants its `track:read` scope. The token's
+public client id must be in the workspace's `machine_client` rows, which its admins manage under
+Settings, Agents ("Machine readers"); no row is the same invalid-token answer as a bad signature,
+and removing the row ends access even before the token expires. One client id can be added to more
+than one workspace. The caller has no member row: it gets only the read tools that do not need one,
+and direct calls to write tools are refused with `403` naming `track:read` before dispatch.
+`get_panel` is left out because reading a panel upserts the caller as a member. OAuth tokens and
+agent keys are unchanged.
+
 Tokens must name one canonical URL, so the endpoint, and the authorization server, exist only
 when `BETTER_AUTH_URL` pins the base URL. Without it `/mcp` answers `404`.
 

@@ -27,6 +27,7 @@ import {
 } from "./deployment";
 import { EndedSessions } from "./ended-sessions";
 import { findConsentId } from "./grants";
+import { machineClients } from "./machine-clients";
 import { type OidcProvider, oidcDatabaseHooks, oidcSignIn } from "./oidc-sign-in";
 import { passwordTries, tellOfSpentTries } from "./password-tries";
 import { sessionOf } from "./session-of";
@@ -475,6 +476,7 @@ export function createAuth(config: AuthConfig) {
 				onMembershipChange: membershipChanged,
 				onAudit: config.onAudit,
 			}),
+			machineClients({ db: config.db }),
 			deploymentPlugin({ db: config.db, providerName: config.oidc?.name }),
 			deleteAccount({
 				db: config.db,

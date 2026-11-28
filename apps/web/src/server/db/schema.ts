@@ -180,6 +180,26 @@ export const workspaceDeletion = sqliteTable(
 	(table) => [index("workspaceDeletion_lastTriedAt_idx").on(table.lastTriedAt, table.deletedAt)],
 );
 
+/**
+ * ID machine clients a workspace's admins allow to read it over MCP. The client id is the OIDC
+ * client's public id, never a secret; removing the row ends access even while a token lives.
+ */
+export const machineClient = sqliteTable(
+	"machine_client",
+	{
+		organizationId: text("organization_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		clientId: text("client_id").notNull(),
+		addedBy: text("added_by").notNull(),
+		createdAt: integer("created_at").notNull(),
+	},
+	(table) => [
+		primaryKey({ columns: [table.organizationId, table.clientId] }),
+		index("machineClient_clientId_idx").on(table.clientId),
+	],
+);
+
 /** A bearer key admits events to exactly one source. Only the hash and a short display prefix survive. */
 export const sourceKey = sqliteTable(
 	"source_key",

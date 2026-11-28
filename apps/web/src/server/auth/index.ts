@@ -26,6 +26,9 @@ const baseURL = env.BETTER_AUTH_URL || undefined;
  */
 export const mcpResource = baseURL ? new URL("/mcp", baseURL).href : undefined;
 
+/** Gateweave ID's issuer. Machine tokens are off while unset. */
+export const idIssuer = env.ID_ISSUER || undefined;
+
 /** The app's origin: the pinned base URL's, or else the request's. */
 export function appOrigin(request: Request): string {
 	return new URL(baseURL ?? request.url).origin;

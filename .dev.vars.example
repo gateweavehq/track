@@ -28,6 +28,9 @@ BETTER_AUTH_SECRET=
 # (http://localhost:4710/mcp). Leave it out to accept any host, for example from your phone.
 # BETTER_AUTH_URL=
 
+# Optional: Gateweave ID's issuer, which turns on read-only machine clients over MCP.
+# ID_ISSUER=
+
 # Optional: turns on email (invitations, password reset), such as "Gateweave Track <track@example.com>".
 # In local dev nothing is sent: each email is printed in the terminal and saved to a file.
 # EMAIL_FROM=

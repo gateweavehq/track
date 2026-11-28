@@ -25,7 +25,13 @@ import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { ConfirmDialog } from "#/components/workspace/confirm-dialog";
 import { useWorkspace } from "#/components/workspace/context";
-import type { AgentInfo, AgentKeyInfo } from "#/lib/agents";
+import {
+	type AgentInfo,
+	type AgentKeyInfo,
+	addWorkspaceMachineClient,
+	type MachineClientInfo,
+	removeWorkspaceMachineClient,
+} from "#/lib/agents";
 import { authClient } from "#/lib/auth-client";
 import { formatDateTime, formatRelative, formatShortDate } from "#/lib/dates";
 import { send } from "#/lib/mutations";
@@ -40,10 +46,15 @@ interface NewKey {
 export function AgentsSettings({
 	admin,
 	agents,
+	machineClients,
+	machineReaders,
 	mcpUrl,
 }: {
 	admin: boolean;
 	agents: AgentInfo[];
+	machineClients: MachineClientInfo[];
+	/** Whether this deployment accepts ID machine tokens. */
+	machineReaders: boolean;
 	/** Where agents connect, or null when this server has MCP turned off. */
 	mcpUrl: string | null;
 }) {
@@ -83,6 +94,7 @@ export function AgentsSettings({
 						))}
 					</ul>
 				))}
+			{admin && <MachineClients enabled={machineReaders} machineClients={machineClients} />}
 		</section>
 	);
 }
@@ -492,5 +504,104 @@ function RenameAgentDialog({ agent, onClose }: { agent: AgentInfo; onClose: () =
 				</form>
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+function MachineClients({
+	enabled,
+	machineClients,
+}: {
+	enabled: boolean;
+	machineClients: MachineClientInfo[];
+}) {
+	const { id: organizationId } = useWorkspace();
+	const router = useRouter();
+	const [clientId, setClientId] = useState("");
+	const [pending, setPending] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+
+	async function add(event: FormEvent) {
+		event.preventDefault();
+		setPending(true);
+		setError(null);
+		try {
+			await addWorkspaceMachineClient({
+				data: { organizationId, clientId: clientId.trim() },
+			});
+			setClientId("");
+			await router.invalidate();
+		} catch {
+			setError("Could not add the machine client");
+		} finally {
+			setPending(false);
+		}
+	}
+
+	async function remove(id: string) {
+		try {
+			await removeWorkspaceMachineClient({ data: { organizationId, clientId: id } });
+			toast.success("Machine client removed");
+			await router.invalidate();
+		} catch {
+			toast.error("Could not remove the machine client");
+		}
+	}
+
+	return (
+		<section className="space-y-3 rounded-lg border p-4" aria-labelledby="machine-clients-heading">
+			<div className="space-y-1">
+				<h3 id="machine-clients-heading" className="text-sm font-semibold">
+					Machine readers
+				</h3>
+				<p className="text-sm text-muted-foreground">
+					A machine client of Gateweave ID with the{" "}
+					<code className="font-mono text-xs">track:read</code> scope can read this workspace over
+					MCP while its public client id is listed here. It cannot write.
+				</p>
+			</div>
+			{!enabled && (
+				<p className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
+					Machine readers are off on this server. Set{" "}
+					<code className="font-mono text-xs">ID_ISSUER</code> and{" "}
+					<code className="font-mono text-xs">BETTER_AUTH_URL</code> to turn them on.
+				</p>
+			)}
+			<form onSubmit={add} className="flex flex-col gap-2 sm:flex-row">
+				<Input
+					value={clientId}
+					onChange={(event) => setClientId(event.target.value)}
+					placeholder="ID client id"
+					aria-label="ID client id"
+					maxLength={100}
+					required
+					disabled={!enabled}
+					className="font-mono text-xs sm:flex-1"
+				/>
+				<Button type="submit" variant="outline" disabled={!enabled || pending || !clientId.trim()}>
+					<Plus />
+					Add client
+				</Button>
+			</form>
+			{error && (
+				<p role="alert" className="text-sm text-destructive">
+					{error}
+				</p>
+			)}
+			{machineClients.length > 0 && (
+				<ul className="divide-y rounded-md border">
+					{machineClients.map((client) => (
+						<li key={client.clientId} className="flex flex-wrap items-center gap-3 px-3 py-2">
+							<code className="min-w-0 flex-1 break-all font-mono text-xs">{client.clientId}</code>
+							<span className="text-xs text-muted-foreground">
+								Added {formatShortDate(client.createdAt)}
+							</span>
+							<Button variant="ghost" size="sm" onClick={() => remove(client.clientId)}>
+								Remove
+							</Button>
+						</li>
+					))}
+				</ul>
+			)}
+		</section>
 	);
 }

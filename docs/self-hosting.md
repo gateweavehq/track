@@ -134,6 +134,7 @@ updating. A site key missing there means the request forms were not open.
 | ----------------------------- | ----------------------------------------------------------------------------- |
 | `BETTER_AUTH_SECRET`          | Signs sessions. Required.                                                     |
 | `BETTER_AUTH_URL`             | The address people use, such as `https://track.example.com`. Turns on MCP.    |
+| `ID_ISSUER`                   | Gateweave ID's issuer. Turns on machine readers, with `BETTER_AUTH_URL`.      |
 | `GITHUB_CLIENT_ID`            | Turns on "Sign in with GitHub", with `GITHUB_CLIENT_SECRET`.                  |
 | `GITHUB_CLIENT_SECRET`        | The client secret of the same GitHub OAuth app.                               |
 | `OIDC_ISSUER`                 | Turns on an OpenID Connect provider, with the two below. See below.           |
@@ -215,6 +216,13 @@ Agents then connect to `https://track.example.com/mcp`.
 An agent that works on its own, such as one that triages new issues, gets a member of its own
 instead: an admin creates it under Settings, Agents, and gives its MCP client the key shown there,
 as `Authorization: Bearer <key>`. It needs nothing else to be set up.
+
+A machine client of Gateweave ID can read a workspace without becoming a member. Set `ID_ISSUER`
+to the ID deployment's issuer, such as `https://id.example.com`, and add the client's public id
+under Settings, Agents, "Machine readers". Its client-credentials token must name the `/mcp`
+address as its audience and carry `track:read`; it sees only read tools, a write is refused with
+`403`, and removing the id ends access at once, even while a token is still valid. Without
+`ID_ISSUER`, machine tokens are off.
 
 ### Webhooks
 

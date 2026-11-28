@@ -59,6 +59,8 @@ import { suggestKey } from "#/lib/teams";
 export interface TrackAccess {
 	/** The app's origin, for links back to issues. */
 	origin: string;
+	/** Present when the caller may read only; write tools are not listed or called. */
+	readOnly?: { scope: string };
 	workspaces(): Promise<{ slug: string; name: string; role: Member["role"] }[]>;
 	/** A workspace the user belongs to; null for any other slug. */
 	workspace(slug: string): Promise<WorkspaceAccess | null>;
@@ -359,9 +361,49 @@ function strictInput<Shape extends Record<string, z.ZodType>>(name: string, shap
 	});
 }
 
+// `get_panel` is not here: its read path upserts the caller as a workspace member, and a
+// machine client is deliberately not one.
+const READ_TOOL_NAMES = new Set([
+	"list_workspaces",
+	"get_workspace",
+	"search_issues",
+	"get_issue",
+	"list_project_updates",
+	"get_insights",
+]);
+
+/** Every registered write tool. The machine-token gateway names these in its 403 before dispatch. */
+export const WRITE_TOOL_NAMES = new Set([
+	"create_issue",
+	"update_issue",
+	"link_issues",
+	"unlink_issues",
+	"triage_request",
+	"open_panel",
+	"submit_position",
+	"add_comment",
+	"attach_file",
+	"update_comment",
+	"create_label",
+	"create_team",
+	"create_project",
+	"update_project",
+	"post_project_update",
+]);
+
 /** Builds the MCP server for one request. */
 export function createTrackServer(access: TrackAccess): McpServer {
 	const server = new McpServer({ name: "gateweave-track", version: "1.0.0" });
+	if (access.readOnly) {
+		// Registration is the one place tools/list and tools/call both consult, so a write that
+		// never registers cannot be reached either way. The gateway answers direct write calls
+		// before this server sees them, with the scope they lack.
+		const registerTool = server.registerTool.bind(server);
+		server.registerTool = ((name: never, config: never, handler: never) => {
+			if (!READ_TOOL_NAMES.has(name)) return undefined;
+			return registerTool(name, config, handler);
+		}) as typeof server.registerTool;
+	}
 
 	server.registerTool(
 		"list_workspaces",

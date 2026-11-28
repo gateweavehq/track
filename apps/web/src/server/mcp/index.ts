@@ -4,14 +4,28 @@ import type { IssueQuery } from "@gateweave/track-sync-server";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { createDpopReplayStore } from "better-auth/oauth2";
 import type { JWTPayload } from "jose";
-import { db, getAuth, mcpResource } from "../auth";
+import { db, getAuth, idIssuer, mcpResource } from "../auth";
 import { findAgentByKey, isAgentKey } from "../auth/agents";
 import { MCP_SCOPE } from "../auth/config";
 import { hasConsent } from "../auth/grants";
 import { type UploadAsker, uploadAddress } from "../files";
 import { findMembership, listWorkspaces, workspaceStub } from "../workspaces";
+import {
+	MACHINE_READ_SCOPE,
+	type MachineWorkspace,
+	MissingReadScope,
+	machineRowsSchema,
+	machineWorkspaces,
+	saysMachineIssuer,
+	verifyMachineToken,
+} from "./machine";
 import { protectResource } from "./protect";
-import { createTrackServer, type TrackAccess, type WorkspaceAccess } from "./tools";
+import {
+	createTrackServer,
+	type TrackAccess,
+	type WorkspaceAccess,
+	WRITE_TOOL_NAMES,
+} from "./tools";
 
 const MCP_PATH = "/mcp";
 
@@ -38,7 +52,17 @@ const protectedHandler = mcpResource ? protect(mcpResource) : null;
 
 function protect(resource: string) {
 	const origin = new URL(resource).origin;
-	const mcpHandler = createMcpHandler(({ authInfo }) => {
+	const mcpHandler = createMcpHandler(async ({ authInfo }) => {
+		const machineClientId = authInfo?.extra?.machineClientId;
+		if (typeof machineClientId === "string") {
+			const rows = machineRowsSchema.parse(
+				JSON.parse(
+					typeof authInfo?.extra?.machineRows === "string" ? authInfo.extra.machineRows : "[]",
+				),
+			);
+			if (rows.length === 0) throw new Error("Machine client is not allowed in any workspace");
+			return createTrackServer(machineAccessFor(machineClientId, rows, origin));
+		}
 		const userId = authInfo?.extra?.userId;
 		// protectResource only lets verified tokens through, and they always carry both, as do
 		// agent keys once found.
@@ -98,6 +122,37 @@ function protect(resource: string) {
 		});
 	};
 
+	const serveMachine = async (request: Request, token: string, claims: JWTPayload) => {
+		const clientId = typeof claims.client_id === "string" ? claims.client_id : claims.sub;
+		if (typeof clientId !== "string") return invalidMachineToken();
+		const rows = await machineWorkspaces(db, clientId);
+		if (rows.length === 0) return invalidMachineToken();
+		const write = await writeToolCall(request);
+		if (write) {
+			return Response.json(
+				{
+					jsonrpc: "2.0",
+					error: {
+						code: -32001,
+						message: `The ${MACHINE_READ_SCOPE} scope does not allow ${write.name}; ask for a write scope`,
+					},
+					id: write.id,
+				},
+				{ status: 403 },
+			);
+		}
+		return mcpHandler.fetch(request, {
+			authInfo: {
+				token,
+				clientId,
+				scopes: [MACHINE_READ_SCOPE],
+				expiresAt: claims.exp,
+				resource: new URL(resource),
+				extra: { machineClientId: clientId, machineRows: JSON.stringify(rows) },
+			},
+		});
+	};
+
 	const serve = (request: Request, claims: JWTPayload) => {
 		const clientId = typeof claims.azp === "string" ? claims.azp : claims.client_id;
 		return mcpHandler.fetch(request, {
@@ -118,6 +173,25 @@ function protect(resource: string) {
 	return async (request: Request) => {
 		const key = bearerToken(request);
 		if (key && isAgentKey(key)) return serveAgent(request, key);
+		if (key && idIssuer && saysMachineIssuer(key, idIssuer)) {
+			try {
+				const claims = await verifyMachineToken(key, idIssuer, resource);
+				if (!claims) return invalidMachineToken();
+				return serveMachine(request, key, claims);
+			} catch (error) {
+				if (error instanceof MissingReadScope) {
+					return Response.json(
+						{
+							jsonrpc: "2.0",
+							error: { code: -32001, message: error.message },
+							id: null,
+						},
+						{ status: 403 },
+					);
+				}
+				throw error;
+			}
+		}
 		if (!handler) {
 			const { baseURL, internalAdapter } = await getAuth().$context;
 			handler = protectResource(
@@ -197,6 +271,87 @@ function accessFor(
 				getPanel: (input) => stub.getPanel(membership.profile, input),
 				mutate: (mutation: MutationInput) =>
 					stub.mutate(membership.profile, clientId, uuidv7(), mutation),
+			};
+			return access;
+		},
+	};
+}
+
+function invalidMachineToken(): Response {
+	return Response.json(
+		{ jsonrpc: "2.0", error: { code: -32000, message: "Invalid machine token" }, id: null },
+		{
+			status: 401,
+			headers: {
+				"WWW-Authenticate": `Bearer error="invalid_token", error_description="The machine token was refused"`,
+			},
+		},
+	);
+}
+
+/** Finds a direct write call in a POST's JSON-RPC body, so it can answer 403 before dispatch. */
+async function writeToolCall(request: Request): Promise<{ name: string; id: unknown } | null> {
+	if (request.method !== "POST") return null;
+	let body: unknown;
+	try {
+		body = JSON.parse(await request.clone().text());
+	} catch {
+		return null;
+	}
+	const messages = Array.isArray(body) ? body : [body];
+	for (const message of messages) {
+		if (typeof message !== "object" || message === null) continue;
+		const call = message as { method?: unknown; params?: unknown; id?: unknown };
+		if (call.method !== "tools/call" || typeof call.params !== "object" || call.params === null) {
+			continue;
+		}
+		const name = (call.params as { name?: unknown }).name;
+		if (typeof name === "string" && WRITE_TOOL_NAMES.has(name))
+			return { name, id: call.id ?? null };
+	}
+	return null;
+}
+
+/** What an ID machine client reaches: exactly the workspaces whose admins added its id. */
+function machineAccessFor(clientId: string, rows: MachineWorkspace[], origin: string): TrackAccess {
+	const profile = {
+		id: `machine:${clientId}`.slice(0, 64),
+		name: `Machine client ${clientId}`,
+		email: "machine-client@machine.invalid",
+		image: null,
+		role: "agent" as const,
+	};
+	const forbidden = () => {
+		throw new Error(`The ${MACHINE_READ_SCOPE} scope does not allow writes`);
+	};
+	return {
+		origin,
+		readOnly: { scope: MACHINE_READ_SCOPE },
+		workspaces: async () => rows.map(({ slug, name }) => ({ slug, name, role: "agent" as const })),
+		async workspace(slug) {
+			const row = rows.find((workspace) => workspace.slug === slug);
+			if (!row) return null;
+			const stub = workspaceStub({ workspaceId: row.workspaceId, jurisdiction: row.jurisdiction });
+			const access: WorkspaceAccess = {
+				slug,
+				me: profile,
+				directory: () => stub.directory(),
+				issues: (query: IssueQuery) => stub.issues(query),
+				issuePage: (query, version) => stub.issuePage(query, version),
+				issue: (id) => stub.issue(id),
+				issueByKey: (teamKey, number) => stub.issueByKey(teamKey, number),
+				comments: (issueId) => stub.comments(issueId),
+				insightSource: (scope) => stub.insightSource(scope),
+				projectUpdates: (projectId) => stub.projectUpdates(projectId),
+				proposals: (issueId) => stub.proposals(issueId),
+				relations: (issueId) => stub.relations(issueId),
+				pullRequests: (issueId) => stub.pullRequests(issueId),
+				lastSortOrder: () => stub.lastSortOrder(),
+				uploadAddress: async () => forbidden(),
+				openPanel: async () => forbidden(),
+				submitPosition: async () => forbidden(),
+				getPanel: (input) => stub.getPanel(profile, input),
+				mutate: async () => forbidden(),
 			};
 			return access;
 		},
