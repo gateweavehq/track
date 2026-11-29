@@ -168,8 +168,14 @@ describe("rules", () => {
 		expect(await issue("i-1")).toMatchObject({ assigneeId: coder.id, priority: 1 });
 	});
 
-	it("comments with the template filled in", async () => {
-		const { as, ok, createIssue, snapshot } = await setup();
+	it.each([
+		{ title: "Issue i-1", body: "ENG-1: Issue i-1 was filed by Alice" },
+		{
+			title: "Budget $$ for {{actor}}",
+			body: "ENG-1: Budget $$ for {{actor}} was filed by Alice",
+		},
+	])("fills the comment template for a title of $title", async ({ title, body }) => {
+		const { ok, createIssue, snapshot } = await setup();
 		await ok(owner, {
 			name: "rule.create",
 			args: {
@@ -180,11 +186,11 @@ describe("rules", () => {
 				actions: [{ kind: "comment", body: "{{key}}: {{title}} was filed by {{actor}}" }],
 			},
 		});
-		await createIssue("i-1");
+		await createIssue("i-1", { title });
 		const comments = (await snapshot()).comments.filter((row) => row.issueId === "i-1");
 		expect(comments).toHaveLength(1);
 		expect(comments[0]).toMatchObject({
-			body: "ENG-1: Issue i-1 was filed by Alice",
+			body,
 			authorId: ruleActorId("rule-1"),
 		});
 	});

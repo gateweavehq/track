@@ -247,10 +247,9 @@ export function fillCommentTemplate(
 	teamKey: string,
 	actorName: string,
 ): string {
-	return body
-		.replaceAll("{{key}}", `${teamKey}-${issue.number}`)
-		.replaceAll("{{title}}", issue.title)
-		.replaceAll("{{actor}}", actorName);
+	const values = { key: `${teamKey}-${issue.number}`, title: issue.title, actor: actorName };
+	// Titles and names are text, even when they contain template marks or dollar signs.
+	return body.replace(/\{\{(key|title|actor)\}\}/g, (_, name: keyof typeof values) => values[name]);
 }
 
 /**
