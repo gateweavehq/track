@@ -107,6 +107,56 @@ test("workspace recipes triage issues and prioritize labelled bugs", async ({ pa
 	await expect(syncBadge(page)).toHaveText("Live");
 });
 
+test("a deleted label must be replaced before a rule is saved", async ({ page }) => {
+	const { slug } = await startWorkspace(page);
+	const createLabel = async (name: string) => {
+		await page.goto(`/${slug}/settings/labels`);
+		await page.getByRole("button", { name: "Create label" }).click();
+		const dialog = page.getByRole("dialog", { name: "Create label" });
+		await dialog.getByLabel("Name").fill(name);
+		await dialog.getByRole("button", { name: "Create label" }).click();
+		await expect(dialog).toBeHidden();
+		await expect(syncBadge(page)).toHaveText("Live");
+	};
+	await createLabel("Old");
+	await createLabel("New");
+
+	const rules = `/${slug}/settings/rules`;
+	await page.goto(rules);
+	await page.getByRole("button", { name: "Create rule", exact: true }).click();
+	const create = page.getByRole("dialog", { name: "Create a rule" });
+	await create.getByLabel("Name").fill("Label new issues");
+	await create.getByRole("combobox", { name: "Action to add" }).selectOption("addLabel");
+	await create.getByRole("button", { name: "Add action" }).click();
+	await create.getByRole("combobox", { name: "Label" }).selectOption({ label: "Old" });
+	await create.getByRole("button", { name: "Create rule" }).click();
+	await expect(create).toBeHidden();
+	await expect(syncBadge(page)).toHaveText("Live");
+
+	await page.goto(`/${slug}/settings/labels`);
+	await page.locator("li", { hasText: "Old" }).getByRole("button", { name: "Delete" }).click();
+	await page
+		.getByRole("dialog", { name: "Delete Old?" })
+		.getByRole("button", { name: "Delete label" })
+		.click();
+	await expect(syncBadge(page)).toHaveText("Live");
+
+	await page.goto(rules);
+	await page.getByRole("button", { name: "Edit", exact: true }).click();
+	const edit = page.getByRole("dialog", { name: "Edit Label new issues" });
+	const label = edit.getByRole("combobox", { name: "Label" });
+	await expect(label).toHaveValue("");
+	await edit.getByRole("button", { name: "Save", exact: true }).click();
+	await expect(edit.getByRole("alert")).toHaveText(
+		"A label action still asks you to pick a label.",
+	);
+	await expect(edit).toBeVisible();
+	await label.selectOption({ label: "New" });
+	await edit.getByRole("button", { name: "Save", exact: true }).click();
+	await expect(edit).toBeHidden();
+	await expect(syncBadge(page)).toHaveText("Live");
+});
+
 test("a removed assignee can be replaced with Unassign", async ({ page, browser }) => {
 	const workspace = await startWorkspace(page);
 	const guestContext = await newBrowserContext(browser);
