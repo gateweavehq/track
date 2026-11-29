@@ -119,6 +119,12 @@ export function RuleDialog({
 	const [error, setError] = useState<string | null>(null);
 	const statusKeys = useStatusKeys();
 	const members = useActiveMembers();
+	const labels = useLabels();
+	const templates = useTemplates();
+	const cycles = useCyclesById();
+	const memberIds = new Set(members.map(({ id }) => id));
+	const labelIds = new Set(labels.map(({ id }) => id));
+	const templateIds = new Set(templates.map(({ id }) => id));
 	const patch = (part: Partial<RuleDraft>) => {
 		setError(null);
 		setDraft((now) => ({ ...now, ...part }));
@@ -131,7 +137,11 @@ export function RuleDialog({
 				return "Choose a status for the condition.";
 			if ((condition.kind === "team" || condition.kind === "actor") && !condition.is)
 				return "A condition still asks you to pick.";
-			if (condition.kind === "label" && !condition.has)
+			if (condition.kind === "actor" && !memberIds.has(condition.is))
+				return "Choose a member for the condition.";
+			if (condition.kind === "assignee" && condition.is !== null && !memberIds.has(condition.is))
+				return "Choose a member or Unassigned for the condition.";
+			if (condition.kind === "label" && (!condition.has || !labelIds.has(condition.has)))
 				return "A condition still asks you to pick a label.";
 			if (condition.kind === "text" && !condition.contains.trim())
 				return "A text condition has nothing to look for.";
@@ -139,15 +149,23 @@ export function RuleDialog({
 		for (const action of draft.actions) {
 			if (action.kind === "setStatus" && !statusKeys.some(({ key }) => key === action.status))
 				return "Choose the status to set.";
-			if (
-				action.kind === "assign" &&
-				action.memberId !== null &&
-				!members.some(({ id }) => id === action.memberId)
-			)
+			if (action.kind === "assign" && action.memberId !== null && !memberIds.has(action.memberId))
 				return "Choose a member or Unassign for the assignment.";
-			if ((action.kind === "addLabel" || action.kind === "removeLabel") && !action.labelId)
+			if (
+				(action.kind === "addLabel" || action.kind === "removeLabel") &&
+				(!action.labelId || !labelIds.has(action.labelId))
+			)
 				return "A label action still asks you to pick a label.";
-			if (action.kind === "createLinkedIssue" && !action.templateId)
+			if (
+				action.kind === "moveToCycle" &&
+				action.cycleId !== null &&
+				cycles.get(action.cycleId)?.completedAt !== null
+			)
+				return "Choose a cycle or take the issue out of its cycle.";
+			if (
+				action.kind === "createLinkedIssue" &&
+				(!action.templateId || !templateIds.has(action.templateId))
+			)
 				return "The linked-issue action still asks you to pick a template.";
 			if (action.kind === "comment" && !action.body.trim())
 				return "The comment action has nothing to say.";
@@ -471,15 +489,26 @@ function ConditionValue({
 					))}
 				</select>
 			);
-		case "assignee":
+		case "assignee": {
+			const unassigned = " ";
+			const value = condition.is === null ? unassigned : condition.is;
+			const known = value === unassigned || members.some(({ id }) => id === value);
 			return (
 				<select
 					aria-label="Assignee"
 					className={selectClass}
-					value={condition.is ?? ""}
-					onChange={(event) => onChange({ ...condition, is: event.target.value || null })}
+					value={known ? value : ""}
+					onChange={(event) =>
+						onChange({
+							...condition,
+							is: event.target.value === unassigned ? null : event.target.value,
+						})
+					}
 				>
-					<option value="">Unassigned</option>
+					<option value="" disabled>
+						Pick a member
+					</option>
+					<option value={unassigned}>Unassigned</option>
 					{members.map((member) => (
 						<option key={member.id} value={member.id}>
 							{member.name}
@@ -487,6 +516,7 @@ function ConditionValue({
 					))}
 				</select>
 			);
+		}
 		case "team":
 			return (
 				<select
@@ -508,7 +538,7 @@ function ConditionValue({
 				<select
 					aria-label="Label"
 					className={selectClass}
-					value={condition.has}
+					value={labels.some(({ id }) => id === condition.has) ? condition.has : ""}
 					onChange={(event) => onChange({ ...condition, has: event.target.value })}
 				>
 					<option value="">Pick a label</option>
@@ -533,7 +563,7 @@ function ConditionValue({
 				<select
 					aria-label="Member"
 					className={selectClass}
-					value={condition.is}
+					value={members.some(({ id }) => id === condition.is) ? condition.is : ""}
 					onChange={(event) => onChange({ ...condition, is: event.target.value })}
 				>
 					<option value="">Pick a member</option>
@@ -737,7 +767,7 @@ function ActionValue({
 				<select
 					aria-label="Label"
 					className={selectClass}
-					value={action.labelId}
+					value={labels.some(({ id }) => id === action.labelId) ? action.labelId : ""}
 					onChange={(event) => onChange({ ...action, labelId: event.target.value })}
 				>
 					<option value="">Pick a label</option>
@@ -763,14 +793,20 @@ function ActionValue({
 					</p>
 				</div>
 			);
-		case "moveToCycle":
+		case "moveToCycle": {
+			const unavailable = " ";
+			const needsCycle =
+				action.cycleId !== null && cycles.get(action.cycleId)?.completedAt !== null;
 			return (
 				<select
 					aria-label="Cycle"
 					className={selectClass}
-					value={action.cycleId ?? ""}
+					value={needsCycle ? unavailable : (action.cycleId ?? "")}
 					onChange={(event) => onChange({ ...action, cycleId: event.target.value || null })}
 				>
+					<option value={unavailable} disabled>
+						Pick a cycle
+					</option>
 					<option value="">Out of its cycle</option>
 					{[...cycles.values()]
 						.filter((cycle) => cycle.completedAt === null)
@@ -781,12 +817,13 @@ function ActionValue({
 						))}
 				</select>
 			);
+		}
 		case "createLinkedIssue":
 			return (
 				<select
 					aria-label="Template"
 					className={selectClass}
-					value={action.templateId}
+					value={templates.some(({ id }) => id === action.templateId) ? action.templateId : ""}
 					onChange={(event) => onChange({ ...action, templateId: event.target.value })}
 				>
 					<option value="">Pick a template</option>
