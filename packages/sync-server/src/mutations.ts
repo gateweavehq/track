@@ -1658,15 +1658,27 @@ function fireRules(db: Db, changes: ChangeSet, actor: Actor): void {
 	if (changes.events.length === 0) return;
 	const rules = allRules(db);
 	if (rules.length === 0 || !rules.some((rule) => rule.enabled)) return;
+	// Grouping by trigger kind costs nothing and keeps a write's rule walk proportional
+	// to the rules that can answer the event rather than to every rule in the workspace.
+	const byTrigger = new Map<string, schema.RuleRow[]>();
+	for (const rule of rules) {
+		const group = byTrigger.get(rule.trigger.kind);
+		if (group) {
+			group.push(rule);
+		} else {
+			byTrigger.set(rule.trigger.kind, [rule]);
+		}
+	}
 	const initial = [...changes.events];
 	for (const event of initial) {
-		evaluateRuleEvent(db, changes, rules, event, actor.member.userId, 0);
+		evaluateRuleEvent(db, changes, byTrigger, rules, event, actor.member.userId, 0);
 	}
 }
 
 function evaluateRuleEvent(
 	db: Db,
 	changes: ChangeSet,
+	byTrigger: ReadonlyMap<string, schema.RuleRow[]>,
 	rules: schema.RuleRow[],
 	event: ChangeEvent,
 	eventActorId: string,
@@ -1697,7 +1709,13 @@ function evaluateRuleEvent(
 	if (!issue || issue.deletedAt !== null) return;
 
 	const depth = causeDepth + 1;
-	for (const rule of rules) {
+	const triggerKind =
+		event.type === "issue.created"
+			? "issue.created"
+			: event.type === "issue.updated"
+				? "issue.updated"
+				: "comment.created";
+	for (const rule of byTrigger.get(triggerKind) ?? []) {
 		if (!rule.enabled) continue;
 		if (!triggerMatches(rule.trigger, event.type, changed)) continue;
 		if (depth > MAX_RULE_DEPTH) {
@@ -1745,7 +1763,7 @@ function evaluateRuleEvent(
 		writeRuleLog(db, changes, rule, "fired", null, issue.id);
 		const produced = changes.events.slice(before);
 		for (const next of produced) {
-			evaluateRuleEvent(db, changes, rules, next, ruleActorId(rule.id), depth);
+			evaluateRuleEvent(db, changes, byTrigger, rules, next, ruleActorId(rule.id), depth);
 		}
 	}
 }
