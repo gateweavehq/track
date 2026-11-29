@@ -33,6 +33,14 @@ export interface WriteResult {
  * Collects the ops produced by one logical write. Each op gets the next workspace version, so
  * versions are gapless and totally ordered. Must be used inside a storage transaction.
  */
+/** Where a ChangeSet stood, for rolling what came after back in memory. */
+export type ChangeCheckpoint = {
+	ops: number;
+	events: number;
+	proposed: number;
+	next: number;
+};
+
 export class ChangeSet {
 	readonly ops: Op[] = [];
 	readonly #audience = new Map<number, string>();
@@ -44,10 +52,47 @@ export class ChangeSet {
 
 	constructor(
 		private readonly db: Db,
-		private readonly actorId: string | null,
+		private actorId: string | null,
 		readonly now: number,
 	) {
 		this.#next = currentVersion(db) + 1;
+	}
+
+	/**
+	 * Whose name the oplog records for what is appended next. Rules write through the same
+	 * ChangeSet as the mutation that set them off, and what they do is theirs, not the person's.
+	 */
+	setActor(actorId: string | null): void {
+		this.actorId = actorId;
+	}
+
+	/** Whose name the oplog records now. */
+	getActor(): string | null {
+		return this.actorId;
+	}
+
+	/**
+	 * Where the set stands, for rolling what a failed write recorded back in memory. The
+	 * database's half of that rollback is the savepoint the caller wraps the write in.
+	 */
+	checkpoint(): ChangeCheckpoint {
+		return {
+			ops: this.ops.length,
+			events: this.events.length,
+			proposed: this.proposed.length,
+			next: this.#next,
+		};
+	}
+
+	/** Forgets everything recorded since the checkpoint, in memory. */
+	rollback(checkpoint: ChangeCheckpoint): void {
+		this.ops.length = checkpoint.ops;
+		this.events.length = checkpoint.events;
+		this.proposed.length = checkpoint.proposed;
+		for (const version of [...this.#audience.keys()]) {
+			if (version >= checkpoint.next) this.#audience.delete(version);
+		}
+		this.#next = checkpoint.next;
 	}
 
 	/** The version the next op will get. Rows that carry a version should be stamped with this. */

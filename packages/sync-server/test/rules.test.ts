@@ -1,12 +1,29 @@
+import { runInDurableObject } from "cloudflare:test";
 import {
+	MAX_LABELS_PER_ISSUE,
 	MAX_RULE_DEPTH,
 	type MutationInput,
 	RULE_FIRES_PER_HOUR,
 	ruleActorId,
 } from "@gateweave/track-protocol";
+import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/durable-sqlite";
 import { describe, expect, it } from "vitest";
 import type { MemberProfile } from "../src";
-import { freshWorkspace, whole } from "./client";
+import * as schema from "../src/db/schema";
+import { freshWorkspace, type Workspace, whole } from "./client";
+
+/** The oplog rows of one entity, as the workspace stores them. */
+function oplogActors(workspace: Workspace, entity: string, entityId: string) {
+	return runInDurableObject(workspace, (_, state) =>
+		drizzle(state.storage, { schema })
+			.select({ actorId: schema.oplog.actorId })
+			.from(schema.oplog)
+			.where(eq(schema.oplog.entityId, entityId))
+			.all()
+			.map((row) => row.actorId),
+	);
+}
 
 const owner: MemberProfile = {
 	id: "user-owner",
@@ -292,6 +309,57 @@ describe("rules", () => {
 		for (let i = 0; i < 105; i++) await createIssue(`i-${i}`);
 		const logs = (await ruleLogs()).filter((row) => row.ruleId === "rule-1");
 		expect(logs.length).toBeLessThanOrEqual(100);
+	});
+
+	it("applies nothing of a firing a handler refuses midway", async () => {
+		const { ok, createIssue, issue, ruleLogs } = await setup();
+		// Twenty labels on the issue, so the firing's addLabel is refused by the handler, which
+		// validateAction cannot foresee: the rollback must undo the priority the firing set first.
+		for (let i = 0; i < MAX_LABELS_PER_ISSUE; i++) {
+			await ok(owner, {
+				name: "label.create",
+				args: { id: `fill-${i}`, name: `Fill ${i}`, color: "#e5484d" },
+			});
+		}
+		await ok(owner, {
+			name: "label.create",
+			args: { id: "extra", name: "Extra", color: "#e5484d" },
+		});
+		await ok(owner, {
+			name: "rule.create",
+			args: {
+				id: "rule-1",
+				name: "Half of me must not apply",
+				trigger: { kind: "issue.created" },
+				conditions: [],
+				actions: [
+					{ kind: "setPriority", priority: 1 },
+					{ kind: "addLabel", labelId: "extra" },
+				],
+			},
+		});
+		await createIssue("i-1", {
+			labelIds: Array.from({ length: MAX_LABELS_PER_ISSUE }, (_, i) => `fill-${i}`),
+		});
+		const row = await issue("i-1");
+		expect(row).toMatchObject({ priority: 0 });
+		expect(row.labelIds).not.toContain("extra");
+		expect(await ruleLogs()).toEqual([
+			expect.objectContaining({ kind: "failed", detail: "action" }),
+		]);
+		// The workspace keeps going: a later issue with room for the label fires whole.
+		await createIssue("i-2");
+		expect(await issue("i-2")).toMatchObject({ priority: 1, labelIds: ["extra"] });
+	});
+
+	it("writes what it does in the oplog as the rule, not as the person who set it off", async () => {
+		const { workspace, ok, createIssue } = await setup();
+		await ok(owner, assignOnBug(coder.id));
+		await createIssue("i-1", { labelIds: ["bug"] });
+		const actors = await oplogActors(workspace, "issue", "i-1");
+		expect(actors).toContain(ruleActorId("rule-1"));
+		// The person's own write is still theirs.
+		expect(actors).toContain(alice.id);
 	});
 
 	it("deleting a rule deletes its log", async () => {

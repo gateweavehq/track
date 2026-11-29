@@ -8,6 +8,7 @@ import {
 	type RuleLogKind,
 	type RuleTrigger,
 	type RuleTriggerField,
+	ruleActorId,
 } from "@gateweave/track-protocol";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import * as schema from "./db/schema";
@@ -272,18 +273,25 @@ export function writeRuleLog(
 		issueId,
 		at: changes.now,
 	};
-	db.insert(schema.ruleLogs).values(row).run();
-	changes.put("ruleLog", toRuleLog(row));
+	// A rule's log is its own record: the oplog names the rule for it, whoever set the rule off.
+	const before = changes.getActor();
+	changes.setActor(ruleActorId(rule.id));
+	try {
+		db.insert(schema.ruleLogs).values(row).run();
+		changes.put("ruleLog", toRuleLog(row));
 
-	const entries = db
-		.select()
-		.from(schema.ruleLogs)
-		.where(eq(schema.ruleLogs.ruleId, rule.id))
-		.orderBy(asc(schema.ruleLogs.at), asc(schema.ruleLogs.id))
-		.all();
-	for (const old of entries.slice(0, Math.max(0, entries.length - MAX_RULE_LOG_ENTRIES))) {
-		db.delete(schema.ruleLogs).where(eq(schema.ruleLogs.id, old.id)).run();
-		changes.delete("ruleLog", old.id);
+		const entries = db
+			.select()
+			.from(schema.ruleLogs)
+			.where(eq(schema.ruleLogs.ruleId, rule.id))
+			.orderBy(asc(schema.ruleLogs.at), asc(schema.ruleLogs.id))
+			.all();
+		for (const old of entries.slice(0, Math.max(0, entries.length - MAX_RULE_LOG_ENTRIES))) {
+			db.delete(schema.ruleLogs).where(eq(schema.ruleLogs.id, old.id)).run();
+			changes.delete("ruleLog", old.id);
+		}
+	} finally {
+		changes.setActor(before);
 	}
 }
 

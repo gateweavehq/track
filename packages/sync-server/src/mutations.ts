@@ -1720,14 +1720,26 @@ function evaluateRuleEvent(
 		}
 
 		const before = changes.events.length;
+		const checkpoint = changes.checkpoint();
+		// The firing runs in a savepoint, as the rule: the oplog names the rule for what it does,
+		// and a handler that refuses midway — a check validateAction cannot make, such as a
+		// label limit — rolls the whole firing back rather than half of it applying. A nested
+		// transactionSync is a savepoint, so the rollback never touches the person's write.
+		const beforeActor = changes.getActor();
+		changes.setActor(ruleActorId(rule.id));
 		try {
-			for (const action of rule.actions) {
-				applyRuleAction(db, changes, actor, rule, action, issue, eventActorId);
-			}
+			db.transaction((tx) => {
+				for (const action of rule.actions) {
+					applyRuleAction(tx, changes, actor, rule, action, issue, eventActorId);
+				}
+			});
 		} catch {
+			changes.rollback(checkpoint);
 			// A failing action never rolls back what the person did; the log says the rule failed.
 			writeRuleLog(db, changes, rule, "failed", "action", issue.id);
 			continue;
+		} finally {
+			changes.setActor(beforeActor);
 		}
 		recordFire(db, rule, changes.now);
 		writeRuleLog(db, changes, rule, "fired", null, issue.id);
