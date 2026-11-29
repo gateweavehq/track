@@ -68,11 +68,11 @@ been checked.
 
 The server also answers `prompts/list` and `prompts/get` with three starting points:
 
-| Prompt                   | What it is for                                                |
-| ------------------------ | ------------------------------------------------------------- |
-| `triage_inbox`           | Turn intake requests into careful accept or decline decisions |
-| `what_changed_this_week` | Summarize recent issue and project movement with evidence     |
-| `plan_issue`             | Read one issue and turn it into a small implementation plan   |
+| Prompt                   | Input                                 | What it is for                                                |
+| ------------------------ | ------------------------------------- | ------------------------------------------------------------- |
+| `triage_inbox`           | `workspace`?                          | Turn intake requests into careful accept or decline decisions |
+| `what_changed_this_week` | `workspace`?, `since`? (`YYYY-MM-DD`) | Summarize recent issue and project movement with evidence     |
+| `plan_issue`             | `workspace`?, `issue`?                | Read one issue and turn it into a small implementation plan   |
 
 A prompt is static guidance for the connected agent: it names the Track tools to use and asks for
 missing workspace or issue context. It carries no workspace data, so a read-only client can list

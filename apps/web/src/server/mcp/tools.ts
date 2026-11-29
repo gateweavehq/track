@@ -1645,7 +1645,7 @@ export function createTrackServer(access: TrackAccess): McpServer {
 					role: "user" as const,
 					content: {
 						type: "text" as const,
-						text: `Help me triage the intake inbox in Track${workspace ? ` for workspace ${workspace}` : ""}. If the workspace is not known, call list_workspaces first and ask which one to use. Inspect the workspace with get_workspace, find intake or triage requests with search_issues, then read each candidate with get_issue before deciding. Use triage_request only after checking duplicates, unclear scope and whether the request belongs in the product at all. Do not bulk-accept. For each decision, give the key, accept or decline, and one sentence of evidence. Stop and ask when a request needs a product-owner judgment.`,
+						text: `Help me triage the intake inbox in Track${workspace ? ` for workspace ${workspace}` : ""}. If the workspace is not known, call list_workspaces first and ask which one to use. Inspect the workspace with get_workspace, then call search_issues with intake: true and limit: 200, following nextCursor until the inbox is exhausted. Read each candidate with get_issue before deciding. Use text searches with search_issues to check likely duplicates. Use triage_request only after checking duplicates, unclear scope and whether the request belongs in the product at all. Do not bulk-accept. For each decision, give the key, accept or decline, and one sentence of evidence. Stop and ask when a request needs a product-owner judgment.`,
 					},
 				},
 			],
@@ -1659,15 +1659,18 @@ export function createTrackServer(access: TrackAccess): McpServer {
 				"Summarize recent issue and project movement without guessing from titles alone.",
 			argsSchema: z.object({
 				workspace: z.string().optional().describe("Workspace slug, if known"),
+				since: calendarDate
+					.optional()
+					.describe("First day of the period, as YYYY-MM-DD; without it, use the last seven days"),
 			}),
 		},
-		({ workspace }) => ({
+		({ workspace, since }) => ({
 			messages: [
 				{
 					role: "user" as const,
 					content: {
 						type: "text" as const,
-						text: `Summarize what changed in Track this week${workspace ? ` in workspace ${workspace}` : ""}. If the workspace is not known, call list_workspaces first and ask which one to use. Use search_issues for recently updated issues, list_project_updates for project updates, and get_issue for the small number of issues that matter. Separate merged or completed work, work now in progress, blockers, and decisions needed from a person. Cite issue keys for every claim; do not infer progress from titles or timestamps alone.`,
+						text: `Summarize what changed in Track ${since ? `since ${since}` : "during the last seven days"}${workspace ? ` in workspace ${workspace}` : ""}. If the workspace is not known, call list_workspaces first and ask which one to use. If no start date is given, compute it from the client's current date and state the exact period in the answer. Use search_issues with limit: 200 and follow nextCursor: without text it returns recently updated issues first, so stop paging once the remaining issues are older than the period. Use list_project_updates for project updates, and get_issue for the small number of issues that matter. Separate merged or completed work, work now in progress, blockers, and decisions needed from a person. Cite issue keys for every claim; do not infer progress from titles or timestamps alone.`,
 					},
 				},
 			],

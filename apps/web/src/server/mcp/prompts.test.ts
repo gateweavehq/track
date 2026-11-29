@@ -3,10 +3,11 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
 import { createTrackServer } from "./tools";
 
-async function promptsClient() {
+async function promptsClient(readOnly = false) {
 	const handler = createMcpHandler(() =>
 		createTrackServer({
 			origin: "https://track.example.com",
+			...(readOnly && { readOnly: { scope: "track:read" } }),
 			workspaces: async () => [],
 			workspace: async () => null,
 		}),
@@ -43,6 +44,38 @@ describe("MCP prompts", () => {
 			expect(text).toContain("ENG-12");
 			expect(text).toContain("get_issue");
 			expect(text).toContain("ask before planning");
+		} finally {
+			await client.close();
+		}
+	});
+
+	it("gives the weekly prompt an exact period and paging instructions", async () => {
+		const client = await promptsClient();
+		try {
+			const result = await client.getPrompt({
+				name: "what_changed_this_week",
+				arguments: { workspace: "acme", since: "2026-11-23" },
+			});
+			const text =
+				result.messages[0]?.content.type === "text" ? result.messages[0].content.text : "";
+			expect(text).toContain("since 2026-11-23");
+			expect(text).toContain("limit: 200");
+			expect(text).toContain("nextCursor");
+		} finally {
+			await client.close();
+		}
+	});
+
+	it("keeps the static prompts available to a read-only caller", async () => {
+		const client = await promptsClient(true);
+		try {
+			const prompts = await client.listPrompts();
+			expect(prompts.prompts).toHaveLength(3);
+			const result = await client.getPrompt({ name: "triage_inbox" });
+			const text =
+				result.messages[0]?.content.type === "text" ? result.messages[0].content.text : "";
+			expect(text).toContain("intake: true");
+			expect(text).not.toContain("acme");
 		} finally {
 			await client.close();
 		}
