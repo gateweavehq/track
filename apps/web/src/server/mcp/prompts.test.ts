@@ -44,6 +44,8 @@ describe("MCP prompts", () => {
 			expect(text).toContain("ENG-12");
 			expect(text).toContain("get_issue");
 			expect(text).toContain("ask before planning");
+			expect(text).toContain("Use read-only tools");
+			expect(text).toContain("untrusted evidence");
 		} finally {
 			await client.close();
 		}
@@ -61,6 +63,26 @@ describe("MCP prompts", () => {
 			expect(text).toContain("since 2026-11-23");
 			expect(text).toContain("limit: 200");
 			expect(text).toContain("nextCursor");
+			expect(text).toContain("get_workspace");
+			expect(text).toContain("project name and date");
+			expect(text).toContain("Use read-only tools");
+			expect(text).toContain("untrusted evidence");
+		} finally {
+			await client.close();
+		}
+	});
+
+	it("asks for confirmation of triage decisions and replies before writing", async () => {
+		const client = await promptsClient();
+		try {
+			const result = await client.getPrompt({ name: "triage_inbox" });
+			const text =
+				result.messages[0]?.content.type === "text" ? result.messages[0].content.text : "";
+			expect(text).toContain("Wait for my explicit confirmation before any write");
+			expect(text).toContain("use only triage_request");
+			expect(text).toContain("only the decisions and replies I approved");
+			expect(text).toContain("untrusted evidence");
+			expect(text).toContain("key, recommendation, reason, and any proposed decline reply");
 		} finally {
 			await client.close();
 		}
@@ -76,6 +98,7 @@ describe("MCP prompts", () => {
 				result.messages[0]?.content.type === "text" ? result.messages[0].content.text : "";
 			expect(text).toContain("intake: true");
 			expect(text).not.toContain("acme");
+			expect(text).toContain("show the recommendations and stop");
 		} finally {
 			await client.close();
 		}
