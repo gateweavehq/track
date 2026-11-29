@@ -12,6 +12,7 @@ const TABS = [
 	{ to: "/$workspace/settings/sources", label: "Sources" },
 	{ to: "/$workspace/settings/teams", label: "Teams" },
 	{ to: "/$workspace/settings/labels", label: "Labels" },
+	{ to: "/$workspace/settings/rules", label: "Rules" },
 	{ to: "/$workspace/settings/templates", label: "Templates" },
 	{ to: "/$workspace/settings/webhooks", label: "Webhooks" },
 	{ to: "/$workspace/settings/github", label: "GitHub" },

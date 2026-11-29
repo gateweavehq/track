@@ -38,6 +38,7 @@ import { Route as WorkspaceSettingsImportRouteImport } from './routes/$workspace
 import { Route as WorkspaceSettingsLabelsRouteImport } from './routes/$workspace/settings.labels'
 import { Route as WorkspaceSettingsMembersRouteImport } from './routes/$workspace/settings.members'
 import { Route as WorkspaceSettingsNotificationsRouteImport } from './routes/$workspace/settings.notifications'
+import { Route as WorkspaceSettingsRulesRouteImport } from './routes/$workspace/settings.rules'
 import { Route as WorkspaceSettingsSourcesRouteImport } from './routes/$workspace/settings.sources'
 import { Route as WorkspaceSettingsTeamsRouteImport } from './routes/$workspace/settings.teams'
 import { Route as WorkspaceSettingsTemplatesRouteImport } from './routes/$workspace/settings.templates'
@@ -199,6 +200,11 @@ const WorkspaceSettingsNotificationsRoute =
     path: '/notifications',
     getParentRoute: () => WorkspaceSettingsRoute,
   } as any)
+const WorkspaceSettingsRulesRoute = WorkspaceSettingsRulesRouteImport.update({
+  id: '/rules',
+  path: '/rules',
+  getParentRoute: () => WorkspaceSettingsRoute,
+} as any)
 const WorkspaceSettingsSourcesRoute =
   WorkspaceSettingsSourcesRouteImport.update({
     id: '/sources',
@@ -297,6 +303,7 @@ export interface FileRoutesByFullPath {
   '/$workspace/settings/labels': typeof WorkspaceSettingsLabelsRoute
   '/$workspace/settings/members': typeof WorkspaceSettingsMembersRoute
   '/$workspace/settings/notifications': typeof WorkspaceSettingsNotificationsRoute
+  '/$workspace/settings/rules': typeof WorkspaceSettingsRulesRoute
   '/$workspace/settings/sources': typeof WorkspaceSettingsSourcesRoute
   '/$workspace/settings/teams': typeof WorkspaceSettingsTeamsRoute
   '/$workspace/settings/templates': typeof WorkspaceSettingsTemplatesRoute
@@ -338,6 +345,7 @@ export interface FileRoutesByTo {
   '/$workspace/settings/labels': typeof WorkspaceSettingsLabelsRoute
   '/$workspace/settings/members': typeof WorkspaceSettingsMembersRoute
   '/$workspace/settings/notifications': typeof WorkspaceSettingsNotificationsRoute
+  '/$workspace/settings/rules': typeof WorkspaceSettingsRulesRoute
   '/$workspace/settings/sources': typeof WorkspaceSettingsSourcesRoute
   '/$workspace/settings/teams': typeof WorkspaceSettingsTeamsRoute
   '/$workspace/settings/templates': typeof WorkspaceSettingsTemplatesRoute
@@ -382,6 +390,7 @@ export interface FileRoutesById {
   '/$workspace/settings/labels': typeof WorkspaceSettingsLabelsRoute
   '/$workspace/settings/members': typeof WorkspaceSettingsMembersRoute
   '/$workspace/settings/notifications': typeof WorkspaceSettingsNotificationsRoute
+  '/$workspace/settings/rules': typeof WorkspaceSettingsRulesRoute
   '/$workspace/settings/sources': typeof WorkspaceSettingsSourcesRoute
   '/$workspace/settings/teams': typeof WorkspaceSettingsTeamsRoute
   '/$workspace/settings/templates': typeof WorkspaceSettingsTemplatesRoute
@@ -427,6 +436,7 @@ export interface FileRouteTypes {
     | '/$workspace/settings/labels'
     | '/$workspace/settings/members'
     | '/$workspace/settings/notifications'
+    | '/$workspace/settings/rules'
     | '/$workspace/settings/sources'
     | '/$workspace/settings/teams'
     | '/$workspace/settings/templates'
@@ -468,6 +478,7 @@ export interface FileRouteTypes {
     | '/$workspace/settings/labels'
     | '/$workspace/settings/members'
     | '/$workspace/settings/notifications'
+    | '/$workspace/settings/rules'
     | '/$workspace/settings/sources'
     | '/$workspace/settings/teams'
     | '/$workspace/settings/templates'
@@ -511,6 +522,7 @@ export interface FileRouteTypes {
     | '/$workspace/settings/labels'
     | '/$workspace/settings/members'
     | '/$workspace/settings/notifications'
+    | '/$workspace/settings/rules'
     | '/$workspace/settings/sources'
     | '/$workspace/settings/teams'
     | '/$workspace/settings/templates'
@@ -745,6 +757,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspaceSettingsNotificationsRouteImport
       parentRoute: typeof WorkspaceSettingsRoute
     }
+    '/$workspace/settings/rules': {
+      id: '/$workspace/settings/rules'
+      path: '/rules'
+      fullPath: '/$workspace/settings/rules'
+      preLoaderRoute: typeof WorkspaceSettingsRulesRouteImport
+      parentRoute: typeof WorkspaceSettingsRoute
+    }
     '/$workspace/settings/sources': {
       id: '/$workspace/settings/sources'
       path: '/sources'
@@ -841,6 +860,7 @@ interface WorkspaceSettingsRouteChildren {
   WorkspaceSettingsLabelsRoute: typeof WorkspaceSettingsLabelsRoute
   WorkspaceSettingsMembersRoute: typeof WorkspaceSettingsMembersRoute
   WorkspaceSettingsNotificationsRoute: typeof WorkspaceSettingsNotificationsRoute
+  WorkspaceSettingsRulesRoute: typeof WorkspaceSettingsRulesRoute
   WorkspaceSettingsSourcesRoute: typeof WorkspaceSettingsSourcesRoute
   WorkspaceSettingsTeamsRoute: typeof WorkspaceSettingsTeamsRoute
   WorkspaceSettingsTemplatesRoute: typeof WorkspaceSettingsTemplatesRoute
@@ -857,6 +877,7 @@ const WorkspaceSettingsRouteChildren: WorkspaceSettingsRouteChildren = {
   WorkspaceSettingsLabelsRoute: WorkspaceSettingsLabelsRoute,
   WorkspaceSettingsMembersRoute: WorkspaceSettingsMembersRoute,
   WorkspaceSettingsNotificationsRoute: WorkspaceSettingsNotificationsRoute,
+  WorkspaceSettingsRulesRoute: WorkspaceSettingsRulesRoute,
   WorkspaceSettingsSourcesRoute: WorkspaceSettingsSourcesRoute,
   WorkspaceSettingsTeamsRoute: WorkspaceSettingsTeamsRoute,
   WorkspaceSettingsTemplatesRoute: WorkspaceSettingsTemplatesRoute,
