@@ -139,12 +139,25 @@ test("a file attached offline waits on the device and uploads when the connectio
 		mimeType: "video/webm",
 		buffer: CLIP,
 	});
-	await expect(page.getByText("offline.webm will upload when you are back online")).toBeVisible();
+	const videoNotice = page
+		.getByRole("region", { name: "Offline attachment notices" })
+		.locator("[data-sonner-toast]")
+		.filter({ hasText: "offline.webm will upload when you are back online" });
+	const submit = page.getByRole("button", { name: "Comment", exact: true });
+	await expect(videoNotice).toBeVisible();
+	await expect(videoNotice).toHaveAttribute("data-y-position", "top");
+	await expect(videoNotice).toHaveAttribute("data-x-position", "center");
+	await submit.scrollIntoViewIfNeeded();
+	await expect(videoNotice).toHaveCSS("opacity", "1");
+	const noticeBounds = await videoNotice.boundingBox();
+	const submitBounds = await submit.boundingBox();
+	if (!noticeBounds || !submitBounds) throw new Error("The notice and Comment must be visible");
+	expect(noticeBounds.y + noticeBounds.height).toBeLessThan(submitBounds.y);
 	await expect(comment).toHaveValue(/!\[offline\.png\]\(\/api\/files\/.+\/offline\.png\)/);
 	await expect(comment).toHaveValue(
 		/\[offline\.webm\]\(\/api\/files\/.+\/offline\.webm "video\/webm"\)/,
 	);
-	await page.getByRole("button", { name: "Comment", exact: true }).click();
+	await submit.click();
 
 	// The comment shows the picture from the device's copy, and says it is waiting.
 	const posted = page.getByRole("article", { name: /^Comment by/ });
