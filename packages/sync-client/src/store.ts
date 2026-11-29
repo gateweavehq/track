@@ -47,6 +47,8 @@ export interface SyncState {
 	readonly pullRequests: ReadonlyMap<string, Entities["pullRequest"]>;
 	readonly sources: ReadonlyMap<string, Entities["source"]>;
 	readonly signals: ReadonlyMap<string, Entities["signal"]>;
+	readonly rules: ReadonlyMap<string, Entities["rule"]>;
+	readonly ruleLogs: ReadonlyMap<string, Entities["ruleLog"]>;
 }
 
 /**
@@ -92,6 +94,8 @@ const EMPTY: Tables = {
 	pullRequest: new Map(),
 	source: new Map(),
 	signal: new Map(),
+	rule: new Map(),
+	ruleLog: new Map(),
 };
 
 /**
@@ -224,6 +228,8 @@ export class Replica {
 			pullRequest: new Map(snapshot.pullRequests.map((row) => [row.id, row])),
 			source: new Map(snapshot.sources.map((row) => [row.id, row])),
 			signal: new Map(snapshot.signals.map((row) => [row.id, row])),
+			rule: new Map(snapshot.rules.map((row) => [row.id, row])),
+			ruleLog: new Map(snapshot.ruleLogs.map((row) => [row.id, row])),
 		};
 		this.#version = snapshot.version;
 		this.#hasData = true;
@@ -293,6 +299,8 @@ export class Replica {
 			pullRequests: [...this.#confirmed.pullRequest.values()],
 			sources: [...this.#confirmed.source.values()],
 			signals: [...this.#confirmed.signal.values()],
+			rules: [...this.#confirmed.rule.values()],
+			ruleLogs: [...this.#confirmed.ruleLog.values()],
 		};
 	}
 
@@ -343,5 +351,7 @@ function toState(
 		pullRequests: tables.pullRequest,
 		sources: tables.source,
 		signals: tables.signal,
+		rules: tables.rule,
+		ruleLogs: tables.ruleLog,
 	};
 }

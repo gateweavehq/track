@@ -6,6 +6,7 @@
 import type { IssueDisplay } from "./display";
 import type { IssueFilters } from "./filters";
 import type { TemplateRepeat } from "./repeat";
+import type { Rule, RuleLog } from "./rules";
 import type { Signal, SignalState, Source } from "./sources";
 import type { WorkflowStatus } from "./statuses";
 
@@ -653,6 +654,8 @@ export interface Entities {
 	pullRequest: PullRequest;
 	source: Source;
 	signal: Signal;
+	rule: Rule;
+	ruleLog: RuleLog;
 }
 export type EntityName = keyof Entities;
 export const ENTITY_NAMES = [
@@ -675,6 +678,8 @@ export const ENTITY_NAMES = [
 	"pullRequest",
 	"source",
 	"signal",
+	"rule",
+	"ruleLog",
 ] as const satisfies readonly EntityName[];
 
 /**

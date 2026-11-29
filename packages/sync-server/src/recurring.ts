@@ -49,7 +49,7 @@ export function runRecurring(db: Db, now: number): WriteResult {
 		.slice(0, RECURRING_BATCH);
 
 	for (const { template, repeat } of due) {
-		createIssue(db, changes, template);
+		createTemplateIssue(db, changes, template);
 		const today = dayIn(repeat.timeZone, now);
 		const row = db
 			.update(schema.templates)
@@ -76,16 +76,22 @@ function scheduled(db: Db): schema.TemplateRow[] {
 }
 
 /**
- * The template's issue, as \`issue.create\` would make it from the same fields: in the team's first
+ * The template's issue, as `issue.create` would make it from the same fields: in the team's first
  * not-started status, so it is ready to pick up, after every other issue. Labels deleted since
- * and an assignee who has left are left out.
+ * and an assignee who has left are left out. Null when the team has no status to make it in.
+ * Shared with rules, which create linked issues from templates.
  */
-function createIssue(db: Db, changes: ChangeSet, template: schema.TemplateRow): void {
+export function createTemplateIssue(
+	db: Db,
+	changes: ChangeSet,
+	template: schema.TemplateRow,
+	creatorId = SYSTEM_ACTOR_ID,
+): schema.IssueRow | null {
 	const team = db.select().from(schema.teams).where(eq(schema.teams.id, template.teamId)).get();
-	if (!team) return;
+	if (!team) return null;
 	const statuses = liveStatuses(teamStatuses(db, team.id));
 	const status = statuses.find((each) => each.category === "unstarted") ?? firstStatus(statuses);
-	if (!status) return;
+	if (!status) return null;
 	const labelIds =
 		template.labelIds.length === 0
 			? []
@@ -119,7 +125,7 @@ function createIssue(db: Db, changes: ChangeSet, template: schema.TemplateRow): 
 		estimate: null,
 		labelIds: template.labelIds.filter((id) => labelIds.includes(id)),
 		sortOrder: sortOrderAfterAll(db),
-		creatorId: SYSTEM_ACTOR_ID,
+		creatorId,
 		version: changes.nextVersion,
 		fieldStamps: {},
 		createdAt: changes.now,
@@ -133,6 +139,7 @@ function createIssue(db: Db, changes: ChangeSet, template: schema.TemplateRow): 
 	indexIssue(db, row.id);
 	changes.put("issue", toIssue(row));
 	changes.events.push({ type: "issue.created", issue: row });
+	return row;
 }
 
 /** A sort order after every issue's, as the app gives an issue it creates. */

@@ -3,15 +3,25 @@ import {
 	AGENT_CHANGE_KINDS,
 	cutText,
 	displayToStore,
+	GITHUB_ACTOR_ID,
 	isAdminRole,
 	MAX_COMMENT_BODY_LENGTH,
 	MAX_LABELS_PER_ISSUE,
 	MAX_REQUESTER_QUOTE_LENGTH,
+	MAX_RULE_DEPTH,
+	MAX_RULE_LOG_ENTRIES,
 	MAX_VIEWS,
 	type Mutation,
 	type MutationArgs,
 	type ProposedChange,
+	RULE_FIRES_PER_HOUR,
+	type RuleAction,
+	type RuleTriggerField,
 	relationFrom,
+	ruleActorId,
+	ruleIdOfActor,
+	SYSTEM_ACTOR_ID,
+	WORKSPACE_FIRES_PER_HOUR,
 } from "@gateweave/track-protocol";
 import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { recordActivity } from "./activity";
@@ -32,9 +42,22 @@ import {
 	proposesChange,
 	settleIntakeProposals,
 } from "./proposals";
+import { createTemplateIssue } from "./recurring";
 import { MutationRejected } from "./rejected";
 import { movesReminders } from "./reminders";
 import { forgetRequester, noteDecision } from "./requesters";
+import {
+	allRules,
+	changedTriggerFields,
+	conditionsHold,
+	createRule,
+	deleteRule,
+	fillCommentTemplate,
+	triggerMatches,
+	updateRule,
+	validateAction,
+	writeRuleLog,
+} from "./rules";
 import { indexComment, indexIssue, indexTeamIssues, unindexIssue } from "./search";
 import {
 	activeMember,
@@ -47,6 +70,7 @@ import {
 	toProject,
 	toProjectUpdate,
 	toRelation,
+	toRule,
 	toTeam,
 	toView,
 } from "./state";
@@ -61,7 +85,7 @@ import {
 	updateStatus,
 } from "./statuses";
 import { createTemplate, deleteTemplate, dropTemplateLabel, updateTemplate } from "./templates";
-import { queueDeliveries } from "./webhooks";
+import { type ChangeEvent, queueDeliveries } from "./webhooks";
 
 export interface Actor {
 	member: schema.MemberRow;
@@ -209,6 +233,15 @@ export function applyMutation(
 		case "proposal.dismiss":
 			dismissProposal(db, changes, actor, mutation.args);
 			break;
+		case "rule.create":
+			createRule(db, changes, actor, mutation.args);
+			break;
+		case "rule.update":
+			updateRule(db, changes, actor, mutation.args);
+			break;
+		case "rule.delete":
+			deleteRule(db, changes, actor, mutation.args);
+			break;
 		case "issue.subscribe":
 			subscribeToIssue(db, changes, actor.member, mutation.args);
 			break;
@@ -219,6 +252,9 @@ export function applyMutation(
 			updateInbox(db, changes, actor.member, mutation.args);
 			break;
 	}
+	// Rules run inside the same write, after the mutation's own effects: a rule never fires
+	// halfway, and what it does is part of the same transaction the person sees applied.
+	fireRules(db, changes, actor);
 	audit?.(now);
 
 	const imported =
@@ -1609,4 +1645,258 @@ function assertAssignable(db: Db, assigneeId: string | null) {
 	if (assigneeId !== null && !activeMember(db, assigneeId)) {
 		throw new MutationRejected("invalid", "Assignee is not a workspace member");
 	}
+}
+
+// Rules: the engine. A mutation's events are evaluated against the workspace's enabled rules in
+// the same write, recursively: what a rule changes is an event of its own, which other rules may
+// hear of, until the chain depth cuts it off. Every firing, skip and failure lands in the rule's
+// log, capped at the newest entries.
+
+const RULE_HOUR_MS = 60 * 60 * 1000;
+
+function fireRules(db: Db, changes: ChangeSet, actor: Actor): void {
+	if (changes.events.length === 0) return;
+	const rules = allRules(db);
+	if (rules.length === 0 || !rules.some((rule) => rule.enabled)) return;
+	const initial = [...changes.events];
+	for (const event of initial) {
+		evaluateRuleEvent(db, changes, rules, event, actor.member.userId, 0);
+	}
+}
+
+function evaluateRuleEvent(
+	db: Db,
+	changes: ChangeSet,
+	rules: schema.RuleRow[],
+	event: ChangeEvent,
+	eventActorId: string,
+	causeDepth: number,
+): void {
+	if (
+		event.type !== "issue.created" &&
+		event.type !== "issue.updated" &&
+		event.type !== "comment.created"
+	) {
+		return;
+	}
+	let issue: schema.IssueRow | undefined;
+	let changed: Set<RuleTriggerField> | null = null;
+	if (event.type === "issue.created" || event.type === "issue.updated") {
+		issue = event.issue;
+		if (event.type === "issue.updated") {
+			changed = changedTriggerFields(event.issue, event.previous);
+		}
+	} else if (event.type === "comment.created") {
+		issue = db
+			.select()
+			.from(schema.issues)
+			.where(and(eq(schema.issues.id, event.comment.issueId), isNull(schema.issues.deletedAt)))
+			.get();
+	}
+	// A rule acts on live issues only: what is deleted has nothing to act on.
+	if (!issue || issue.deletedAt !== null) return;
+
+	const depth = causeDepth + 1;
+	for (const rule of rules) {
+		if (!rule.enabled) continue;
+		if (!triggerMatches(rule.trigger, event.type, changed)) continue;
+		if (depth > MAX_RULE_DEPTH) {
+			writeRuleLog(db, changes, rule, "skipped", "depth", issue.id);
+			continue;
+		}
+		if (!conditionsHold(db, rule.conditions, issue, eventActorId)) {
+			writeRuleLog(db, changes, rule, "skipped", "conditions", issue.id);
+			continue;
+		}
+		if (brakePaused(db, changes, rules, rule)) continue;
+
+		const actor = ruleActor(rule);
+		const invalid = rule.actions
+			.map((action) => validateAction(db, action, issue))
+			.find((detail) => detail !== null);
+		if (invalid) {
+			writeRuleLog(db, changes, rule, "failed", invalid, issue.id);
+			continue;
+		}
+
+		const before = changes.events.length;
+		try {
+			for (const action of rule.actions) {
+				applyRuleAction(db, changes, actor, rule, action, issue, eventActorId);
+			}
+		} catch {
+			// A failing action never rolls back what the person did; the log says the rule failed.
+			writeRuleLog(db, changes, rule, "failed", "action", issue.id);
+			continue;
+		}
+		recordFire(db, rule, changes.now);
+		writeRuleLog(db, changes, rule, "fired", null, issue.id);
+		const produced = changes.events.slice(before);
+		for (const next of produced) {
+			evaluateRuleEvent(db, changes, rules, next, ruleActorId(rule.id), depth);
+		}
+	}
+}
+
+/** The member-shaped actor a rule writes as, so every handler treats it like any writer. */
+function ruleActor(rule: schema.RuleRow): Actor {
+	const id = ruleActorId(rule.id);
+	return {
+		member: {
+			userId: id,
+			name: rule.name,
+			email: "",
+			image: null,
+			role: "member",
+			proposes: [],
+			removedAt: null,
+		},
+		clientId: id,
+	};
+}
+
+/**
+ * The brakes, checked before each firing. A rule pauses itself after its own limit of firings in
+ * an hour; past the workspace's limit every rule pauses. Both write a log entry saying so, and a
+ * paused rule is enabled no more until a person switches it back on.
+ */
+function brakePaused(
+	db: Db,
+	changes: ChangeSet,
+	rules: schema.RuleRow[],
+	rule: schema.RuleRow,
+): boolean {
+	const since = changes.now - RULE_HOUR_MS;
+	pruneFireTimes(rule, since);
+	if (rule.fireTimes.length >= RULE_FIRES_PER_HOUR) {
+		pauseRule(db, changes, rule, "brake");
+		return true;
+	}
+	let total = 0;
+	for (const each of rules) {
+		pruneFireTimes(each, since);
+		total += each.fireTimes.length;
+	}
+	if (total >= WORKSPACE_FIRES_PER_HOUR) {
+		for (const each of rules) {
+			if (each.enabled) pauseRule(db, changes, each, "workspace brake");
+		}
+		return true;
+	}
+	return false;
+}
+
+function pruneFireTimes(rule: schema.RuleRow, since: number): void {
+	if (rule.fireTimes.length > 0 && rule.fireTimes[0] !== undefined && rule.fireTimes[0] < since) {
+		rule.fireTimes = rule.fireTimes.filter((at) => at >= since);
+	}
+}
+
+/** Pauses a rule in the same write, so clients see it switch off live, with a log entry saying why. */
+function pauseRule(db: Db, changes: ChangeSet, rule: schema.RuleRow, detail: string): void {
+	rule.enabled = false;
+	const row = db
+		.update(schema.rules)
+		.set({ enabled: false, updatedAt: changes.now })
+		.where(eq(schema.rules.id, rule.id))
+		.returning()
+		.get();
+	if (row) changes.put("rule", toRule(row));
+	writeRuleLog(db, changes, rule, "paused", detail, null);
+}
+
+/** Records a firing for the brake. The row is the server's alone; clients never see fireTimes. */
+function recordFire(db: Db, rule: schema.RuleRow, now: number): void {
+	rule.fireTimes = [...rule.fireTimes, now];
+	db.update(schema.rules)
+		.set({ fireTimes: rule.fireTimes })
+		.where(eq(schema.rules.id, rule.id))
+		.run();
+}
+
+function applyRuleAction(
+	db: Db,
+	changes: ChangeSet,
+	actor: Actor,
+	rule: schema.RuleRow,
+	action: RuleAction,
+	issue: schema.IssueRow,
+	eventActorId: string,
+): void {
+	// Read the issue fresh before each action: the one before may have moved it, and the fresh
+	// version as base means a rule never conflicts with itself or another rule — last write wins.
+	const fresh = () => {
+		const row = findLiveIssue(db, issue.id);
+		if (!row) throw new MutationRejected("not_found", "Issue not found");
+		return row;
+	};
+	switch (action.kind) {
+		case "setStatus":
+		case "setPriority":
+		case "assign":
+		case "moveToCycle": {
+			const current = fresh();
+			const patch =
+				action.kind === "setStatus"
+					? { status: action.status }
+					: action.kind === "setPriority"
+						? { priority: action.priority }
+						: action.kind === "assign"
+							? { assigneeId: action.memberId }
+							: { cycleId: action.cycleId };
+			updateIssue(db, changes, actor, { id: issue.id, baseVersion: current.version, patch });
+			return;
+		}
+		case "addLabel":
+			addLabel(db, changes, actor, { id: issue.id, labelId: action.labelId });
+			return;
+		case "removeLabel":
+			removeLabel(db, changes, actor, { id: issue.id, labelId: action.labelId });
+			return;
+		case "comment": {
+			const current = fresh();
+			const team = findTeam(db, current.teamId);
+			const body = fillCommentTemplate(
+				action.body,
+				current,
+				team?.key ?? "",
+				actorDisplayName(db, eventActorId),
+			);
+			createComment(db, changes, actor, {
+				id: crypto.randomUUID(),
+				issueId: issue.id,
+				body,
+			});
+			return;
+		}
+		case "createLinkedIssue": {
+			const template = db
+				.select()
+				.from(schema.templates)
+				.where(eq(schema.templates.id, action.templateId))
+				.get();
+			if (!template) throw new MutationRejected("not_found", "Template not found");
+			const created = createTemplateIssue(db, changes, template, ruleActorId(rule.id));
+			if (!created) throw new MutationRejected("invalid", "The template's team has no status");
+			createRelation(db, changes, actor, {
+				id: crypto.randomUUID(),
+				type: action.relation,
+				issueId: issue.id,
+				relatedIssueId: created.id,
+			});
+			return;
+		}
+	}
+}
+
+/** Who a rule's comment names as the actor: a member's name, another rule's, or a system one. */
+function actorDisplayName(db: Db, actorId: string): string {
+	if (actorId === GITHUB_ACTOR_ID) return "GitHub";
+	if (actorId === SYSTEM_ACTOR_ID) return "Track";
+	const ruleId = ruleIdOfActor(actorId);
+	if (ruleId !== null) {
+		const rule = db.select().from(schema.rules).where(eq(schema.rules.id, ruleId)).get();
+		if (rule) return `rule ${rule.name}`;
+	}
+	return memberName(db, actorId) ?? "Someone";
 }

@@ -21,11 +21,12 @@ import type {
 	Team,
 } from "./domain";
 import type { MutationInput } from "./mutations";
+import type { Rule, RuleLog } from "./rules";
 import type { Signal, Source } from "./sources";
 import type { WorkflowStatus } from "./statuses";
 
 /** Bump on any breaking change to messages or entity shapes. */
-export const PROTOCOL_VERSION = 31;
+export const PROTOCOL_VERSION = 32;
 
 /**
  * How long the server remembers that a mutation id was applied. A resend within this time is
@@ -147,6 +148,9 @@ export interface Snapshot {
 	pullRequests: PullRequest[];
 	sources: Source[];
 	signals: Signal[];
+	/** The workspace's rules and their logs. */
+	rules: Rule[];
+	ruleLogs: RuleLog[];
 }
 
 /** Where each entity's rows live in a snapshot. */
@@ -170,6 +174,8 @@ export const SNAPSHOT_KEYS = {
 	pullRequest: "pullRequests",
 	source: "sources",
 	signal: "signals",
+	rule: "rules",
+	ruleLog: "ruleLogs",
 } as const satisfies { [E in EntityName]: Exclude<keyof Snapshot, "version"> };
 
 // Reads over HTTP, beside the snapshot. Replicas hold an archived issue slim; these bring the

@@ -7,12 +7,14 @@ import {
 	ISSUE_PRIORITIES,
 	MAX_AUTOMATION_MONTHS,
 	MAX_LABELS_PER_ISSUE,
+	MEMBER_ROLES,
 	PROJECT_HEALTHS,
 	PROJECT_STATUSES,
 	RELATION_TYPES,
 } from "./domain";
 import { issueFilters } from "./filters";
 import { MAX_REPEAT_EVERY, REPEAT_UNITS } from "./repeat";
+import { MAX_RULE_ACTIONS, MAX_RULE_CONDITIONS, RULE_TRIGGER_FIELDS } from "./rules";
 import { STATUS_CATEGORIES, STATUS_KEY_PATTERN } from "./statuses";
 import { userText } from "./text";
 
@@ -96,6 +98,50 @@ const cycleSettings = z.object({
 	startsOn: calendarDate,
 });
 const nonEmpty = (patch: object) => Object.keys(patch).length > 0;
+
+// Rules. The shapes mirror the types in `rules.ts`; what a name or an id refers to is checked on
+// the server, which knows the workspace.
+const ruleName = userText.trim().min(1).max(128);
+const ruleTrigger = z.discriminatedUnion("kind", [
+	z.object({ kind: z.literal("issue.created") }),
+	z.object({
+		kind: z.literal("issue.updated"),
+		fields: z.array(z.enum(RULE_TRIGGER_FIELDS)).max(RULE_TRIGGER_FIELDS.length),
+	}),
+	z.object({ kind: z.literal("comment.created") }),
+]);
+const ruleCondition = z.discriminatedUnion("kind", [
+	z.object({ kind: z.literal("status"), is: statusKey }),
+	z.object({ kind: z.literal("priority"), is: priority }),
+	z.object({ kind: z.literal("assignee"), is: id.nullable() }),
+	z.object({ kind: z.literal("team"), is: id }),
+	z.object({ kind: z.literal("label"), has: id }),
+	z.object({ kind: z.literal("text"), contains: userText.trim().min(1).max(256) }),
+	z.object({ kind: z.literal("actor"), is: id }),
+	z.object({ kind: z.literal("actorRole"), is: z.enum(MEMBER_ROLES) }),
+]);
+const ruleCommentBody = userText.trim().min(1).max(MAX_COMMENT_BODY_LENGTH);
+const ruleAction = z.discriminatedUnion("kind", [
+	z.object({ kind: z.literal("setStatus"), status: statusKey }),
+	z.object({ kind: z.literal("setPriority"), priority }),
+	z.object({ kind: z.literal("assign"), memberId: id.nullable() }),
+	z.object({ kind: z.literal("addLabel"), labelId: id }),
+	z.object({ kind: z.literal("removeLabel"), labelId: id }),
+	z.object({ kind: z.literal("comment"), body: ruleCommentBody }),
+	z.object({ kind: z.literal("moveToCycle"), cycleId: id.nullable() }),
+	z.object({
+		kind: z.literal("createLinkedIssue"),
+		templateId: id,
+		relation: z.enum(RELATION_TYPES),
+	}),
+]);
+const ruleFields = {
+	name: ruleName,
+	enabled: z.boolean(),
+	trigger: ruleTrigger,
+	conditions: z.array(ruleCondition).max(MAX_RULE_CONDITIONS),
+	actions: z.array(ruleAction).min(1).max(MAX_RULE_ACTIONS),
+};
 
 /** Inbox items one `inbox.update` changes at most, as when marking everything read. */
 export const MAX_INBOX_BATCH = 500;
@@ -438,6 +484,23 @@ export const mutationSchema = z.discriminatedUnion("name", [
 	z.object({
 		name: z.literal("team.followIntake"),
 		args: z.object({ teamId: id, following: z.boolean() }),
+	}),
+	// Admins only: a rule acts on the workspace's behalf, so who may make one is who may manage
+	// the workspace. A rule's log is written by the server alone.
+	z.object({
+		name: z.literal("rule.create"),
+		args: z.object({ id, ...ruleFields, enabled: ruleFields.enabled.default(true) }),
+	}),
+	z.object({
+		name: z.literal("rule.update"),
+		args: z.object({
+			id,
+			patch: z.object(ruleFields).partial().refine(nonEmpty, "Empty patch"),
+		}),
+	}),
+	z.object({
+		name: z.literal("rule.delete"),
+		args: z.object({ id }),
 	}),
 	z.object({
 		name: z.literal("inbox.update"),

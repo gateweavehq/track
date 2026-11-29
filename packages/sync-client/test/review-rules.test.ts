@@ -24,6 +24,8 @@ const empty = {
 	pullRequests: [],
 	sources: [],
 	signals: [],
+	rules: [],
+	ruleLogs: [],
 };
 
 function change() {

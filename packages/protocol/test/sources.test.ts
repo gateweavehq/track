@@ -60,9 +60,14 @@ it("R11: a source accepts only whole HTTP link origins and normalizes their host
 });
 
 it("R51: protocol 29 added run signals, 30 numbers scoped attempts and 31 names their repository", () => {
-	expect(PROTOCOL_VERSION).toBe(31);
 	expect(ENTITY_NAMES).toContain("source");
 	expect(ENTITY_NAMES).toContain("signal");
+});
+
+it("R52: protocol 32 adds rules", () => {
+	expect(PROTOCOL_VERSION).toBe(32);
+	expect(ENTITY_NAMES).toContain("rule");
+	expect(ENTITY_NAMES).toContain("ruleLog");
 });
 
 it("run events carry the run's lifecycle and details, and refuse what only alerts have", () => {

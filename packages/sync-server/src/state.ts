@@ -12,6 +12,8 @@ import {
 	type ProjectUpdate,
 	type Proposal,
 	type PullRequest,
+	type Rule,
+	type RuleLog,
 	type SavedView,
 	type Signal,
 	type Snapshot,
@@ -83,6 +85,11 @@ export const toTemplate = ({ repeatedOn: _, ...template }: schema.TemplateRow): 
 	template;
 
 export const toPullRequest = (pullRequest: schema.PullRequestRow): PullRequest => pullRequest;
+
+/** A rule as clients see it: when it fired lately is the server's alone, for the brake. */
+export const toRule = ({ fireTimes: _, ...rule }: schema.RuleRow): Rule => rule;
+
+export const toRuleLog = (log: schema.RuleLogRow): RuleLog => log;
 
 export const toMember = ({ userId, ...member }: schema.MemberRow): Member => ({
 	id: userId,
@@ -206,6 +213,18 @@ export function readSnapshot(db: Db, memberId: string): Snapshot {
 			.all()
 			.filter((pullRequest) => pullRequest.issueIds.some((id) => active.has(id)))
 			.map(toPullRequest),
+		rules: db
+			.select()
+			.from(schema.rules)
+			.orderBy(asc(schema.rules.createdAt), asc(schema.rules.id))
+			.all()
+			.map(toRule),
+		ruleLogs: db
+			.select()
+			.from(schema.ruleLogs)
+			.orderBy(asc(schema.ruleLogs.at), asc(schema.ruleLogs.id))
+			.all()
+			.map(toRuleLog),
 	};
 }
 

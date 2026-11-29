@@ -41,6 +41,8 @@ const snapshot: Snapshot = {
 	pullRequests: [],
 	sources: [],
 	signals: [],
+	rules: [],
+	ruleLogs: [],
 };
 
 /** Serves a snapshot but never connects, so every mutation stays pending. */

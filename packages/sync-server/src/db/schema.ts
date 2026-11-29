@@ -24,8 +24,12 @@ import {
 	type ProposedChange,
 	PULL_REQUEST_STATES,
 	RELATION_TYPES,
+	RULE_LOG_KINDS,
 	RUN_EXECUTORS,
 	RUN_WAIT_REASONS,
+	type RuleAction,
+	type RuleCondition,
+	type RuleTrigger,
 	SIGNAL_KINDS,
 	SIGNAL_SEVERITIES,
 	SIGNAL_STORED_STATES,
@@ -716,6 +720,42 @@ export const workRunAttempts = sqliteTable(
 	},
 	(table) => [uniqueIndex("work_run_attempts_claim_idx").on(table.requestId, table.claimId)],
 );
+
+/**
+ * The workspace's rules. `fireTimes` is the server-only record the brake counts: when the rule
+ * fired lately, pruned to the last hour. It never leaves the server.
+ */
+export const rules = sqliteTable("rules", {
+	id: text("id").primaryKey(),
+	name: text("name").notNull(),
+	enabled: integer("enabled", { mode: "boolean" }).notNull(),
+	trigger: text("trigger", { mode: "json" }).$type<RuleTrigger>().notNull(),
+	conditions: text("conditions", { mode: "json" }).$type<RuleCondition[]>().notNull(),
+	actions: text("actions", { mode: "json" }).$type<RuleAction[]>().notNull(),
+	creatorId: text("creator_id").notNull(),
+	fireTimes: text("fire_times", { mode: "json" }).$type<number[]>().notNull().default(sql`'[]'`),
+	createdAt: integer("created_at").notNull(),
+	updatedAt: integer("updated_at").notNull(),
+});
+
+/** A rule's log, capped at the newest entries per rule. Deleting a rule deletes them. */
+export const ruleLogs = sqliteTable(
+	"rule_logs",
+	{
+		id: text("id").primaryKey(),
+		ruleId: text("rule_id")
+			.notNull()
+			.references(() => rules.id),
+		kind: text("kind", { enum: RULE_LOG_KINDS }).notNull(),
+		detail: text("detail"),
+		issueId: text("issue_id"),
+		at: integer("at").notNull(),
+	},
+	(table) => [index("rule_logs_rule_idx").on(table.ruleId, table.at)],
+);
+
+export type RuleRow = typeof rules.$inferSelect;
+export type RuleLogRow = typeof ruleLogs.$inferSelect;
 
 export const panels = sqliteTable(
 	"panels",

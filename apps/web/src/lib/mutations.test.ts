@@ -182,6 +182,8 @@ describe("send", () => {
 		pullRequests: [],
 		sources: [],
 		signals: [],
+		rules: [],
+		ruleLogs: [],
 	};
 	/** Serves a snapshot but never connects, so what was sent stays pending, to look at. */
 	const offline: Transport = {

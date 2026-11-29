@@ -1259,6 +1259,38 @@ without waking a hibernated Durable Object.
   the client tells its subscribers once per animation frame. A burst of a thousand answers
   replays the pending mutations and re-renders a few times, not a thousand.
 
+### Rules
+
+A rule watches the workspace's writes and answers them, inside the same write
+(`packages/sync-server/src/rules.ts` and `packages/sync-server/src/mutations.ts`'s `fireRules`):
+after `applyMutation` has applied a mutation, each event it produced is checked against every
+enabled rule's trigger and conditions, and a matching rule's actions are applied as the rule's
+own actor (`rule:<id>`), in the same transaction. A rule therefore never fires halfway, and what
+it does is part of the write the person sees applied. Rules run only in the mutation path:
+writes the server makes itself, such as cycle automation and recurring templates, do not trigger
+them, so the deployment's own machinery cannot loop them.
+
+- **A rule never starts a run itself.** The only way a rule puts an agent to work is assigning
+  the issue to an agent member, from which the agent decides on its own. A rule is a member of no
+  team and is not in `members`; its actor id is made from its id, and the mutation handlers are
+  given a pseudo-member that proposes nothing and may do what a member may, so a rule's write is
+  validated exactly like a person's.
+- **What a firing does is validated before any of it applies** (`validateAction`), so a firing
+  either happens whole or not at all. An unexpected failure inside it is caught and logged as
+  `failed` without rolling back the person's write that caused it.
+- **Chains are cut at depth 3** (`MAX_RULE_DEPTH`): a firing's events are evaluated again, so a
+  rule may set off another, and a rule may even retrigger itself, but only until the cut, which
+  is logged as a `skipped` entry with the detail `depth`.
+- **Brakes.** Each firing records its time in the rule's `fireTimes` (server-only, never synced).
+  A rule that fires 50 times in an hour pauses itself (`enabled` goes false, which syncs, so the
+  person sees it in the rules list), and a workspace whose rules fire 500 times in an hour pauses
+  them all; both record a `paused` log entry. A paused rule is switched back on by a person
+  through `rule.update`.
+- **The log** (`rule_logs` table, synced like any entity) keeps each firing's outcome — `fired`,
+  `skipped` with the reason (`conditions`, `depth`, the brakes) or `failed` with what went wrong —
+  capped at the newest 100 entries per rule, pruned as entries are written. Deleting a rule
+  deletes its log in the same write.
+
 ### Server-side clients
 
 Code that acts for a member on the server, such as an AI agent's tool call, does not keep a

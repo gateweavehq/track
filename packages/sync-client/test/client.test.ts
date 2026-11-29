@@ -578,6 +578,8 @@ describe("offline", () => {
 			pullRequests: [],
 			sources: [],
 			signals: [],
+			rules: [],
+			ruleLogs: [],
 		});
 		const network = ws.network("alice");
 		const stale = await ws.live("alice", { persistence, network });
@@ -859,6 +861,8 @@ function scriptedTransport(
 			pullRequests: [],
 			sources: [],
 			signals: [],
+			rules: [],
+			ruleLogs: [],
 		}),
 		probe: async () => {},
 		connect(handlers): SyncSocket {

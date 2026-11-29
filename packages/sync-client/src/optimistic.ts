@@ -12,6 +12,7 @@ import {
 	isAdminRole,
 	isClosedCategory,
 	MAX_LABELS_PER_ISSUE,
+	MAX_RULES,
 	MAX_TEMPLATES_PER_TEAM,
 	MAX_VIEWS,
 	type MemberRole,
@@ -270,6 +271,28 @@ export function applyOptimistic(draft: Draft, pending: PendingMutation, userId: 
 			const issue = wholeIssue(draft, id);
 			if (!issue?.labelIds.includes(labelId)) return;
 			draft.put("issue", withoutLabel(issue, labelId, now));
+			return;
+		}
+		case "rule.create": {
+			const { id, ...fields } = mutation.args;
+			if (draft.get("rule", id)) return;
+			if ([...draft.values("rule")].length >= MAX_RULES) return;
+			draft.put("rule", {
+				id,
+				...fields,
+				creatorId: userId,
+				createdAt: now,
+				updatedAt: now,
+			});
+			return;
+		}
+		case "rule.update": {
+			const rule = draft.get("rule", mutation.args.id);
+			if (rule) draft.put("rule", { ...rule, ...mutation.args.patch, updatedAt: now });
+			return;
+		}
+		case "rule.delete": {
+			draft.delete("rule", mutation.args.id);
 			return;
 		}
 		case "label.create": {

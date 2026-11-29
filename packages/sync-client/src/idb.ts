@@ -56,6 +56,8 @@ interface ReplicaSchema extends DBSchema {
 	source: { key: string; value: Entities["source"] };
 	signal: { key: string; value: Entities["signal"] };
 	pullRequest: { key: string; value: Entities["pullRequest"] };
+	rule: { key: string; value: Entities["rule"] };
+	ruleLog: { key: string; value: Entities["ruleLog"] };
 	pending: { key: number; value: PendingMutation & { seq?: number }; indexes: { id: string } };
 }
 
@@ -234,6 +236,8 @@ class IdbPersistence implements Persistence {
 			pullRequests,
 			sources,
 			signals,
+			rules,
+			ruleLogs,
 			pending,
 		] = await Promise.all([
 			meta.get("version") as Promise<number | undefined>,
@@ -256,6 +260,8 @@ class IdbPersistence implements Persistence {
 			tx.objectStore("pullRequest").getAll(),
 			tx.objectStore("source").getAll(),
 			tx.objectStore("signal").getAll(),
+			tx.objectStore("rule").getAll(),
+			tx.objectStore("ruleLog").getAll(),
 			tx.objectStore("pending").getAll(),
 		]);
 		await tx.done;
@@ -285,6 +291,8 @@ class IdbPersistence implements Persistence {
 							pullRequests,
 							sources,
 							signals,
+							rules,
+							ruleLogs,
 						},
 			...readPending(pending),
 		};
@@ -312,6 +320,8 @@ class IdbPersistence implements Persistence {
 			pullRequest: snapshot.pullRequests,
 			source: snapshot.sources,
 			signal: snapshot.signals,
+			rule: snapshot.rules,
+			ruleLog: snapshot.ruleLogs,
 		};
 		await Promise.all([
 			...ENTITY_NAMES.map(async (entity) => {

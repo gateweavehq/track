@@ -80,6 +80,8 @@ const snapshot: Snapshot = {
 	pullRequests: [],
 	sources: [],
 	signals: [],
+	rules: [],
+	ruleLogs: [],
 };
 
 function replica(): Replica {
@@ -394,6 +396,44 @@ describe("Replica", () => {
 		});
 		admin.addPending(pending("m6", { name: "project.delete", args: { id: "p1" } }));
 		expect(admin.getState().projectUpdates.size).toBe(0);
+	});
+
+	it("predicts rules, and replays them over the server's result", () => {
+		const r = replica();
+		r.addPending(
+			pending("m1", {
+				name: "rule.create",
+				args: {
+					id: "r1",
+					name: "Assign bugs",
+					enabled: true,
+					trigger: { kind: "issue.created" },
+					conditions: [],
+					actions: [{ kind: "assign", memberId: "alice" }],
+				},
+			}),
+		);
+		expect(r.getState().rules.get("r1")).toEqual({
+			id: "r1",
+			name: "Assign bugs",
+			enabled: true,
+			trigger: { kind: "issue.created" },
+			conditions: [],
+			actions: [{ kind: "assign", memberId: "alice" }],
+			creatorId: "alice",
+			createdAt: 100,
+			updatedAt: 100,
+		});
+		const saved = { ...r.getState().rules.get("r1"), createdAt: 3, updatedAt: 3 } as never;
+		applyOps(r, [{ version: 3, entity: "rule", id: "r1", op: "put", data: saved }]);
+		expect(r.getState().rules.get("r1")?.createdAt).toBe(3);
+
+		r.addPending(
+			pending("m2", { name: "rule.update", args: { id: "r1", patch: { enabled: false } } }),
+		);
+		expect(r.getState().rules.get("r1")?.enabled).toBe(false);
+		r.addPending(pending("m3", { name: "rule.delete", args: { id: "r1" } }));
+		expect(r.getState().rules.has("r1")).toBe(false);
 	});
 
 	it("predicts saved views, and replays them over the server's result", () => {
