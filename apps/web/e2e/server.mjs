@@ -4,12 +4,15 @@
 // `vite build` first.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PROVIDER_PORT, provider } from "./provider.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 process.chdir(root);
+const turnstileTestKeys = JSON.parse(
+	readFileSync(resolve(root, "src/lib/turnstile-test-keys.json"), "utf8"),
+);
 
 // Kept apart from `pnpm dev` data, and wiped on every start so each run begins empty.
 // TRACK_E2E_STATE_DIR puts it elsewhere: CI's perf job keeps it in memory (see ci.yml).
@@ -26,6 +29,17 @@ writeFileSync(
 	resolve(root, "dist/server/.dev.vars"),
 	`BETTER_AUTH_SECRET=${randomBytes(32).toString("hex")}\n`,
 );
+
+// Optional settings are not read from .dev.vars when a deploy declares required secrets, so the
+// browser tests put this published, non-sensitive test pair into the built Worker's vars instead.
+const builtConfigPath = resolve(root, "dist/server/wrangler.json");
+const builtConfig = JSON.parse(readFileSync(builtConfigPath, "utf8"));
+builtConfig.vars = {
+	...builtConfig.vars,
+	TURNSTILE_SITE_KEY: turnstileTestKeys.alwaysPass.siteKey,
+	TURNSTILE_SECRET_KEY: turnstileTestKeys.alwaysPass.secretKey,
+};
+writeFileSync(builtConfigPath, JSON.stringify(builtConfig));
 
 // Run the tools with this Node, not through a shell: Playwright stops the server by killing this
 // process, and a shell in between would leave the server running (and Playwright waiting).

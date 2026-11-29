@@ -11,17 +11,27 @@ import { Network } from "./network";
  * Better Auth limits sign-ups and sign-ins to a few per 10 seconds per client address, and
  * identifies the client by Cloudflare's `cf-connecting-ip` header. Every request in a local run
  * comes from one address, so tests that sign up in parallel would be throttled (429). Each
- * browser context therefore presents itself as a different client, as real people would.
+ * browser context therefore presents itself as a different client, as real people would. The
+ * Cloudflare-owned header goes only to the local server: `extraHTTPHeaders` would also send it to
+ * Turnstile itself, which refuses it.
  */
-function clientHeaders(): Record<string, string> {
+async function sendAsOneClient(context: BrowserContext, origin: string) {
 	const octet = () => Math.floor(Math.random() * 256);
-	return { "cf-connecting-ip": `10.${octet()}.${octet()}.${1 + (octet() % 254)}` };
+	const headers = { "cf-connecting-ip": `10.${octet()}.${octet()}.${1 + (octet() % 254)}` };
+	await context.route(
+		(url) => url.origin === origin,
+		async (route) => {
+			await route.continue({ headers: { ...route.request().headers(), ...headers } });
+		},
+	);
 }
 
+const serverOrigin = `http://localhost:${Number(process.env.TRACK_E2E_PORT) || 4711}`;
+
 export const test = base.extend<{ network: Network; nothingRefused: undefined }>({
-	// biome-ignore lint/correctness/noEmptyPattern: Playwright needs the pattern to see that no fixture is used
-	extraHTTPHeaders: async ({}, use) => {
-		await use(clientHeaders());
+	context: async ({ context, baseURL }, use) => {
+		await sendAsOneClient(context, new URL(baseURL ?? serverOrigin).origin);
+		await use(context);
 	},
 	network: async ({ context }, use) => {
 		await use(await Network.attach(context));
@@ -44,9 +54,11 @@ export const test = base.extend<{ network: Network; nothingRefused: undefined }>
 export { expect };
 
 /** A second, separate browser: its own storage, cookies and client address. */
-export function newBrowserContext(
+export async function newBrowserContext(
 	browser: Browser,
 	options: BrowserContextOptions = {},
 ): Promise<BrowserContext> {
-	return browser.newContext({ ...options, extraHTTPHeaders: clientHeaders() });
+	const context = await browser.newContext(options);
+	await sendAsOneClient(context, new URL(options.baseURL ?? serverOrigin).origin);
+	return context;
 }

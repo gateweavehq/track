@@ -61,7 +61,7 @@
 		"cloud": {
 			"name": "gateweave-track",
 			"placement": { "region": "gcp:europe-central2" },
-			"vars": { "DURABLE_OBJECT_JURISDICTION": "eu" },
+			"vars": { "DURABLE_OBJECT_JURISDICTION": "eu", "GATEWEAVE_ENVIRONMENT": "cloud" },
 			"d1_databases": [
 				{
 					"binding": "DB",
@@ -85,7 +85,13 @@
 		"staging": {
 			"name": "gateweave-track-staging",
 			"placement": { "region": "gcp:europe-central2" },
-			"vars": { "DURABLE_OBJECT_JURISDICTION": "eu" },
+			"vars": {
+				"DURABLE_OBJECT_JURISDICTION": "eu",
+				"GATEWEAVE_ENVIRONMENT": "staging",
+				// Cloudflare's published always-pass test sitekey. The matching public test secret is
+				// written after each staging deploy; production must never use either value.
+				"TURNSTILE_SITE_KEY": "1x00000000000000000000AA"
+			},
 			"d1_databases": [
 				{
 					"binding": "DB",

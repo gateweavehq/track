@@ -1,5 +1,6 @@
 import type { Snapshot } from "@gateweave/track-protocol";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import turnstileTestKeys from "../src/lib/turnstile-test-keys.json";
 import { solveTurnstileOn, startTrack, TURNSTILE_PASS, TURNSTILE_SITE_KEY } from "./track-worker";
 
 // A team's public request form (TRK-41) in the built Worker: a page of its own, without a
@@ -9,11 +10,12 @@ const origin = "https://track.test";
 
 let track: Awaited<ReturnType<typeof startTrack>>;
 let workspaceId: string;
-let owner: { id: string; name: string; email: string; image: null; role: string };
+type Owner = { id: string; name: string; email: string; image: null; role: string };
+let owner: Owner;
 
-beforeAll(async () => {
-	track = await startTrack(origin);
-	const signUp = await track.fetch(`${origin}/api/auth/sign-up/email`, {
+async function setUpTrack(vars: Record<string, string> = {}) {
+	const instance = await startTrack(origin, { vars });
+	const signUp = await instance.fetch(`${origin}/api/auth/sign-up/email`, {
 		method: "POST",
 		headers: { origin, "cf-connecting-ip": "203.0.113.90", "content-type": "application/json" },
 		body: JSON.stringify({ name: "Ines", email: "ines@track.test", password: "a-long-password" }),
@@ -23,17 +25,31 @@ beforeAll(async () => {
 		.getSetCookie()
 		.map((each) => each.split(";")[0])
 		.join("; ");
-	const created = await track.fetch(`${origin}/api/auth/organization/create`, {
+	const created = await instance.fetch(`${origin}/api/auth/organization/create`, {
 		method: "POST",
 		headers: { origin, cookie, "content-type": "application/json" },
 		body: JSON.stringify({ name: "Acme", slug: "acme" }),
 	});
-	workspaceId = ((await created.json()) as { id: string }).id;
-	owner = { id: user.id, name: "Ines", email: "ines@track.test", image: null, role: "owner" };
-	await track.mutate(workspaceId, owner, {
+	const workspace = ((await created.json()) as { id: string }).id;
+	const userOwner = {
+		id: user.id,
+		name: "Ines",
+		email: "ines@track.test",
+		image: null,
+		role: "owner",
+	};
+	await instance.mutate(workspace, userOwner, {
 		name: "team.create",
 		args: { id: "team-eng", key: "ENG", name: "Engineering" },
 	});
+	return { instance, workspace, owner: userOwner };
+}
+
+beforeAll(async () => {
+	const started = await setUpTrack();
+	track = started.instance;
+	workspaceId = started.workspace;
+	owner = started.owner;
 });
 
 afterAll(async () => {
@@ -44,18 +60,32 @@ async function snapshot() {
 	return track.rpc<Snapshot>(workspaceId, "snapshot", owner);
 }
 
-async function turnOn(): Promise<string> {
-	await track.mutate(workspaceId, owner, {
+async function turnOnFor(
+	instance: Awaited<ReturnType<typeof startTrack>>,
+	workspace: string,
+	user: Owner,
+): Promise<string> {
+	await instance.mutate(workspace, user, {
 		name: "team.update",
 		args: { id: "team-eng", patch: { intakeForm: true } },
 	});
-	const key = (await snapshot()).teams[0]?.intakeFormKey;
+	const key = (await instance.rpc<Snapshot>(workspace, "snapshot", user)).teams[0]?.intakeFormKey;
 	if (!key) throw new Error("The form did not turn on");
 	return key;
 }
 
-function submit(key: string, fields: Record<string, string>, address = "198.51.100.7") {
-	return track.fetch(`${origin}/request/${workspaceId}/${key}`, {
+function turnOn(): Promise<string> {
+	return turnOnFor(track, workspaceId, owner);
+}
+
+function submitTo(
+	instance: Awaited<ReturnType<typeof startTrack>>,
+	workspace: string,
+	key: string,
+	fields: Record<string, string>,
+	address = "198.51.100.7",
+) {
+	return instance.fetch(`${origin}/request/${workspace}/${key}`, {
 		method: "POST",
 		headers: {
 			"cf-connecting-ip": address,
@@ -63,6 +93,10 @@ function submit(key: string, fields: Record<string, string>, address = "198.51.1
 		},
 		body: new URLSearchParams(fields).toString(),
 	});
+}
+
+function submit(key: string, fields: Record<string, string>, address = "198.51.100.7") {
+	return submitTo(track, workspaceId, key, fields, address);
 }
 
 describe("request form", () => {
@@ -161,6 +195,72 @@ describe("request form", () => {
 			solveTurnstileOn("track.test");
 		}
 		expect((await snapshot()).issues.some((issue) => issue.title === "From elsewhere")).toBe(false);
+	});
+
+	it("accepts the always-pass test pair locally without weakening real-key host checks", async () => {
+		const local = await setUpTrack({
+			TURNSTILE_SITE_KEY: turnstileTestKeys.alwaysPass.siteKey,
+			TURNSTILE_SECRET_KEY: turnstileTestKeys.alwaysPass.secretKey,
+		});
+		try {
+			const key = await turnOnFor(local.instance, local.workspace, local.owner);
+			const response = await submitTo(local.instance, local.workspace, key, {
+				title: "Local test key",
+				"cf-turnstile-response": "browser-test-token",
+			});
+			expect(response.status).toBe(201);
+			await response.text();
+		} finally {
+			await local.instance.dispose();
+		}
+	});
+
+	it.each([
+		["always-fail", turnstileTestKeys.alwaysFail.siteKey, turnstileTestKeys.alwaysFail.secretKey],
+		[
+			"timeout-or-duplicate",
+			turnstileTestKeys.alwaysPass.siteKey,
+			turnstileTestKeys.timeoutOrDuplicate.secretKey,
+		],
+	])("refuses Cloudflare's %s test pair and files nothing", async (_name, siteKey, secretKey) => {
+		const local = await setUpTrack({
+			TURNSTILE_SITE_KEY: siteKey,
+			TURNSTILE_SECRET_KEY: secretKey,
+		});
+		try {
+			const key = await turnOnFor(local.instance, local.workspace, local.owner);
+			const response = await submitTo(local.instance, local.workspace, key, {
+				title: `Refused ${secretKey.slice(0, 1)}`,
+				"cf-turnstile-response": "browser-test-token",
+			});
+			expect(response.status).toBe(403);
+			await response.text();
+			const snapshot = await local.instance.rpc<Snapshot>(local.workspace, "snapshot", local.owner);
+			expect(
+				snapshot.issues.some((issue) => "creatorId" in issue && issue.creatorId === "form"),
+			).toBe(false);
+		} finally {
+			await local.instance.dispose();
+		}
+	});
+
+	it("refuses to answer in production on any published Turnstile test secret", async () => {
+		for (const secretKey of [
+			turnstileTestKeys.alwaysPass.secretKey,
+			turnstileTestKeys.alwaysFail.secretKey,
+			turnstileTestKeys.timeoutOrDuplicate.secretKey,
+		]) {
+			const production = await startTrack(origin, {
+				vars: { GATEWEAVE_ENVIRONMENT: "cloud", TURNSTILE_SECRET_KEY: secretKey },
+			});
+			try {
+				const response = await production.fetch(`${origin}/login`);
+				expect(response.status).toBeGreaterThanOrEqual(500);
+				await response.text();
+			} finally {
+				await production.dispose();
+			}
+		}
 	});
 
 	it("emails the person who left an address what the team decided", async () => {

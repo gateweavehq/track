@@ -1,3 +1,4 @@
+import turnstileTestKeys from "../src/lib/turnstile-test-keys.json";
 import { expect, newBrowserContext, test } from "./fixtures";
 import {
 	createIssue,
@@ -139,8 +140,8 @@ test("an admin turns the team's request form on, shares its link, and turns it o
 	const form = dialog.getByRole("region", { name: "Request form" });
 	const email = dialog.getByRole("region", { name: "Email address" });
 	await expect(form.getByText("The form is off.")).toBeVisible();
-	// The test server has neither Turnstile keys nor an email domain, and the dialog says so.
-	await expect(form.getByRole("alert")).toContainText("TURNSTILE_SITE_KEY");
+	// The test server has no email domain, and the dialog says so. Its Turnstile pair is
+	// Cloudflare's published always-pass test pair.
 	await expect(email.getByRole("alert")).toContainText("INTAKE_EMAIL_DOMAIN");
 
 	await form.getByRole("button", { name: "Turn on" }).click();
@@ -151,9 +152,10 @@ test("an admin turns the team's request form on, shares its link, and turns it o
 	await expect(link).not.toHaveValue(first);
 	await expect(syncBadge(page)).toHaveText("Live");
 
-	// Without Turnstile the link leads to a page that says the form is not open.
+	// The always-pass test pair opens the form; production would refuse the same key.
 	const response = await page.request.get(await link.inputValue());
-	expect(response.status()).toBe(404);
+	expect(response.status()).toBe(200);
+	expect(await response.text()).toContain(`data-sitekey="${turnstileTestKeys.alwaysPass.siteKey}"`);
 
 	await form.getByRole("button", { name: "Turn off" }).click();
 	await expect(form.getByText("The form is off.")).toBeVisible();
@@ -163,4 +165,35 @@ test("an admin turns the team's request form on, shares its link, and turns it o
 	await expect(email.getByText("It is on, but this server does not say where.")).toBeVisible();
 	await email.getByRole("button", { name: "Turn off" }).click();
 	await expect(email.getByText("The address is off.")).toBeVisible();
+});
+
+test("a visitor files a request through the public form's real always-pass widget", async ({
+	page,
+}) => {
+	const { slug } = await startWorkspace(page);
+	await page.goto(`/${slug}/team/ENG/intake`);
+	await page.getByRole("button", { name: "Form and email" }).click();
+	const dialog = page.getByRole("dialog", { name: "Intake for Engineering" });
+	const form = dialog.getByRole("region", { name: "Request form" });
+	await form.getByRole("button", { name: "Turn on" }).click();
+	const input = form.getByLabel("Form link");
+	await expect(input).toHaveValue(/\/request\/[\w-]+\/[0-9a-f]{32}$/);
+	const link = await input.inputValue();
+	await expect
+		.poll(async () => (await page.request.get(link)).status(), { timeout: 5_000 })
+		.toBe(200);
+
+	await page.goto(link);
+	await expect(page.getByRole("heading", { name: "Request for Engineering" })).toBeVisible();
+	const token = page.locator('input[name="cf-turnstile-response"]');
+	await expect(token).toHaveValue(/.+/, { timeout: 15_000 });
+
+	const title = unique("Sent through the public form");
+	await page.getByLabel("Title").fill(title);
+	await page.getByLabel(/Description/).fill("Filed by the browser test.");
+	await page.getByRole("button", { name: "Send request" }).click();
+	await expect(page.getByRole("heading", { name: "Request sent" })).toBeVisible();
+
+	await page.goto(`/${slug}/team/ENG`);
+	await expect(page.getByRole("link", { name: "Engineering intake, 1 request" })).toBeVisible();
 });

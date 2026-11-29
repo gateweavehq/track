@@ -22,6 +22,8 @@ declare namespace Cloudflare {
 		 * onboarded to Cloudflare Email Sending. Email is off when unset.
 		 */
 		EMAIL_FROM?: string;
+		/** `cloud` only on track.gateweave.com; staging and local development use other values. */
+		GATEWEAVE_ENVIRONMENT?: string;
 		/**
 		 * Turnstile's site key and secret key, which turn on teams' public request forms. Without
 		 * both, no form takes requests.

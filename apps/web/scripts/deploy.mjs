@@ -17,6 +17,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { unstable_readConfig } from "wrangler";
 import { bucketCreateArgs, bucketCreateOutcome } from "./bucket.mjs";
+import { assertNoConfiguredTestKeys } from "./turnstile-test-keys.mjs";
 
 const require = createRequire(import.meta.url);
 // Wrangler runs from the repository root: wrangler.jsonc is there, and so is the build's pointer
@@ -99,6 +100,10 @@ function ensureBucket() {
 	}
 }
 
+assertNoConfiguredTestKeys({
+	TURNSTILE_SITE_KEY: process.env.TURNSTILE_SITE_KEY,
+	TURNSTILE_SECRET_KEY: process.env.TURNSTILE_SECRET_KEY,
+});
 run("vite", "vite", ["build"]);
 ensureBucket();
 const exists = databaseExists();
