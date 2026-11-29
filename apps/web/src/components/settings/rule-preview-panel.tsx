@@ -53,7 +53,8 @@ export function RulePreviewPanel({ draft }: { draft: RuleDraft }) {
 		[issuesById],
 	);
 	const [pickedIssue, setPickedIssue] = useState("");
-	const issueId = pickedIssue || issues[0]?.id || "";
+	const issue = issues.find(({ id }) => id === pickedIssue) ?? issues[0];
+	const issueId = issue?.id ?? "";
 	const needsActor = actorNeeded(draft.conditions, draft.actions);
 	const [actorId, setActorId] = useState(workspace.userId);
 	const [changedFields, setChangedFields] = useState<RuleTriggerField[]>([]);
@@ -71,6 +72,7 @@ export function RulePreviewPanel({ draft }: { draft: RuleDraft }) {
 	const previewActor = needsActor ? actorId : null;
 	const fingerprint = JSON.stringify([
 		issueId,
+		issue?.version,
 		draft.trigger,
 		draft.conditions,
 		draft.actions,
@@ -224,8 +226,8 @@ function PreviewResult({
 		<div className="space-y-3 rounded-md bg-muted/50 p-3" aria-live="polite">
 			<p className="text-sm font-medium">
 				{preview.fires
-					? `The rule would run on ${preview.issue.key}.`
-					: `The rule would not run on ${preview.issue.key}.`}
+					? `The preview matches ${preview.issue.key}.`
+					: `The preview does not match ${preview.issue.key}.`}
 			</p>
 			{!preview.triggerMatches && (
 				<p className="text-sm text-muted-foreground">
@@ -236,12 +238,13 @@ function PreviewResult({
 				<div className="space-y-1">
 					<p className="text-xs font-medium text-muted-foreground">Conditions</p>
 					<ul className="space-y-1">
-						{draft.conditions.map((condition, index) => {
-							const result = preview.conditions.find((each) => each.index === index);
+						{preview.conditions.map((result) => {
+							const condition = draft.conditions[result.index];
+							if (!condition) return null;
 							return (
-								<li key={describeCondition(condition, names)} className="text-sm">
-									<span className={result?.holds ? "text-green-600" : "text-amber-600"}>
-										{result?.holds ? "Holds" : "Does not hold"}
+								<li key={result.index} className="text-sm">
+									<span className={result.holds ? "text-green-600" : "text-amber-600"}>
+										{result.holds ? "Holds" : "Does not hold"}
 									</span>{" "}
 									— {describeCondition(condition, names)}
 								</li>
@@ -253,15 +256,16 @@ function PreviewResult({
 			<div className="space-y-1">
 				<p className="text-xs font-medium text-muted-foreground">Actions, in order</p>
 				<ol className="list-decimal space-y-1 pl-5">
-					{draft.actions.map((action, index) => {
-						const result = preview.actions.find((each) => each.index === index);
+					{preview.actions.map((result) => {
+						const action = draft.actions[result.index];
+						if (!action) return null;
 						return (
-							<li key={describeAction(action, names)} className="text-sm">
+							<li key={result.index} className="text-sm">
 								{describeAction(action, names)}
-								{result?.valid === false && (
+								{!result.valid && (
 									<span className="text-destructive"> — invalid {result.detail}</span>
 								)}
-								{result?.comment && (
+								{result.comment && (
 									<span className="mt-1 block rounded border bg-background px-2 py-1 text-xs text-muted-foreground">
 										{result.comment}
 									</span>

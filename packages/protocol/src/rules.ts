@@ -149,6 +149,6 @@ export interface RulePreview {
 	actorRequired: boolean;
 	conditions: RulePreviewCondition[];
 	actions: RulePreviewAction[];
-	/** Whether the draft would fire as a whole: trigger, every condition and every action valid. */
+	/** Whether the trigger and conditions match and the actions pass destination validation. */
 	fires: boolean;
 }
