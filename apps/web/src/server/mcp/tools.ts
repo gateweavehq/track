@@ -1629,6 +1629,72 @@ export function createTrackServer(access: TrackAccess): McpServer {
 			}),
 	);
 
+	server.registerPrompt(
+		"triage_inbox",
+		{
+			title: "Triage my inbox",
+			description:
+				"Turn new intake requests into accepted or declined work, one careful decision at a time.",
+			argsSchema: z.object({
+				workspace: z.string().optional().describe("Workspace slug, if known"),
+			}),
+		},
+		({ workspace }) => ({
+			messages: [
+				{
+					role: "user" as const,
+					content: {
+						type: "text" as const,
+						text: `Help me triage the intake inbox in Track${workspace ? ` for workspace ${workspace}` : ""}. If the workspace is not known, call list_workspaces first and ask which one to use. Inspect the workspace with get_workspace, find intake or triage requests with search_issues, then read each candidate with get_issue before deciding. Use triage_request only after checking duplicates, unclear scope and whether the request belongs in the product at all. Do not bulk-accept. For each decision, give the key, accept or decline, and one sentence of evidence. Stop and ask when a request needs a product-owner judgment.`,
+					},
+				},
+			],
+		}),
+	);
+	server.registerPrompt(
+		"what_changed_this_week",
+		{
+			title: "What changed this week",
+			description:
+				"Summarize recent issue and project movement without guessing from titles alone.",
+			argsSchema: z.object({
+				workspace: z.string().optional().describe("Workspace slug, if known"),
+			}),
+		},
+		({ workspace }) => ({
+			messages: [
+				{
+					role: "user" as const,
+					content: {
+						type: "text" as const,
+						text: `Summarize what changed in Track this week${workspace ? ` in workspace ${workspace}` : ""}. If the workspace is not known, call list_workspaces first and ask which one to use. Use search_issues for recently updated issues, list_project_updates for project updates, and get_issue for the small number of issues that matter. Separate merged or completed work, work now in progress, blockers, and decisions needed from a person. Cite issue keys for every claim; do not infer progress from titles or timestamps alone.`,
+					},
+				},
+			],
+		}),
+	);
+	server.registerPrompt(
+		"plan_issue",
+		{
+			title: "Plan this issue",
+			description: "Read one Track issue and turn it into a small implementation plan with checks.",
+			argsSchema: z.object({
+				workspace: z.string().optional().describe("Workspace slug, if known"),
+				issue: z.string().optional().describe("Issue key, such as TRK-1"),
+			}),
+		},
+		({ workspace, issue }) => ({
+			messages: [
+				{
+					role: "user" as const,
+					content: {
+						type: "text" as const,
+						text: `Plan the Track issue${issue ? ` ${issue}` : ""}${workspace ? ` in workspace ${workspace}` : ""}. If the workspace or issue is missing, use list_workspaces or search_issues only to narrow the choices, then ask before planning. Read the issue with get_issue, including its comments and linked pull requests when available. Produce: the outcome, acceptance criteria, relevant files or systems named in the issue, the smallest safe first slice, tests or checks that prove it, and open questions. Do not invent requirements that the issue does not state.`,
+					},
+				},
+			],
+		}),
+	);
 	return server;
 }
 
