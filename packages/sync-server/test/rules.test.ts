@@ -424,3 +424,126 @@ describe("rules", () => {
 		expect(await ruleLogs()).toEqual([]);
 	});
 });
+
+describe("rule previews", () => {
+	const previewInput = {
+		issueId: "i-1",
+		trigger: { kind: "issue.created" as const },
+		conditions: [{ kind: "label" as const, has: "bug" }],
+		actions: [{ kind: "comment" as const, body: "{{key}}: {{title}} by {{actor}}" }],
+		changedFields: [],
+		actorId: alice.id,
+	};
+
+	it("evaluates a matching draft and renders its comment without writing", async () => {
+		const { workspace, createIssue, snapshot } = await setup();
+		await createIssue("i-1", { labelIds: ["bug"] });
+		const before = await snapshot();
+
+		const result = await workspace.rulePreview(owner, previewInput);
+
+		expect(result).toMatchObject({
+			ok: true,
+			value: {
+				issue: { id: "i-1", key: "ENG-1" },
+				triggerMatches: true,
+				actorRequired: true,
+				fires: true,
+				conditions: [{ index: 0, holds: true }],
+				actions: [
+					{
+						index: 0,
+						valid: true,
+						detail: null,
+						comment: "ENG-1: Issue i-1 by Alice",
+					},
+				],
+			},
+		});
+		const after = await snapshot();
+		expect(after.version).toBe(before.version);
+		expect(after.issues).toEqual(before.issues);
+		expect(after.comments).toEqual(before.comments);
+		expect(after.ruleLogs).toEqual(before.ruleLogs);
+		expect(after.activities).toEqual(before.activities);
+	});
+
+	it("reports a condition that fails on the current issue", async () => {
+		const { workspace, createIssue } = await setup();
+		await createIssue("i-1", { labelIds: ["bug"] });
+
+		const result = await workspace.rulePreview(owner, {
+			...previewInput,
+			conditions: [{ kind: "priority", is: 1 }],
+		});
+
+		expect(result).toMatchObject({
+			ok: true,
+			value: {
+				fires: false,
+				conditions: [{ index: 0, holds: false }],
+			},
+		});
+	});
+
+	it("reports an invalid destination without firing", async () => {
+		const { workspace, createIssue } = await setup();
+		await createIssue("i-1");
+		await workspace.removeMember(coder.id);
+
+		const result = await workspace.rulePreview(owner, {
+			...previewInput,
+			conditions: [],
+			actions: [{ kind: "assign", memberId: coder.id }],
+			actorId: null,
+		});
+
+		expect(result).toMatchObject({
+			ok: true,
+			value: {
+				fires: false,
+				actions: [{ index: 0, valid: false, detail: "assignee" }],
+			},
+		});
+	});
+
+	it("uses the update fields the preview names", async () => {
+		const { workspace, createIssue } = await setup();
+		await createIssue("i-1");
+		const input = {
+			...previewInput,
+			trigger: { kind: "issue.updated" as const, fields: ["priority" as const] },
+			conditions: [],
+			actions: [{ kind: "setPriority" as const, priority: 1 as const }],
+			actorId: null,
+		};
+
+		expect(
+			await workspace.rulePreview(owner, { ...input, changedFields: ["labels"] }),
+		).toMatchObject({
+			ok: true,
+			value: { triggerMatches: false, fires: false },
+		});
+		expect(
+			await workspace.rulePreview(owner, { ...input, changedFields: ["priority"] }),
+		).toMatchObject({
+			ok: true,
+			value: { triggerMatches: true, fires: true },
+		});
+	});
+
+	it("is for admins alone and asks who acted when the draft needs one", async () => {
+		const { workspace, createIssue } = await setup();
+		await createIssue("i-1");
+
+		expect(await workspace.rulePreview(alice, previewInput)).toMatchObject({
+			ok: false,
+			reason: "forbidden",
+		});
+		expect(await workspace.rulePreview(owner, { ...previewInput, actorId: null })).toMatchObject({
+			ok: false,
+			reason: "invalid",
+			message: "Choose who acted",
+		});
+	});
+});

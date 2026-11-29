@@ -102,7 +102,7 @@ const nonEmpty = (patch: object) => Object.keys(patch).length > 0;
 // Rules. The shapes mirror the types in `rules.ts`; what a name or an id refers to is checked on
 // the server, which knows the workspace.
 const ruleName = userText.trim().min(1).max(128);
-const ruleTrigger = z.discriminatedUnion("kind", [
+export const ruleTriggerSchema = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("issue.created") }),
 	z.object({
 		kind: z.literal("issue.updated"),
@@ -110,7 +110,7 @@ const ruleTrigger = z.discriminatedUnion("kind", [
 	}),
 	z.object({ kind: z.literal("comment.created") }),
 ]);
-const ruleCondition = z.discriminatedUnion("kind", [
+export const ruleConditionSchema = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("status"), is: statusKey }),
 	z.object({ kind: z.literal("priority"), is: priority }),
 	z.object({ kind: z.literal("assignee"), is: id.nullable() }),
@@ -121,7 +121,7 @@ const ruleCondition = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("actorRole"), is: z.enum(MEMBER_ROLES) }),
 ]);
 const ruleCommentBody = userText.trim().min(1).max(MAX_COMMENT_BODY_LENGTH);
-const ruleAction = z.discriminatedUnion("kind", [
+export const ruleActionSchema = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("setStatus"), status: statusKey }),
 	z.object({ kind: z.literal("setPriority"), priority }),
 	z.object({ kind: z.literal("assign"), memberId: id.nullable() }),
@@ -138,9 +138,9 @@ const ruleAction = z.discriminatedUnion("kind", [
 const ruleFields = {
 	name: ruleName,
 	enabled: z.boolean(),
-	trigger: ruleTrigger,
-	conditions: z.array(ruleCondition).max(MAX_RULE_CONDITIONS),
-	actions: z.array(ruleAction).min(1).max(MAX_RULE_ACTIONS),
+	trigger: ruleTriggerSchema,
+	conditions: z.array(ruleConditionSchema).max(MAX_RULE_CONDITIONS),
+	actions: z.array(ruleActionSchema).min(1).max(MAX_RULE_ACTIONS),
 };
 
 /** Inbox items one `inbox.update` changes at most, as when marking everything read. */

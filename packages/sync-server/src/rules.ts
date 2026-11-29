@@ -6,6 +6,8 @@ import {
 	type RuleAction,
 	type RuleCondition,
 	type RuleLogKind,
+	type RulePreview,
+	type RulePreviewRequest,
 	type RuleTrigger,
 	type RuleTriggerField,
 	ruleActorId,
@@ -210,40 +212,40 @@ export function conditionsHold(
 	issue: schema.IssueRow,
 	eventActorId: string,
 ): boolean {
-	for (const condition of conditions) {
-		switch (condition.kind) {
-			case "status":
-				if (issue.status !== condition.is) return false;
-				break;
-			case "priority":
-				if (issue.priority !== condition.is) return false;
-				break;
-			case "assignee":
-				if (issue.assigneeId !== condition.is) return false;
-				break;
-			case "team":
-				if (issue.teamId !== condition.is) return false;
-				break;
-			case "label":
-				if (!issue.labelIds.includes(condition.has)) return false;
-				break;
-			case "text": {
-				const text = `${issue.title}\n${issue.description ?? ""}`.toLowerCase();
-				if (!text.includes(condition.contains.toLowerCase())) return false;
-				break;
-			}
-			case "actor":
-				if (eventActorId !== condition.is) return false;
-				break;
-			case "actorRole": {
-				// Only members have roles; a rule or Track itself matches no role.
-				const member = activeMember(db, eventActorId);
-				if (!member || member.role !== condition.is) return false;
-				break;
-			}
+	return conditions.every((condition) => conditionHolds(db, condition, issue, eventActorId));
+}
+
+/** Whether one condition holds, for both firing and the read-only preview. */
+export function conditionHolds(
+	db: Db,
+	condition: RuleCondition,
+	issue: schema.IssueRow,
+	eventActorId: string,
+): boolean {
+	switch (condition.kind) {
+		case "status":
+			return issue.status === condition.is;
+		case "priority":
+			return issue.priority === condition.is;
+		case "assignee":
+			return issue.assigneeId === condition.is;
+		case "team":
+			return issue.teamId === condition.is;
+		case "label":
+			return issue.labelIds.includes(condition.has);
+		case "text": {
+			const text = `${issue.title}
+${issue.description ?? ""}`.toLowerCase();
+			return text.includes(condition.contains.toLowerCase());
+		}
+		case "actor":
+			return eventActorId === condition.is;
+		case "actorRole": {
+			// Only members have roles; a rule or Track itself matches no role.
+			const member = activeMember(db, eventActorId);
+			return member?.role === condition.is;
 		}
 	}
-	return true;
 }
 
 /** Fills a comment template's `{{key}}`, `{{title}}` and `{{actor}}` from the issue at hand. */
@@ -346,4 +348,65 @@ export function validateAction(db: Db, action: RuleAction, issue: schema.IssueRo
 			return template ? null : "template";
 		}
 	}
+}
+
+/**
+ * Evaluates a draft rule against the issue as it is now, without writing anything. The inputs
+ * carry the trigger facts history does not keep whole: which fields changed and who acted.
+ */
+export function previewRule(db: Db, request: RulePreviewRequest): RulePreview | null {
+	const issue = db
+		.select()
+		.from(schema.issues)
+		.where(and(eq(schema.issues.id, request.issueId), isNull(schema.issues.deletedAt)))
+		.get();
+	if (!issue) return null;
+	const actorRequired =
+		request.conditions.some(
+			(condition) => condition.kind === "actor" || condition.kind === "actorRole",
+		) ||
+		request.actions.some(
+			(action) => action.kind === "comment" && action.body.includes("{{actor}}"),
+		);
+	const actor = request.actorId === null ? null : activeMember(db, request.actorId);
+	if (request.actorId !== null && !actor) {
+		throw new MutationRejected("not_found", "Actor not found");
+	}
+	if (actorRequired && !actor) {
+		throw new MutationRejected("invalid", "Choose who acted");
+	}
+
+	const team = db.select().from(schema.teams).where(eq(schema.teams.id, issue.teamId)).get();
+	const eventActorId = actor?.userId ?? "";
+	const changed = new Set(request.changedFields);
+	const matches = triggerMatches(request.trigger, request.trigger.kind, changed);
+	const conditions = request.conditions.map((condition, index) => ({
+		index,
+		holds: conditionHolds(db, condition, issue, eventActorId),
+	}));
+	const actorName = actor?.name ?? "Someone";
+	const actions = request.actions.map((action, index) => {
+		const detail = validateAction(db, action, issue);
+		return {
+			index,
+			valid: detail === null,
+			detail,
+			comment:
+				action.kind === "comment"
+					? fillCommentTemplate(action.body, issue, team?.key ?? "", actorName)
+					: null,
+		};
+	});
+	return {
+		issue: {
+			id: issue.id,
+			key: `${team?.key ?? ""}-${issue.number}`,
+			title: issue.title,
+		},
+		triggerMatches: matches,
+		actorRequired,
+		conditions,
+		actions,
+		fires: matches && conditions.every(({ holds }) => holds) && actions.every(({ valid }) => valid),
+	};
 }

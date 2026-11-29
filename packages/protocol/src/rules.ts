@@ -120,3 +120,35 @@ export function ruleActorId(ruleId: string): string {
 export function ruleIdOfActor(actorId: string): string | null {
 	return actorId.startsWith("rule:") ? actorId.slice("rule:".length) : null;
 }
+
+/** How one draft condition did in a preview, in the order the form holds them. */
+export interface RulePreviewCondition {
+	index: number;
+	holds: boolean;
+}
+
+/**
+ * How one draft action would do in a preview. `detail` names the invalid destination as the
+ * firing log would, and `comment` is the rendered body of a comment action.
+ */
+export interface RulePreviewAction {
+	index: number;
+	valid: boolean;
+	detail: string | null;
+	comment: string | null;
+}
+
+/**
+ * A read-only preview of a draft rule against a current issue snapshot. It is not a historical
+ * replay: the inputs say what changed and who acted, because neither the coalesced activity list
+ * nor the pruned oplog retains every trigger input.
+ */
+export interface RulePreview {
+	issue: { id: string; key: string; title: string };
+	triggerMatches: boolean;
+	actorRequired: boolean;
+	conditions: RulePreviewCondition[];
+	actions: RulePreviewAction[];
+	/** Whether the draft would fire as a whole: trigger, every condition and every action valid. */
+	fires: boolean;
+}

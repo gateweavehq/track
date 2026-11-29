@@ -36,9 +36,11 @@ import {
 	type PullRequest,
 	type RejectReason,
 	type RestoreCounts,
+	type RulePreview,
 	reconcileWorkRunInput,
 	registerWorkRunInput,
 	reportWorkRunInput,
+	rulePreviewRequest,
 	type ServerMessage,
 	type Snapshot,
 	type Source,
@@ -169,6 +171,7 @@ import {
 	requesterReply,
 	takeRequesterNotices,
 } from "./requesters";
+import { previewRule as evaluateRulePreview } from "./rules";
 import {
 	nextSignalExpiry,
 	processSourceEvent,
@@ -431,6 +434,35 @@ export class WorkspaceDO extends DurableObject {
 			ok: true,
 			value: findArchivedIssuesPage(this.#db, request.data),
 		}));
+	}
+
+	/**
+	 * A read-only preview of a draft rule on a live issue, for admins. It evaluates the same
+	 * trigger, conditions, destinations and comment template as a firing, but writes nothing:
+	 * no draft, issue, comment, rule log, counter, notification or delivery.
+	 */
+	rulePreview(member: MemberProfile, input: unknown): WebhookResult<RulePreview> {
+		const request = rulePreviewRequest.safeParse(input);
+		if (!request.success) return { ok: false, reason: "invalid", message: "Invalid rule preview" };
+		return this.#read(member, () => {
+			const row = activeMember(this.#db, member.id);
+			if (!row || !isAdminRole(row.role)) {
+				return {
+					ok: false,
+					reason: "forbidden",
+					message: "Only workspace admins can preview rules",
+				};
+			}
+			try {
+				const preview = evaluateRulePreview(this.#db, request.data);
+				return preview
+					? { ok: true, value: preview }
+					: { ok: false, reason: "not_found", message: "Issue not found" };
+			} catch (error) {
+				if (!(error instanceof MutationRejected)) throw error;
+				return { ok: false, reason: error.reason, message: error.message };
+			}
+		});
 	}
 
 	syncMember(member: MemberProfile): void {

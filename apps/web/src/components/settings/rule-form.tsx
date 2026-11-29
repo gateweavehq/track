@@ -37,6 +37,7 @@ import {
 	useTemplates,
 } from "#/lib/queries";
 import { type Recipe, TEXT } from "#/lib/rules";
+import { RulePreviewPanel } from "./rule-preview-panel";
 import { selectClass } from "./source-form";
 
 /**
@@ -213,6 +214,7 @@ export function RuleDialog({
 						onChange={(conditions) => patch({ conditions })}
 					/>
 					<ActionsEditor actions={draft.actions} onChange={(actions) => patch({ actions })} />
+					<RulePreviewPanel draft={draft} />
 					{error && (
 						<p role="alert" className="text-sm text-destructive">
 							{error}
