@@ -25,7 +25,13 @@ import { actorName } from "#/lib/actors";
 import { formatDateTime, formatRelative } from "#/lib/dates";
 import { issueKey } from "#/lib/issues";
 import { send } from "#/lib/mutations";
-import { useIntakeIssues, useMembersById, useStatuses, useTeamStatuses } from "#/lib/queries";
+import {
+	useIntakeIssues,
+	useMembersById,
+	useRulesById,
+	useStatuses,
+	useTeamStatuses,
+} from "#/lib/queries";
 import { statusOf } from "#/lib/statuses";
 import { StatusIcon } from "./meta";
 
@@ -187,6 +193,7 @@ export function TeamIntake({ team }: { team: Team }) {
 	const issues = useIntakeIssues(team.id);
 	const statuses = useStatuses();
 	const members = useMembersById();
+	const rules = useRulesById();
 	const actions = useWorkspaceActions();
 	const admin = isAdmin(useMyRole());
 	const [sharing, setSharing] = useState(false);
@@ -247,7 +254,7 @@ export function TeamIntake({ team }: { team: Team }) {
 				<ul aria-label={`${team.name} intake`} className="divide-y">
 					{issues.map((issue) => {
 						const key = issueKey(team, issue);
-						const creator = actorName(issue.creatorId, members);
+						const creator = actorName(issue.creatorId, members, rules);
 						return (
 							<li
 								key={issue.id}

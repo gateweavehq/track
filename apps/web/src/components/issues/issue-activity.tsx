@@ -59,6 +59,7 @@ import {
 	useLabelsById,
 	useMembersById,
 	useProjectsById,
+	useRulesById,
 	useStatuses,
 	useTeamsById,
 } from "#/lib/queries";
@@ -174,13 +175,14 @@ function HistoryItem({
 	at: number;
 }) {
 	const members = useMembersById();
+	const rules = useRulesById();
 	const labels = useLabelsById();
 	const projects = useProjectsById();
 	const issues = useIssuesById();
 	const teams = useTeamsById();
 	const cycles = useCyclesById();
 	const statuses = useStatuses();
-	const name = (id: string | null) => (id ? actorName(id, members) : "nobody");
+	const name = (id: string | null) => (id ? actorName(id, members, rules) : "nobody");
 	// A removed status keeps its row, so history still names it.
 	const status = (key: string) => statusOf(statuses, { teamId, status: key });
 	const projectName = (id: string | null) =>
@@ -491,13 +493,14 @@ function CommentItem({ comment, readOnly }: { comment: Comment; readOnly: boolea
 	const { userId } = useWorkspace();
 	const role = useMyRole();
 	const members = useMembersById();
+	const rules = useRulesById();
 	const author = members.get(comment.authorId);
 	const [editing, setEditing] = useState(false);
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const mine = comment.authorId === userId;
 	const canDelete = !readOnly && (mine || isAdmin(role));
 	// A requester's reply by email is by Email, as the request is.
-	const name = actorName(comment.authorId, members);
+	const name = actorName(comment.authorId, members, rules);
 
 	return (
 		<article

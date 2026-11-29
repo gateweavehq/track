@@ -34,6 +34,7 @@ import {
 	useIssueStatus,
 	useMembersById,
 	useProject,
+	useRulesById,
 	useTeamsById,
 } from "#/lib/queries";
 import { cn } from "#/lib/utils";
@@ -70,6 +71,7 @@ export function IssueDetail({ issue, team }: { issue: ActiveIssue; team: Team })
 	const update = useUpdateIssue();
 	const issueStatus = useIssueStatus(issue);
 	const members = useMembersById();
+	const rules = useRulesById();
 	const [menu, setMenu] = useState<IssueField | null>(null);
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const key = issueKey(team, issue);
@@ -329,7 +331,7 @@ export function IssueDetail({ issue, team }: { issue: ActiveIssue; team: Team })
 							<div className="flex justify-between gap-2 px-2">
 								<dt>Created by</dt>
 								<dd className="truncate text-foreground/80">
-									{actorName(issue.creatorId, members)}
+									{actorName(issue.creatorId, members, rules)}
 								</dd>
 							</div>
 							<div className="flex justify-between gap-2 px-2">

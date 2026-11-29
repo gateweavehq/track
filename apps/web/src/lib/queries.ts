@@ -255,6 +255,13 @@ export function useRules(): Rule[] {
 	return useQuery(selectRules, shallowEqual);
 }
 
+const selectRulesById = (state: SyncState) => state.rules;
+
+/** Every rule by id, for naming what a rule did. */
+export function useRulesById(): ReadonlyMap<string, Rule> {
+	return useQuery(selectRulesById);
+}
+
 /** A rule's log entries, newest first. */
 export function useRuleLogs(ruleId: string): RuleLog[] {
 	return useQuery(

@@ -40,6 +40,7 @@ import {
 	useIssueStatus,
 	useMembersById,
 	useProject,
+	useRulesById,
 	useStatuses,
 	useTeamsById,
 } from "#/lib/queries";
@@ -260,6 +261,7 @@ export function ArchivedIssueDetail({ issue, team }: { issue: ArchivedIssue; tea
 /** What only the server's copy of an archived issue has: priority, assignee and labels. */
 function WholeFields({ issue }: { issue: Issue }) {
 	const members = useMembersById();
+	const rules = useRulesById();
 	const assignee = issue.assigneeId ? members.get(issue.assigneeId) : undefined;
 	return (
 		<>
@@ -270,7 +272,7 @@ function WholeFields({ issue }: { issue: Issue }) {
 			<Field label="Assignee">
 				<MemberAvatar member={assignee} className="size-4" />
 				{issue.assigneeId ? (
-					actorName(issue.assigneeId, members)
+					actorName(issue.assigneeId, members, rules)
 				) : (
 					<span className="text-muted-foreground">Unassigned</span>
 				)}
@@ -289,13 +291,14 @@ function WholeFields({ issue }: { issue: Issue }) {
 /** The server's copy's dates, and who made the issue. */
 function DateFields({ issue }: { issue: Issue }) {
 	const members = useMembersById();
+	const rules = useRulesById();
 	return (
 		<>
 			{issue.startDate && <Field label="Start date">{formatDay(issue.startDate)}</Field>}
 			{issue.dueDate && <Field label="Due date">{formatDay(issue.dueDate)}</Field>}
 			<Field label="Created">
 				<span title={formatDateTime(issue.createdAt)}>
-					{formatRelative(issue.createdAt)} by {actorName(issue.creatorId, members)}
+					{formatRelative(issue.createdAt)} by {actorName(issue.creatorId, members, rules)}
 				</span>
 			</Field>
 		</>

@@ -50,6 +50,7 @@ import {
 	useLabelsById,
 	useMembersById,
 	useProjectsById,
+	useRulesById,
 	useStatuses,
 	useTeamsById,
 } from "#/lib/queries";
@@ -223,6 +224,7 @@ function InboxRow({
 	const { slug } = useWorkspace();
 	const teams = useTeamsById();
 	const members = useMembersById();
+	const rules = useRulesById();
 	const { item, issue } = entry;
 	const key = issueKey(teams.get(issue.teamId), issue);
 	const actor = members.get(item.actorId);
@@ -265,7 +267,7 @@ function InboxRow({
 					{unread && <span className="sr-only">, unread</span>}
 				</Link>
 				<p className="truncate text-muted-foreground">
-					<span className="text-foreground">{actorName(item.actorId, members)}</span>{" "}
+					<span className="text-foreground">{actorName(item.actorId, members, rules)}</span>{" "}
 					<EventText event={item.event} issue={issue} />
 				</p>
 			</div>
