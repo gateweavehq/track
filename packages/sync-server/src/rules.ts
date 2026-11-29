@@ -57,9 +57,15 @@ export function updateRule(
 	requireAdmin(actor);
 	const rule = findRule(db, args.id);
 	if (!rule) throw new MutationRejected("not_found", "Rule not found");
-	const conditions = args.patch.conditions ?? rule.conditions;
-	const actions = args.patch.actions ?? rule.actions;
-	validateReferences(db, conditions, actions);
+	// An admin must be able to stop a rule after a referenced record disappears.
+	const pauseOnly = args.patch.enabled === false && Object.keys(args.patch).length === 1;
+	if (!pauseOnly) {
+		validateReferences(
+			db,
+			args.patch.conditions ?? rule.conditions,
+			args.patch.actions ?? rule.actions,
+		);
+	}
 
 	const row = db
 		.update(schema.rules)

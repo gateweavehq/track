@@ -147,35 +147,28 @@ export type Recipe = {
 
 export const RECIPES: Recipe[] = [
 	{
-		id: "welcome",
-		name: "Welcome new issues",
-		blurb: "Comment on every new issue, naming its key and who filed it.",
+		id: "team-triage",
+		name: "Triage new issues",
+		blurb: "Assign new issues from one team and give them a label.",
 		rule: {
-			name: "Welcome new issues",
+			name: "Triage new issues",
 			trigger: { kind: "issue.created" },
-			conditions: [],
+			conditions: [{ kind: "team", is: "" }],
 			actions: [
-				{
-					kind: "comment",
-					body: "Thanks for filing {{key}} — someone will pick it up. ({{actor}}, thanks!)",
-				},
+				{ kind: "assign", memberId: "" },
+				{ kind: "addLabel", labelId: "" },
 			],
 		},
 	},
 	{
-		id: "urgent-comment",
-		name: "Notice urgent work",
-		blurb: "When an issue becomes urgent, say so on it.",
+		id: "urgent-bugs",
+		name: "Prioritize labelled bugs",
+		blurb: "Set an issue to Urgent when its labels change and it has your bug label.",
 		rule: {
-			name: "Notice urgent work",
-			trigger: { kind: "issue.updated", fields: ["priority"] },
-			conditions: [{ kind: "priority", is: 1 }],
-			actions: [
-				{
-					kind: "comment",
-					body: "{{key}} is urgent now — {{actor}} raised it.",
-				},
-			],
+			name: "Prioritize labelled bugs",
+			trigger: { kind: "issue.updated", fields: ["labels"] },
+			conditions: [{ kind: "label", has: "" }],
+			actions: [{ kind: "setPriority", priority: 1 }],
 		},
 	},
 ];

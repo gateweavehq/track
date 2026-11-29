@@ -76,6 +76,53 @@ function assignOnBug(memberId: string) {
 }
 
 describe("rules", () => {
+	it("can pause a rule whose label was deleted and requires a valid label to resume", async () => {
+		const { as, ok, rules } = await setup();
+		await ok(owner, assignOnBug(coder.id));
+		await ok(owner, { name: "label.delete", args: { id: "bug" } });
+
+		const combined = await as(owner, {
+			name: "rule.update",
+			args: { id: "rule-1", patch: { enabled: false, name: "Edited" } },
+		});
+		expect(combined).toMatchObject({ ok: false, reason: "not_found" });
+
+		await ok(owner, { name: "rule.update", args: { id: "rule-1", patch: { enabled: false } } });
+		expect(await rules()).toEqual([expect.objectContaining({ id: "rule-1", enabled: false })]);
+
+		const resumed = await as(owner, {
+			name: "rule.update",
+			args: { id: "rule-1", patch: { enabled: true } },
+		});
+		expect(resumed).toMatchObject({ ok: false, reason: "not_found" });
+
+		await ok(owner, {
+			name: "rule.update",
+			args: { id: "rule-1", patch: { enabled: true, conditions: [] } },
+		});
+		expect(await rules()).toEqual([expect.objectContaining({ id: "rule-1", enabled: true })]);
+	});
+
+	it("can pause and repair a rule whose assignee was removed", async () => {
+		const { workspace, as, ok, rules } = await setup();
+		await ok(owner, assignOnBug(coder.id));
+		await workspace.removeMember(coder.id);
+		await ok(owner, { name: "rule.update", args: { id: "rule-1", patch: { enabled: false } } });
+		const resumed = await as(owner, {
+			name: "rule.update",
+			args: { id: "rule-1", patch: { enabled: true } },
+		});
+		expect(resumed).toMatchObject({ ok: false, reason: "not_found" });
+		const actions = [{ kind: "assign" as const, memberId: null }];
+		await ok(owner, {
+			name: "rule.update",
+			args: { id: "rule-1", patch: { enabled: true, actions } },
+		});
+		expect(await rules()).toEqual([
+			expect.objectContaining({ id: "rule-1", enabled: true, actions }),
+		]);
+	});
+
 	it("are made, changed and removed by admins alone", async () => {
 		const { as, ok, rules } = await setup();
 		const created = assignOnBug(coder.id);

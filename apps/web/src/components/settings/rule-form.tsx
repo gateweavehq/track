@@ -116,11 +116,18 @@ export function RuleDialog({
 	const client = useSyncClient();
 	const [draft, setDraft] = useState<RuleDraft>(() => draftOf(rule, recipe));
 	const [error, setError] = useState<string | null>(null);
-	const patch = (part: Partial<RuleDraft>) => setDraft((now) => ({ ...now, ...part }));
+	const statusKeys = useStatusKeys();
+	const members = useActiveMembers();
+	const patch = (part: Partial<RuleDraft>) => {
+		setError(null);
+		setDraft((now) => ({ ...now, ...part }));
+	};
 
 	/** The first row still holding its placeholder, as a sentence the user can act on. */
 	const incomplete = (): string | null => {
 		for (const condition of draft.conditions) {
+			if (condition.kind === "status" && !statusKeys.some(({ key }) => key === condition.is))
+				return "Choose a status for the condition.";
 			if ((condition.kind === "team" || condition.kind === "actor") && !condition.is)
 				return "A condition still asks you to pick.";
 			if (condition.kind === "label" && !condition.has)
@@ -129,6 +136,14 @@ export function RuleDialog({
 				return "A text condition has nothing to look for.";
 		}
 		for (const action of draft.actions) {
+			if (action.kind === "setStatus" && !statusKeys.some(({ key }) => key === action.status))
+				return "Choose the status to set.";
+			if (
+				action.kind === "assign" &&
+				action.memberId !== null &&
+				!members.some(({ id }) => id === action.memberId)
+			)
+				return "Choose a member or Unassign for the assignment.";
 			if ((action.kind === "addLabel" || action.kind === "removeLabel") && !action.labelId)
 				return "A label action still asks you to pick a label.";
 			if (action.kind === "createLinkedIssue" && !action.templateId)
@@ -281,7 +296,7 @@ function TriggerEditor({
 function defaultCondition(kind: RuleCondition["kind"]): RuleCondition {
 	switch (kind) {
 		case "status":
-			return { kind, is: "backlog" };
+			return { kind, is: "" };
 		case "priority":
 			return { kind, is: 1 };
 		case "assignee":
@@ -391,6 +406,33 @@ function useStatusKeys(): { key: string; name: string }[] {
 	return [...byKey.entries()].map(([key, name]) => ({ key, name }));
 }
 
+function StatusSelect({
+	label,
+	value,
+	onChange,
+}: {
+	label: string;
+	value: string;
+	onChange: (key: string) => void;
+}) {
+	const statuses = useStatusKeys();
+	return (
+		<select
+			aria-label={label}
+			className={selectClass}
+			value={statuses.some(({ key }) => key === value) ? value : ""}
+			onChange={(event) => onChange(event.target.value)}
+		>
+			<option value="">Choose a status</option>
+			{statuses.map(({ key, name }) => (
+				<option key={key} value={key}>
+					{name}
+				</option>
+			))}
+		</select>
+	);
+}
+
 function ConditionValue({
 	condition,
 	onChange,
@@ -401,22 +443,14 @@ function ConditionValue({
 	const teams = useTeams();
 	const labels = useLabels();
 	const members = useActiveMembers();
-	const statusKeys = useStatusKeys();
 	switch (condition.kind) {
 		case "status":
 			return (
-				<select
-					aria-label="Status"
-					className={selectClass}
+				<StatusSelect
+					label="Condition status"
 					value={condition.is}
-					onChange={(event) => onChange({ ...condition, is: event.target.value })}
-				>
-					{statusKeys.map(({ key, name }) => (
-						<option key={key} value={key}>
-							{name}
-						</option>
-					))}
-				</select>
+					onChange={(is) => onChange({ ...condition, is })}
+				/>
 			);
 		case "priority":
 			return (
@@ -529,7 +563,7 @@ function ConditionValue({
 function defaultAction(kind: RuleAction["kind"]): RuleAction {
 	switch (kind) {
 		case "setStatus":
-			return { kind, status: "backlog" };
+			return { kind, status: "" };
 		case "setPriority":
 			return { kind, priority: 1 };
 		case "assign":
@@ -638,24 +672,16 @@ function ActionValue({
 }) {
 	const labels = useLabels();
 	const members = useActiveMembers();
-	const statusKeys = useStatusKeys();
 	const templates = useTemplates();
 	const cycles = useCyclesById();
 	switch (action.kind) {
 		case "setStatus":
 			return (
-				<select
-					aria-label="Status"
-					className={selectClass}
+				<StatusSelect
+					label="New status"
 					value={action.status}
-					onChange={(event) => onChange({ ...action, status: event.target.value })}
-				>
-					{statusKeys.map(({ key, name }) => (
-						<option key={key} value={key}>
-							{name}
-						</option>
-					))}
-				</select>
+					onChange={(status) => onChange({ ...action, status })}
+				/>
 			);
 		case "setPriority":
 			return (
@@ -674,15 +700,26 @@ function ActionValue({
 					))}
 				</select>
 			);
-		case "assign":
+		case "assign": {
+			const unassigned = " ";
+			const value = action.memberId ?? unassigned;
+			const known = value === unassigned || members.some(({ id }) => id === value);
 			return (
 				<select
 					aria-label="Member"
 					className={selectClass}
-					value={action.memberId ?? ""}
-					onChange={(event) => onChange({ ...action, memberId: event.target.value || null })}
+					value={known ? value : ""}
+					onChange={(event) =>
+						onChange({
+							...action,
+							memberId: event.target.value === unassigned ? null : event.target.value,
+						})
+					}
 				>
-					<option value="">Unassign</option>
+					<option value="" disabled>
+						Pick a member
+					</option>
+					<option value={unassigned}>Unassign</option>
 					{members.map((member) => (
 						<option key={member.id} value={member.id}>
 							{member.name}
@@ -691,6 +728,7 @@ function ActionValue({
 					))}
 				</select>
 			);
+		}
 		case "addLabel":
 		case "removeLabel":
 			return (
