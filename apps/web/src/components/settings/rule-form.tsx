@@ -8,7 +8,6 @@ import {
 	type RuleAction,
 	type RuleCondition,
 	type RuleTrigger,
-	type RuleTriggerField,
 } from "@gateweave/track-protocol";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import { useSyncClient } from "@gateweave/track-sync-client/react";
@@ -39,6 +38,17 @@ import {
 } from "#/lib/queries";
 import { type Recipe, TEXT } from "#/lib/rules";
 import { selectClass } from "./source-form";
+
+/**
+ * Keys for the editor's rows. Rows are edited in place and their array is only ever changed
+ * through these helpers, so a row's key follows it for as long as it exists.
+ */
+function useRowKeys(count: number): [string[], (update: (keys: string[]) => string[]) => void] {
+	const [keys, setKeys] = useState<string[]>(() =>
+		Array.from({ length: count }, () => crypto.randomUUID()),
+	);
+	return [keys, setKeys];
+}
 
 const TEXT_FORM = {
 	triggerKinds: {
@@ -219,8 +229,9 @@ function TriggerEditor({
 					</p>
 					<div className="flex flex-wrap gap-x-4 gap-y-1.5">
 						{RULE_TRIGGER_FIELDS.map((field) => (
-							<label key={field} className="flex items-center gap-2 text-sm">
+							<span key={field} className="flex items-center gap-2 text-sm">
 								<Checkbox
+									aria-label={TEXT.fieldNames[field]}
 									checked={trigger.fields.includes(field)}
 									onCheckedChange={(checked) =>
 										onChange({
@@ -232,7 +243,7 @@ function TriggerEditor({
 									}
 								/>
 								{TEXT.fieldNames[field]}
-							</label>
+							</span>
 						))}
 					</div>
 				</div>
@@ -270,15 +281,19 @@ function ConditionsEditor({
 	onChange: (conditions: RuleCondition[]) => void;
 }) {
 	const [adding, setAdding] = useState<RuleCondition["kind"]>("status");
+	const [keys, setKeys] = useRowKeys(conditions.length);
 	return (
 		<fieldset className="space-y-2">
 			<legend className="text-sm font-medium">If — every one of these holds</legend>
 			{conditions.map((condition, index) => (
 				<ConditionRow
-					key={index}
+					key={keys[index]}
 					condition={condition}
 					onChange={(next) => onChange(conditions.map((each, i) => (i === index ? next : each)))}
-					onRemove={() => onChange(conditions.filter((_, i) => i !== index))}
+					onRemove={() => {
+						setKeys((now) => now.filter((_, i) => i !== index));
+						onChange(conditions.filter((_, i) => i !== index));
+					}}
 				/>
 			))}
 			{conditions.length < MAX_RULE_CONDITIONS && (
@@ -299,7 +314,10 @@ function ConditionsEditor({
 						type="button"
 						variant="outline"
 						size="sm"
-						onClick={() => onChange([...conditions, defaultCondition(adding)])}
+						onClick={() => {
+							setKeys((now) => [...now, crypto.randomUUID()]);
+							onChange([...conditions, defaultCondition(adding)]);
+						}}
 					>
 						<Plus />
 						Add condition
@@ -511,6 +529,7 @@ function ActionsEditor({
 	onChange: (actions: RuleAction[]) => void;
 }) {
 	const [adding, setAdding] = useState<RuleAction["kind"]>("setStatus");
+	const [keys, setKeys] = useRowKeys(actions.length);
 	return (
 		<fieldset className="space-y-2">
 			<legend className="text-sm font-medium">Then — do these, in order</legend>
@@ -519,10 +538,13 @@ function ActionsEditor({
 			)}
 			{actions.map((action, index) => (
 				<ActionRow
-					key={index}
+					key={keys[index]}
 					action={action}
 					onChange={(next) => onChange(actions.map((each, i) => (i === index ? next : each)))}
-					onRemove={() => onChange(actions.filter((_, i) => i !== index))}
+					onRemove={() => {
+						setKeys((now) => now.filter((_, i) => i !== index));
+						onChange(actions.filter((_, i) => i !== index));
+					}}
 				/>
 			))}
 			{actions.length < MAX_RULE_ACTIONS && (
@@ -543,7 +565,10 @@ function ActionsEditor({
 						type="button"
 						variant="outline"
 						size="sm"
-						onClick={() => onChange([...actions, defaultAction(adding)])}
+						onClick={() => {
+							setKeys((now) => [...now, crypto.randomUUID()]);
+							onChange([...actions, defaultAction(adding)]);
+						}}
 					>
 						<Plus />
 						Add action
