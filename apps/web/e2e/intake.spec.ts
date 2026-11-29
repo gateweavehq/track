@@ -1,4 +1,4 @@
-import turnstileTestKeys from "../src/lib/turnstile-test-keys.json";
+import turnstileTestKeys from "../src/lib/turnstile-test-keys.json" with { type: "json" };
 import { expect, newBrowserContext, test } from "./fixtures";
 import {
 	createIssue,
