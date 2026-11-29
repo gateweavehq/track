@@ -21,7 +21,20 @@ export default async function setup(project: TestProject) {
 			persist: false,
 		},
 	});
-	await worker.ready;
-	project.provide("syncUrl", (await worker.url).origin);
+	try {
+		await worker.ready;
+		const origin = (await worker.url).origin;
+		// The listener can be ready before the first workspace snapshot completes. Use a separate
+		// workspace for readiness so each test still opens its own fresh workspace.
+		const snapshot = await fetch(`${origin}/as/alice/api/sync/worker-readiness/snapshot`, {
+			signal: AbortSignal.timeout(15_000),
+		});
+		if (!snapshot.ok) throw new Error(`Worker readiness snapshot failed: ${snapshot.status}`);
+		await snapshot.arrayBuffer();
+		project.provide("syncUrl", origin);
+	} catch (error) {
+		await worker.dispose();
+		throw error;
+	}
 	return () => worker.dispose();
 }
