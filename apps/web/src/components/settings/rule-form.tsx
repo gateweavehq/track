@@ -118,8 +118,34 @@ export function RuleDialog({
 	const [error, setError] = useState<string | null>(null);
 	const patch = (part: Partial<RuleDraft>) => setDraft((now) => ({ ...now, ...part }));
 
+	/** The first row still holding its placeholder, as a sentence the user can act on. */
+	const incomplete = (): string | null => {
+		for (const condition of draft.conditions) {
+			if ((condition.kind === "team" || condition.kind === "actor") && !condition.is)
+				return "A condition still asks you to pick.";
+			if (condition.kind === "label" && !condition.has)
+				return "A condition still asks you to pick a label.";
+			if (condition.kind === "text" && !condition.contains.trim())
+				return "A text condition has nothing to look for.";
+		}
+		for (const action of draft.actions) {
+			if ((action.kind === "addLabel" || action.kind === "removeLabel") && !action.labelId)
+				return "A label action still asks you to pick a label.";
+			if (action.kind === "createLinkedIssue" && !action.templateId)
+				return "The linked-issue action still asks you to pick a template.";
+			if (action.kind === "comment" && !action.body.trim())
+				return "The comment action has nothing to say.";
+		}
+		return null;
+	};
+
 	function onSubmit(event: FormEvent) {
 		event.preventDefault();
+		const missing = incomplete();
+		if (missing) {
+			setError(missing);
+			return;
+		}
 		const fields = {
 			name: draft.name.trim(),
 			enabled: draft.enabled,
