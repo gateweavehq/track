@@ -120,6 +120,7 @@ export function RuleDialog({
 	const members = useActiveMembers();
 	const labels = useLabels();
 	const templates = useTemplates();
+	const cycles = useCyclesById();
 	const memberIds = new Set(members.map(({ id }) => id));
 	const labelIds = new Set(labels.map(({ id }) => id));
 	const templateIds = new Set(templates.map(({ id }) => id));
@@ -154,6 +155,12 @@ export function RuleDialog({
 				(!action.labelId || !labelIds.has(action.labelId))
 			)
 				return "A label action still asks you to pick a label.";
+			if (
+				action.kind === "moveToCycle" &&
+				action.cycleId !== null &&
+				cycles.get(action.cycleId)?.completedAt !== null
+			)
+				return "Choose a cycle or take the issue out of its cycle.";
 			if (
 				action.kind === "createLinkedIssue" &&
 				(!action.templateId || !templateIds.has(action.templateId))
@@ -784,14 +791,20 @@ function ActionValue({
 					</p>
 				</div>
 			);
-		case "moveToCycle":
+		case "moveToCycle": {
+			const unavailable = " ";
+			const needsCycle =
+				action.cycleId !== null && cycles.get(action.cycleId)?.completedAt !== null;
 			return (
 				<select
 					aria-label="Cycle"
 					className={selectClass}
-					value={action.cycleId ?? ""}
+					value={needsCycle ? unavailable : (action.cycleId ?? "")}
 					onChange={(event) => onChange({ ...action, cycleId: event.target.value || null })}
 				>
+					<option value={unavailable} disabled>
+						Pick a cycle
+					</option>
 					<option value="">Out of its cycle</option>
 					{[...cycles.values()]
 						.filter((cycle) => cycle.completedAt === null)
@@ -802,6 +815,7 @@ function ActionValue({
 						))}
 				</select>
 			);
+		}
 		case "createLinkedIssue":
 			return (
 				<select

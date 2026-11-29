@@ -157,6 +157,58 @@ test("a deleted label must be replaced before a rule is saved", async ({ page })
 	await expect(syncBadge(page)).toHaveText("Live");
 });
 
+test("a completed cycle requires an explicit replacement in a rule", async ({ page }) => {
+	const { slug } = await startWorkspace(page);
+	const teams = `/${slug}/settings/teams`;
+	const rules = `/${slug}/settings/rules`;
+	const cycleSettings = page.getByRole("dialog", { name: "Cycles for Engineering" });
+	const openCycleSettings = async () => {
+		await page.goto(teams);
+		await page.getByRole("button", { name: "Cycles for Engineering" }).click();
+	};
+	await openCycleSettings();
+	await cycleSettings.getByLabel("Work in cycles").click();
+	const today = await page.evaluate(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
+	await cycleSettings.getByLabel("Next cycle starts").fill(today);
+	await cycleSettings.getByRole("button", { name: "Save", exact: true }).click();
+	await expect(cycleSettings).toBeHidden();
+	await expect(page.getByRole("link", { name: "Engineering cycles" })).toBeVisible();
+
+	await page.goto(rules);
+	await page.getByRole("button", { name: "Create rule", exact: true }).click();
+	const create = page.getByRole("dialog", { name: "Create a rule" });
+	await create.getByLabel("Name").fill("Plan new work");
+	await create.getByRole("combobox", { name: "Action to add" }).selectOption("moveToCycle");
+	await create.getByRole("button", { name: "Add action" }).click();
+	await create.getByRole("combobox", { name: "Cycle" }).selectOption({ label: "Cycle 1" });
+	await create.getByRole("button", { name: "Create rule", exact: true }).click();
+	await expect(create).toBeHidden();
+	await expect(syncBadge(page)).toHaveText("Live");
+
+	await openCycleSettings();
+	await cycleSettings.getByLabel("Work in cycles").click();
+	await cycleSettings.getByRole("button", { name: "Turn off cycles" }).click();
+	await expect(cycleSettings).toBeHidden();
+	await expect(page.getByRole("link", { name: "Engineering cycles" })).toBeHidden();
+
+	await page.goto(rules);
+	await page.getByRole("button", { name: "Edit", exact: true }).click();
+	const edit = page.getByRole("dialog", { name: "Edit Plan new work" });
+	const cycle = edit.getByRole("combobox", { name: "Cycle" });
+	const save = edit.getByRole("button", { name: "Save", exact: true });
+	await save.click();
+	await expect(edit.getByRole("alert")).toHaveText(
+		"Choose a cycle or take the issue out of its cycle.",
+	);
+	await expect(cycle.locator("option:checked")).toHaveText("Pick a cycle");
+	await cycle.selectOption({ label: "Out of its cycle" });
+	await save.click();
+	await expect(edit).toBeHidden();
+	await expect(syncBadge(page)).toHaveText("Live");
+	await page.reload();
+	await expect(page.getByText("When an issue is created: take it out of its cycle.")).toBeVisible();
+});
+
 test("a removed assignee can be replaced with Unassign", async ({ page, browser }) => {
 	const workspace = await startWorkspace(page);
 	const guestContext = await newBrowserContext(browser);
