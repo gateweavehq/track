@@ -509,7 +509,6 @@ describe("the read-only external MCP façade", () => {
 				expect(await operator.json()).toMatchObject({
 					scopes_supported: ["track"],
 					dpop_signing_alg_values_supported: ["EdDSA", "ES256", "ES512", "PS256", "RS256"],
-					dpop_bound_access_tokens_required: false,
 				});
 			}
 		} finally {

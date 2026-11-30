@@ -4,7 +4,7 @@ import type { IssueQuery } from "@gateweave/track-sync-server";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { createDpopReplayStore, DPOP_SIGNING_ALGORITHMS } from "better-auth/oauth2";
 import type { JWTPayload } from "jose";
-import { db, getAuth, idIssuer, mcpResource } from "../auth";
+import { db, externalMcpResource, getAuth, idIssuer, mcpResource } from "../auth";
 import { findAgentByKey, isAgentKey } from "../auth/agents";
 import { MCP_SCOPE } from "../auth/config";
 import { hasConsent } from "../auth/grants";
@@ -33,7 +33,8 @@ const MACHINE_REQUEST_BYTES = 1024 * 1024;
 
 /** Metadata for the operator MCP endpoint, scoped so clients do not copy the external scope here. */
 export function mcpProtectedMetadata(request: Request): Response | null {
-	if (!mcpResource) return null;
+	// Without the second resource, Better Auth's generated document already has exactly this scope.
+	if (!mcpResource || !externalMcpResource) return null;
 	const url = new URL(request.url);
 	if (
 		![
