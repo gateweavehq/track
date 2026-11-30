@@ -11,7 +11,11 @@ const TEST_KEYS = new Set(
 
 /** Refuses a published test key visible to the deploy. Existing Worker secrets are write-only. */
 export function assertNoConfiguredTestKeys(values) {
-	if (values.GATEWEAVE_ENVIRONMENT === "staging" || values.TURNSTILE_TEST_MODE === "1") return;
+	if (
+		values.GATEWEAVE_ENVIRONMENT === "staging" ||
+		(values.GATEWEAVE_ENVIRONMENT !== "cloud" && values.TURNSTILE_TEST_MODE === "1")
+	)
+		return;
 	const offenders = Object.entries(values).filter(
 		([name, value]) =>
 			value && (name.endsWith("SITE_KEY") || name.endsWith("SECRET_KEY")) && TEST_KEYS.has(value),

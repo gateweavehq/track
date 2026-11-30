@@ -41,6 +41,16 @@ test("allows a deliberately marked test or staging environment", () => {
 	}
 });
 
+test("does not allow a test-mode marker in cloud", () => {
+	assert.throws(() =>
+		assertNoConfiguredTestKeys({
+			GATEWEAVE_ENVIRONMENT: "cloud",
+			TURNSTILE_TEST_MODE: "1",
+			TURNSTILE_SITE_KEY: passSite,
+		}),
+	);
+});
+
 test("accepts real keys and unset optional keys", () => {
 	assertNoConfiguredTestKeys({
 		TURNSTILE_SITE_KEY: "0x4AAAAAAB1234567890abcd",

@@ -100,11 +100,9 @@ function ensureBucket() {
 	}
 }
 
-const configuredVars = readDeployConfig(root).vars ?? {};
-assertNoConfiguredTestKeys({
-	...configuredVars,
-	...process.env,
-});
+// Only the selected Wrangler environment's vars are uploaded by this deploy. Process env is not
+// allowed to mask them, nor to spoof the environment/test-mode markers.
+assertNoConfiguredTestKeys(readDeployConfig(root).vars ?? {});
 run("vite", "vite", ["build"]);
 ensureBucket();
 const exists = databaseExists();

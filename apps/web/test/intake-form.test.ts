@@ -303,6 +303,41 @@ describe("request form", () => {
 		}
 	});
 
+	it("still answers in production with correctly configured real keys", async () => {
+		const production = await startTrack(origin, {
+			vars: {
+				GATEWEAVE_ENVIRONMENT: "cloud",
+				TURNSTILE_SITE_KEY: "real-production-site-key",
+				TURNSTILE_SECRET_KEY: "turnstile-test-secret",
+			},
+		});
+		try {
+			const response = await production.fetch(`${origin}/login`);
+			expect(response.status).toBe(200);
+			await response.text();
+		} finally {
+			await production.dispose();
+		}
+	});
+
+	it("ignores a test-mode marker in production", async () => {
+		const production = await startTrack(origin, {
+			vars: {
+				GATEWEAVE_ENVIRONMENT: "cloud",
+				TURNSTILE_TEST_MODE: "1",
+				TURNSTILE_SITE_KEY: turnstileTestKeys.alwaysPass.siteKey,
+				TURNSTILE_SECRET_KEY: turnstileTestKeys.alwaysPass.secretKey,
+			},
+		});
+		try {
+			const response = await production.fetch(`${origin}/login`);
+			expect(response.status).toBeGreaterThanOrEqual(500);
+			await response.text();
+		} finally {
+			await production.dispose();
+		}
+	});
+
 	it("emails the person who left an address what the team decided", async () => {
 		const key = await turnOn();
 		const sent = await submit(key, {

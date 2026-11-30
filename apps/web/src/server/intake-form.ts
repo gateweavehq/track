@@ -40,6 +40,8 @@ function turnstileTestMode(values: {
 	GATEWEAVE_ENVIRONMENT?: string;
 	TURNSTILE_TEST_MODE?: string;
 }): boolean {
+	// Production never accepts a test-mode escape hatch, even when an operator sets one there.
+	if (values.GATEWEAVE_ENVIRONMENT === "cloud") return false;
 	return Boolean(
 		import.meta.env.DEV ||
 			values.TURNSTILE_TEST_MODE === "1" ||
