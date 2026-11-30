@@ -376,8 +376,12 @@ export async function startTrack(
 								return Response.json({ success: false, "error-codes": ["timeout-or-duplicate"] });
 							}
 							if (secret === turnstileTestKeys.alwaysPass.secretKey) {
-								// Cloudflare's always-pass test token names example.com rather than the page's host.
-								return Response.json({ success: true, hostname: "example.com" });
+								// Cloudflare's always-pass secret still requires the submitted response token, and
+								// its dummy token names example.com rather than the page's host.
+								return Response.json({
+									success: Boolean(form.get("response")),
+									hostname: "example.com",
+								});
 							}
 							const success =
 								secret === "turnstile-test-secret" && form.get("response") === TURNSTILE_PASS;

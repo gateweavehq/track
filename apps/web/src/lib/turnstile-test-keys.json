@@ -14,5 +14,13 @@
 	"interactive": {
 		"siteKey": "3x00000000000000000000FF",
 		"secretKey": "1x0000000000000000000000000000000AA"
+	},
+	"invisibleAlwaysPass": {
+		"siteKey": "1x00000000000000000000BB",
+		"secretKey": "1x0000000000000000000000000000000AA"
+	},
+	"invisibleAlwaysFail": {
+		"siteKey": "2x00000000000000000000BB",
+		"secretKey": "2x0000000000000000000000000000000AA"
 	}
 }

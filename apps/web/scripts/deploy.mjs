@@ -15,8 +15,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { unstable_readConfig } from "wrangler";
 import { bucketCreateArgs, bucketCreateOutcome } from "./bucket.mjs";
+import { readDeployConfig } from "./deploy-config.mjs";
 import { assertNoConfiguredTestKeys } from "./turnstile-test-keys.mjs";
 
 const require = createRequire(import.meta.url);
@@ -51,7 +51,7 @@ function ask(args) {
 }
 
 function databaseExists() {
-	const config = unstable_readConfig({ config: join(root, "wrangler.jsonc") });
+	const config = readDeployConfig(root);
 	const database = config.d1_databases.find(({ binding }) => binding === "DB");
 	if (!database) throw new Error('wrangler.jsonc has no D1 database bound as "DB"');
 	if (database.database_id) return true;
@@ -73,7 +73,7 @@ function workerExists() {
 const migrate = () => wrangler(["d1", "migrations", "apply", "DB", "--remote"]);
 
 function ensureBucket() {
-	const config = unstable_readConfig({ config: join(root, "wrangler.jsonc") });
+	const config = readDeployConfig(root);
 	const bucket = config.r2_buckets.find(({ binding }) => binding === "FILES");
 	// Without the binding, Track runs with attachments off.
 	if (!bucket?.bucket_name) return;
@@ -100,9 +100,10 @@ function ensureBucket() {
 	}
 }
 
+const configuredVars = readDeployConfig(root).vars ?? {};
 assertNoConfiguredTestKeys({
-	TURNSTILE_SITE_KEY: process.env.TURNSTILE_SITE_KEY,
-	TURNSTILE_SECRET_KEY: process.env.TURNSTILE_SECRET_KEY,
+	...configuredVars,
+	...process.env,
 });
 run("vite", "vite", ["build"]);
 ensureBucket();

@@ -31,16 +31,21 @@ export function isIntakeFormRequest(url: URL): boolean {
 	return url.pathname.startsWith("/request/");
 }
 
-const TEST_SITE_KEYS = new Set<string>([
-	turnstileTestKeys.alwaysPass.siteKey,
-	turnstileTestKeys.alwaysFail.siteKey,
-	turnstileTestKeys.interactive.siteKey,
-]);
-const TEST_SECRET_KEYS = new Set<string>([
-	turnstileTestKeys.alwaysPass.secretKey,
-	turnstileTestKeys.alwaysFail.secretKey,
-	turnstileTestKeys.timeoutOrDuplicate.secretKey,
-]);
+const TEST_KEYS = new Set<string>(
+	Object.values(turnstileTestKeys).flatMap(({ siteKey, secretKey }) => [siteKey, secretKey]),
+);
+
+/** Test keys are deliberate in local development, tests and staging, never a silent production bypass. */
+function turnstileTestMode(values: {
+	GATEWEAVE_ENVIRONMENT?: string;
+	TURNSTILE_TEST_MODE?: string;
+}): boolean {
+	return Boolean(
+		import.meta.env.DEV ||
+			values.TURNSTILE_TEST_MODE === "1" ||
+			values.GATEWEAVE_ENVIRONMENT === "staging",
+	);
+}
 
 /**
  * Throws before Gateweave Cloud answers on a published test key. Cloudflare secrets are
@@ -50,12 +55,13 @@ const TEST_SECRET_KEYS = new Set<string>([
  */
 export function refuseProductionTurnstileTestKeys(env: {
 	GATEWEAVE_ENVIRONMENT?: string;
+	TURNSTILE_TEST_MODE?: string;
 	TURNSTILE_SITE_KEY?: string;
 	TURNSTILE_SECRET_KEY?: string;
 }): void {
-	if (env.GATEWEAVE_ENVIRONMENT !== "cloud") return;
-	const testSiteKey = env.TURNSTILE_SITE_KEY && TEST_SITE_KEYS.has(env.TURNSTILE_SITE_KEY);
-	const testSecretKey = env.TURNSTILE_SECRET_KEY && TEST_SECRET_KEYS.has(env.TURNSTILE_SECRET_KEY);
+	if (env.GATEWEAVE_ENVIRONMENT !== "cloud" || turnstileTestMode(env)) return;
+	const testSiteKey = env.TURNSTILE_SITE_KEY && TEST_KEYS.has(env.TURNSTILE_SITE_KEY);
+	const testSecretKey = env.TURNSTILE_SECRET_KEY && TEST_KEYS.has(env.TURNSTILE_SECRET_KEY);
 	if (testSiteKey || testSecretKey) {
 		throw new Error("Turnstile test keys cannot run in production");
 	}
@@ -169,8 +175,10 @@ export async function verifyTurnstile(
 		if (!response.ok) return false;
 		const outcome = (await response.json()) as { success?: unknown; hostname?: unknown };
 		// Cloudflare's always-pass test token names example.com, whatever page served it. Real
-		// widgets keep their host checked; only that exact published test secret skips it.
-		const alwaysPassTestKey = secret === turnstileTestKeys.alwaysPass.secretKey;
+		// widgets keep their host checked. Only an explicit test environment skips that check for
+		// the exact published test secret; a production copy with the same secret keeps rejecting it.
+		const alwaysPassTestKey =
+			turnstileTestMode(env) && secret === turnstileTestKeys.alwaysPass.secretKey;
 		return outcome.success === true && (alwaysPassTestKey || outcome.hostname === hostname);
 	} catch (error) {
 		console.error("intake form: Turnstile could not be reached", error);

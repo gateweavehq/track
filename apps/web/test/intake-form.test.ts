@@ -201,6 +201,7 @@ describe("request form", () => {
 		const local = await setUpTrack({
 			TURNSTILE_SITE_KEY: turnstileTestKeys.alwaysPass.siteKey,
 			TURNSTILE_SECRET_KEY: turnstileTestKeys.alwaysPass.secretKey,
+			TURNSTILE_TEST_MODE: "1",
 		});
 		try {
 			const key = await turnOnFor(local.instance, local.workspace, local.owner);
@@ -212,6 +213,40 @@ describe("request form", () => {
 			await response.text();
 		} finally {
 			await local.instance.dispose();
+		}
+	});
+
+	it("keeps rejecting the always-pass pair outside an explicit test environment", async () => {
+		const production = await setUpTrack({
+			TURNSTILE_SITE_KEY: turnstileTestKeys.alwaysPass.siteKey,
+			TURNSTILE_SECRET_KEY: turnstileTestKeys.alwaysPass.secretKey,
+		});
+		try {
+			const key = await turnOnFor(production.instance, production.workspace, production.owner);
+			for (const token of ["browser-test-token", ""]) {
+				const response = await submitTo(production.instance, production.workspace, key, {
+					title: "No dummy challenges",
+					"cf-turnstile-response": token,
+				});
+				expect(response.status).toBe(403);
+				await response.text();
+			}
+		} finally {
+			await production.instance.dispose();
+		}
+	});
+
+	it("returns 404 for an enabled team form while the server has no Turnstile keys", async () => {
+		const withoutKeys = await setUpTrack({ TURNSTILE_SITE_KEY: "", TURNSTILE_SECRET_KEY: "" });
+		try {
+			const key = await turnOnFor(withoutKeys.instance, withoutKeys.workspace, withoutKeys.owner);
+			const response = await withoutKeys.instance.fetch(
+				`${origin}/request/${withoutKeys.workspace}/${key}`,
+			);
+			expect(response.status).toBe(404);
+			await response.text();
+		} finally {
+			await withoutKeys.instance.dispose();
 		}
 	});
 
@@ -250,6 +285,9 @@ describe("request form", () => {
 			{ TURNSTILE_SECRET_KEY: turnstileTestKeys.alwaysFail.secretKey },
 			{ TURNSTILE_SECRET_KEY: turnstileTestKeys.timeoutOrDuplicate.secretKey },
 			{ TURNSTILE_SITE_KEY: turnstileTestKeys.interactive.siteKey },
+			{ TURNSTILE_SITE_KEY: turnstileTestKeys.invisibleAlwaysPass.siteKey },
+			{ TURNSTILE_SITE_KEY: turnstileTestKeys.invisibleAlwaysFail.siteKey },
+			{ TURNSTILE_SECRET_KEY: turnstileTestKeys.invisibleAlwaysPass.siteKey },
 		];
 		for (const vars of testKeys) {
 			const production = await startTrack(origin, {

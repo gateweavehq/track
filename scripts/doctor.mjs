@@ -75,7 +75,7 @@ else if (existsSync(join(web, ".dev.vars"))) {
 } else fail(".dev.vars is missing or has no BETTER_AUTH_SECRET", "Run: pnpm dev:setup");
 
 const devVarsText = existsSync(devVars) ? readFileSync(devVars, "utf8") : "";
-const devValue = (name) => new RegExp(`^${name}=(\\S+)`, "m").exec(devVarsText)?.[1];
+const devValue = (name) => new RegExp(`^${name}\\s*=\\s*(\\S+)`, "m").exec(devVarsText)?.[1];
 const turnstileSite = devValue("TURNSTILE_SITE_KEY");
 const turnstileSecret = devValue("TURNSTILE_SECRET_KEY");
 const passPair =

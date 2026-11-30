@@ -34,6 +34,7 @@ declare namespace Cloudflare {
 		 * Turnstile's site key and secret key, which turn on teams' public request forms. Without
 		 * both, no form takes requests.
 		 */
+		TURNSTILE_TEST_MODE?: string;
 		TURNSTILE_SITE_KEY?: string;
 		TURNSTILE_SECRET_KEY?: string;
 		/**
