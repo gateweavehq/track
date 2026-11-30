@@ -200,9 +200,8 @@ import {
 	readSnapshot,
 	readSnapshotResponse,
 	removeMember,
-	SNAPSHOT_CAPTURE_TTL_MS,
-	SNAPSHOT_MAX_CAPTURES,
-	snapshotCaptureStats,
+	SNAPSHOT_IDLE_MS,
+	SnapshotCapacityError,
 	toSource,
 	upsertMember,
 } from "./state";
@@ -350,7 +349,10 @@ interface SocketState {
 /** One instance per workspace. Owns the workspace's data and fans changes out to clients. */
 export class WorkspaceDO extends DurableObject {
 	readonly #db: Db;
-	#activeSnapshotCaptures = new Map<symbol, number>();
+	#activeSnapshotCaptures = new Map<
+		symbol,
+		{ memberId: string; capture: ReturnType<typeof readSnapshotResponse> }
+	>();
 	/**
 	 * Where a move (move.ts) has the workspace: frozen while it moves out, sealed once it has, or
 	 * taking a move's rows in. Kept in storage too; this saves reading it on every message.
@@ -362,6 +364,10 @@ export class WorkspaceDO extends DurableObject {
 		this.#db = drizzle(ctx.storage, { schema });
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
 		void ctx.blockConcurrencyWhile(async () => {
+			// Streams are local to their creating instance. Any retained captures are orphaned.
+			ctx.storage.transactionSync(() =>
+				pruneSnapshotCaptures(ctx.storage, Number.POSITIVE_INFINITY),
+			);
 			// A sealed workspace has moved, and nothing runs here even after its copy is deleted.
 			this.#move = moveStateAtStart(ctx.storage, Date.now());
 			if (this.#move === "sealed") return;
@@ -409,7 +415,7 @@ export class WorkspaceDO extends DurableObject {
 		this.#write(() => upsertMember(this.#db, profile, Date.now()));
 		this.#write(() => expireConnectSeals(this.#db, Date.now()));
 		// Schedule cleanup before storing any chunks, so a crash after capture cannot strand them.
-		const expiry = Date.now() + SNAPSHOT_CAPTURE_TTL_MS;
+		const expiry = Date.now() + SNAPSHOT_IDLE_MS;
 		const alarm = await this.ctx.storage.getAlarm();
 		if (this.#away()) return moving();
 		if (alarm === null || alarm > expiry) await this.ctx.storage.setAlarm(expiry);
@@ -420,30 +426,45 @@ export class WorkspaceDO extends DurableObject {
 				headers: { "Cache-Control": "no-store" },
 			});
 		}
-		pruneSnapshotCaptures(this.ctx.storage, Date.now());
-		for (const [token, until] of this.#activeSnapshotCaptures) {
-			if (until <= Date.now()) this.#activeSnapshotCaptures.delete(token);
-		}
-		if (
-			this.#activeSnapshotCaptures.size >= SNAPSHOT_MAX_CAPTURES ||
-			snapshotCaptureStats(this.ctx.storage).count >= SNAPSHOT_MAX_CAPTURES
-		) {
-			return new Response("Snapshot capacity is busy; retry shortly", {
+		this.#reapSnapshotCaptures(Date.now());
+		const busy = () =>
+			new Response("Snapshot capacity is busy; retry shortly", {
 				status: 503,
 				headers: { "Cache-Control": "no-store", "Retry-After": "5" },
 			});
+		if (
+			this.#activeSnapshotCaptures.size >= 32 ||
+			[...this.#activeSnapshotCaptures.values()].filter((entry) => entry.memberId === profile.id)
+				.length >= 4
+		) {
+			return busy();
 		}
 		const token = Symbol();
-		this.#activeSnapshotCaptures.set(token, expiry);
-		return readSnapshotResponse(
-			this.ctx.storage,
-			this.#db,
-			profile.id,
-			() => !this.#away() && !!activeMember(this.#db, profile.id),
-			() => this.#activeSnapshotCaptures.delete(token),
-			chunkBytes,
-			memoryBytes,
-		);
+		try {
+			const capture = readSnapshotResponse(
+				this.ctx.storage,
+				this.#db,
+				profile.id,
+				() => !this.#away() && !!activeMember(this.#db, profile.id),
+				() => this.#activeSnapshotCaptures.delete(token),
+				chunkBytes,
+				memoryBytes,
+			);
+			this.#activeSnapshotCaptures.set(token, { memberId: profile.id, capture });
+			return capture.response;
+		} catch (error) {
+			if (error instanceof SnapshotCapacityError) return busy();
+			throw error;
+		}
+	}
+
+	#reapSnapshotCaptures(now: number): number | null {
+		let next = pruneSnapshotCaptures(this.ctx.storage, now);
+		for (const { capture } of this.#activeSnapshotCaptures.values()) {
+			if (capture.until <= now) capture.abort("Snapshot capture expired; retry");
+			else next = Math.min(next ?? capture.until, capture.until);
+		}
+		return next;
 	}
 
 	/**
@@ -1320,7 +1341,9 @@ export class WorkspaceDO extends DurableObject {
 			pruneSnapshotCaptures(this.ctx.storage, Number.POSITIVE_INFINITY);
 		});
 		this.#move = "sealed";
-		this.#activeSnapshotCaptures.clear();
+		for (const { capture } of this.#activeSnapshotCaptures.values()) {
+			capture.abort(MOVING_MESSAGE);
+		}
 		await this.ctx.storage.deleteAlarm();
 	}
 
@@ -1459,7 +1482,7 @@ export class WorkspaceDO extends DurableObject {
 			this.#move = null;
 		}
 		const now = Date.now();
-		pruneSnapshotCaptures(this.ctx.storage, now);
+		this.#reapSnapshotCaptures(now);
 		this.#broadcast(this.ctx.storage.transactionSync(() => pruneExpiredSignals(this.#db, now)));
 		// Deliveries this queues go out below, in this same run.
 		this.#broadcast(this.ctx.storage.transactionSync(() => advanceCycles(this.#db, now)));
@@ -1513,7 +1536,7 @@ export class WorkspaceDO extends DurableObject {
 		// that is still due is a clock disagreement, or more than a batch: look again in a minute.
 		const soon = (at: number | null) =>
 			at === null ? Number.POSITIVE_INFINITY : Math.max(at, Date.now() + 60_000);
-		const nextCaptureExpiry = pruneSnapshotCaptures(this.ctx.storage, Date.now());
+		const nextCaptureExpiry = this.#reapSnapshotCaptures(Date.now());
 		const next = more
 			? Date.now()
 			: Math.min(

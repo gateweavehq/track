@@ -50,6 +50,6 @@ export default {
 		}
 		if (request.method === "HEAD")
 			return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
-		return stub.snapshotResponse(member, 512, 128);
+		return stub.snapshotResponse(member, 512);
 	},
 } satisfies ExportedHandler<Cloudflare.Env>;

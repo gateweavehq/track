@@ -1191,8 +1191,9 @@ and a delta whose `from` is beyond its version plus one means it missed somethin
    captured body intact, and the socket catches up from its version. Bodies up to 1 MiB stay
    in memory. Larger bodies use chunks up to 64 KiB in transient object key-value storage,
    outside the SQL tables copied by backup and jurisdiction moves. The object limits concurrent
-   captures, and each expires after five minutes. EOF, cancellation, or a sealed move removes
-   stored chunks sooner. A full capture slot returns `503` with `Retry-After`.
+   captures and caps spills per member. Progress renews the idle deadline. EOF, cancellation,
+   a sealed move, or an object restart reclaims stored chunks. A full capture slot returns `503`
+   with `Retry-After`.
 2. The client opens the socket and sends `hello { protocol, clientId, since: snapshot.version }`.
 3. The server streams any ops after `since` as `delta` messages, then `ready { version }`. From
    then on the socket receives every new op live.

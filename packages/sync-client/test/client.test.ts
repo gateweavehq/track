@@ -36,7 +36,7 @@ describe("connecting", () => {
 		expect(alice.getState().members.get("alice")).toMatchObject({ name: "Alice", role: "owner" });
 	});
 
-	it("a fresh client loads every row through paged gateway snapshots", async () => {
+	it("a fresh client loads every row through streamed gateway snapshots", async () => {
 		const ws = setup();
 		const alice = await ws.live("alice");
 		const team = make.team();
@@ -48,7 +48,7 @@ describe("connecting", () => {
 		expect(bob.getState().members.get("bob")?.name).toBe("Bob");
 	});
 
-	it("catches up from a captured gateway snapshot after a write during delivery", async () => {
+	it("catches up from a captured gateway snapshot after a write before the socket opens", async () => {
 		const ws = setup();
 		const alice = await ws.live("alice");
 		const team = make.team();
@@ -80,7 +80,10 @@ describe("connecting", () => {
 		expect(issueBy(bob, "After capture").number).toBe(1);
 	});
 
-	it("retries an incomplete snapshot before bootstrapping", async () => {
+	it.each([
+		["truncated", new TypeError("ReadableStream disconnected prematurely")],
+		["busy", new HttpError(503)],
+	])("retries a %s snapshot before bootstrapping", async (_, failure) => {
 		const ws = setup();
 		const base = ws.network("alice").transport;
 		let attempts = 0;
@@ -89,7 +92,7 @@ describe("connecting", () => {
 				...base,
 				async snapshot() {
 					attempts++;
-					if (attempts === 1) throw new TypeError("ReadableStream disconnected prematurely");
+					if (attempts === 1) throw failure;
 					return base.snapshot();
 				},
 			},

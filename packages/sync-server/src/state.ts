@@ -108,8 +108,9 @@ export const toInboxItem = ({ emailAt: _, ...item }: schema.InboxItemRow): Inbox
  */
 export const SNAPSHOT_MEMORY_BYTES = 1024 * 1024;
 export const SNAPSHOT_CHUNK_BYTES = 64 * 1024;
-export const SNAPSHOT_CAPTURE_TTL_MS = 5 * 60 * 1000;
-export const SNAPSHOT_MAX_CAPTURES = 2;
+export const SNAPSHOT_IDLE_MS = 45_000;
+const SNAPSHOT_MAX_SPOOLED = 8;
+const METADATA_RENEW_MS = SNAPSHOT_IDLE_MS / 2;
 const META_PREFIX = "snapshot.meta.";
 const CHUNK_PREFIX = "snapshot.chunk.";
 
@@ -283,7 +284,7 @@ function metaKey(id: string): string {
 	return `${META_PREFIX}${id}`;
 }
 function captureMetadata(storage: DurableObjectStorage) {
-	return storage.kv.list<CaptureMeta>({ prefix: META_PREFIX, limit: SNAPSHOT_MAX_CAPTURES });
+	return storage.kv.list<CaptureMeta>({ prefix: META_PREFIX, limit: SNAPSHOT_MAX_SPOOLED });
 }
 export function snapshotCaptureStats(storage: DurableObjectStorage): {
 	count: number;
@@ -313,6 +314,8 @@ export function pruneSnapshotCaptures(storage: DurableObjectStorage, now: number
 	return next;
 }
 
+export class SnapshotCapacityError extends Error {}
+
 /** The encoded body is fixed before the first pull. Each stored value stays below 64 KiB. */
 export function readSnapshotResponse(
 	storage: DurableObjectStorage,
@@ -322,9 +325,10 @@ export function readSnapshotResponse(
 	onDone: () => void,
 	chunkBytes = SNAPSHOT_CHUNK_BYTES,
 	memoryBytes = SNAPSHOT_MEMORY_BYTES,
-): Response {
+) {
 	const id = crypto.randomUUID();
-	const until = Date.now() + SNAPSHOT_CAPTURE_TTL_MS;
+	let until = Date.now() + SNAPSHOT_IDLE_MS;
+	let persistedUntil = until + METADATA_RENEW_MS;
 	const encoder = new TextEncoder();
 	const threshold = Number.isFinite(memoryBytes)
 		? Math.max(1, Math.min(SNAPSHOT_MEMORY_BYTES, Math.floor(memoryBytes)))
@@ -338,8 +342,22 @@ export function readSnapshotResponse(
 	let bytes = 0;
 	let stored = 0;
 	let spilled = false;
+	const saveMetadata = () =>
+		storage.kv.put(metaKey(id), {
+			memberId,
+			until: persistedUntil,
+			chunks: stored,
+			bytes,
+		} satisfies CaptureMeta);
 	const flush = (chunk: Uint8Array<ArrayBuffer>) => {
 		if (!spilled && bytes > threshold) {
+			const captures = [...captureMetadata(storage)];
+			if (
+				captures.length >= SNAPSHOT_MAX_SPOOLED ||
+				captures.some(([, capture]) => capture.memberId === memberId)
+			) {
+				throw new SnapshotCapacityError();
+			}
 			spilled = true;
 			for (const old of chunks.splice(0)) storage.kv.put(captureKey(id, stored++), old);
 		}
@@ -377,13 +395,7 @@ export function readSnapshotResponse(
 			}
 			append("}");
 			if (filled) flush(pending.slice(0, filled));
-			if (spilled)
-				storage.kv.put(metaKey(id), {
-					memberId,
-					until,
-					chunks: stored,
-					bytes,
-				} satisfies CaptureMeta);
+			if (spilled) saveMetadata();
 		});
 	} catch (error) {
 		onDone();
@@ -391,6 +403,7 @@ export function readSnapshotResponse(
 	}
 	let index = 0;
 	let done = false;
+	let source: ReadableByteStreamController | undefined;
 	const cleanup = () => {
 		if (done) return;
 		done = true;
@@ -401,22 +414,32 @@ export function readSnapshotResponse(
 					storage.kv.delete(metaKey(id));
 				});
 		} finally {
+			chunks.length = 0;
 			onDone();
+		}
+	};
+	const abort = (message: string) => {
+		try {
+			cleanup();
+		} finally {
+			source?.error(new Error(message));
 		}
 	};
 	const body = new ReadableStream(
 		{
 			type: "bytes",
+			start(controller) {
+				source = controller;
+			},
 			pull(controller) {
 				if (done) return;
-				if (Date.now() >= until) {
-					cleanup();
-					controller.error(new Error("Snapshot capture expired; retry"));
+				const now = Date.now();
+				if (now >= until) {
+					abort("Snapshot capture expired; retry");
 					return;
 				}
 				if (!canRead()) {
-					cleanup();
-					controller.error(new Error("Workspace access revoked"));
+					abort("Workspace access revoked");
 					return;
 				}
 				if (index === (spilled ? stored : chunks.length)) {
@@ -428,9 +451,13 @@ export function readSnapshotResponse(
 					? storage.kv.get<Uint8Array<ArrayBuffer>>(captureKey(id, index++))
 					: chunks[index++];
 				if (!chunk) {
-					cleanup();
-					controller.error(new Error("Snapshot capture expired; retry"));
+					abort("Snapshot capture expired; retry");
 					return;
+				}
+				until = now + SNAPSHOT_IDLE_MS;
+				if (spilled && until >= persistedUntil) {
+					persistedUntil = until + METADATA_RENEW_MS;
+					saveMetadata();
 				}
 				controller.enqueue(chunk);
 			},
@@ -440,9 +467,15 @@ export function readSnapshotResponse(
 		},
 		{ highWaterMark: 0 },
 	);
-	return new Response(body, {
-		headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
-	});
+	return {
+		response: new Response(body, {
+			headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+		}),
+		get until() {
+			return until;
+		},
+		abort,
+	};
 }
 
 export function activeMember(db: Db, userId: string): schema.MemberRow | undefined {

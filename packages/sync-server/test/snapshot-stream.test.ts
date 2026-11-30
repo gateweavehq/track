@@ -1,13 +1,15 @@
 import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { isActiveIssue, type Snapshot } from "@gateweave/track-protocol";
 import { drizzle } from "drizzle-orm/durable-sqlite";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { MemberProfile } from "../src";
 import * as schema from "../src/db/schema";
 import {
 	activeMember,
 	pruneSnapshotCaptures,
 	readSnapshotResponse,
+	SNAPSHOT_IDLE_MS,
 	snapshotCaptureStats,
 } from "../src/state";
 import { freshWorkspace } from "./client";
@@ -237,18 +239,85 @@ it("spills bounded chunks and deletes them on EOF, cancel, and expiry", async ()
 	await abandoned.body?.cancel();
 });
 
-it("returns a retryable response when two captures are outstanding", async () => {
+it("limits a member's spills while allowing other members and small captures", async () => {
 	const workspace = await filled();
+	await workspace.syncMember(other);
 	const first = await workspace.snapshotResponse(owner, smallChunk, 128);
 	const second = await workspace.snapshotResponse(owner, smallChunk, 128);
-	const third = await workspace.snapshotResponse(owner, smallChunk, 128);
-	expect(third.status).toBe(503);
-	expect(third.headers.get("Retry-After")).toBe("5");
+	expect(second.status).toBe(503);
+	expect(second.headers.get("Retry-After")).toBe("5");
+	const small = await workspace.snapshotResponse(owner);
+	expect(small.status).toBe(200);
+	expect(await small.json()).toEqual(await workspace.snapshot(owner));
+	const independent = await workspace.snapshotResponse(other, smallChunk, 128);
+	expect(independent.status).toBe(200);
+	expect(await independent.json()).toEqual(await workspace.snapshot(other));
 	await first.body?.cancel();
-	await second.body?.cancel();
 	const available = await workspace.snapshotResponse(owner, smallChunk, 128);
 	expect(available.status).toBe(200);
 	await available.body?.cancel();
+});
+
+it("reaps unexpired orphaned captures when the workspace instance restarts", async () => {
+	const workspace = await filled();
+	await runInDurableObject(workspace, (_, state) => {
+		state.storage.kv.put("snapshot.meta.orphan", {
+			memberId: owner.id,
+			until: Date.now() + SNAPSHOT_IDLE_MS,
+			chunks: 1,
+			bytes: 1,
+		});
+		state.storage.kv.put("snapshot.chunk.orphan.0", new Uint8Array([1]));
+	});
+	await expect(
+		runInDurableObject(workspace, (_, state) => state.abort("Restart the test workspace")),
+	).rejects.toThrow();
+	const restarted = env.WORKSPACE.get(workspace.id);
+	const response = await restarted.snapshotResponse(owner, smallChunk, 128);
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual(await restarted.snapshot(owner));
+	const stats = await runInDurableObject(restarted, (_, state) =>
+		snapshotCaptureStats(state.storage),
+	);
+	expect(stats).toEqual({ count: 0, bytes: 0 });
+});
+
+it("keeps a progressing stream open beyond its original idle deadline", async () => {
+	const workspace = await filled();
+	const expected = await workspace.snapshot(owner);
+	await runInDurableObject(workspace, async (_, state) => {
+		const db = drizzle(state.storage, { schema });
+		let now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+		try {
+			const capture = readSnapshotResponse(
+				state.storage,
+				db,
+				owner.id,
+				() => true,
+				() => {},
+				smallChunk,
+				128,
+			);
+			const deadline = capture.until;
+			const reader = capture.response.body?.getReader();
+			if (!reader) throw new Error("Missing stream");
+			const decoder = new TextDecoder();
+			let body = "";
+			for (;;) {
+				now += SNAPSHOT_IDLE_MS / 2;
+				pruneSnapshotCaptures(state.storage, now);
+				const next = await reader.read();
+				if (next.done) break;
+				body += decoder.decode(next.value, { stream: true });
+			}
+			expect(now).toBeGreaterThan(deadline);
+			expect(JSON.parse(body + decoder.decode())).toEqual(expected);
+			expect(snapshotCaptureStats(state.storage)).toEqual({ count: 0, bytes: 0 });
+		} finally {
+			clock.mockRestore();
+		}
+	});
 });
 
 it("splits a normal large text field below the storage value limit", async () => {
@@ -277,7 +346,7 @@ it("stops a local stream pull after actual membership removal", async () => {
 	const workspace = await filled();
 	await runInDurableObject(workspace, async (_, state) => {
 		const db = drizzle(state.storage, { schema });
-		const response = readSnapshotResponse(
+		const { response } = readSnapshotResponse(
 			state.storage,
 			db,
 			owner.id,
