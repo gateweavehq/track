@@ -15,7 +15,7 @@ describe("passwordResetLink", () => {
 			passwordResetLink(
 				"https://track.example.com/api/auth/reset-password/secret-token?callbackURL=%2Freset-password%3Ffrom%3Demail",
 			),
-		).toBe("");
+		).toBe("https://track.example.com/reset-password#secret-token");
 	});
 
 	it("ignores external and empty callbacks", () => {
