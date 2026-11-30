@@ -249,6 +249,11 @@ describe("the read-only external MCP façade", () => {
 					outcome: "success",
 				}),
 				expect.objectContaining({
+					tool: "create_issue",
+					workspace_slug: "external-acme",
+					outcome: "refused",
+				}),
+				expect.objectContaining({
 					tool: "search_issues",
 					workspace_slug: "outside-acme",
 					outcome: "refused",

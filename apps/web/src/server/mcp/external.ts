@@ -78,8 +78,21 @@ function protectExternal(resource: string) {
 		});
 	});
 
-	const serve = (request: Request, claims: JWTPayload) => {
+	const serve = async (request: Request, claims: JWTPayload) => {
 		const clientId = typeof claims.azp === "string" ? claims.azp : claims.client_id;
+		if (
+			typeof claims.sub === "string" &&
+			typeof claims.consent_id === "string" &&
+			typeof clientId === "string"
+		) {
+			await auditUnregisteredTools(
+				request.method,
+				await request.clone().text(),
+				claims.sub,
+				clientId,
+				claims.consent_id,
+			);
+		}
 		return mcpHandler.fetch(request, {
 			authInfo: {
 				token: request.headers.get("Authorization")?.replace(/^\S+\s+/, "") ?? "",
@@ -114,6 +127,52 @@ function protectExternal(resource: string) {
 		}
 		return handler(request);
 	};
+}
+
+/** Refused tool names never reach a registered handler, so their abuse is audited here. */
+async function auditUnregisteredTools(
+	method: string,
+	text: string,
+	userId: string,
+	clientId: string,
+	consentId: string,
+): Promise<void> {
+	if (method !== "POST") return;
+	let body: unknown;
+	try {
+		body = JSON.parse(text);
+	} catch {
+		return;
+	}
+	const messages = Array.isArray(body) ? body : [body];
+	for (const message of messages) {
+		if (typeof message !== "object" || message === null) continue;
+		const call = message as { method?: unknown; params?: unknown };
+		if (call.method !== "tools/call" || typeof call.params !== "object" || call.params === null) {
+			continue;
+		}
+		const params = call.params as { name?: unknown; arguments?: unknown };
+		if (typeof params.name !== "string" || EXTERNAL_TOOL_NAMES.has(params.name)) continue;
+		const input =
+			typeof params.arguments === "object" && params.arguments !== null ? params.arguments : {};
+		const workspaceSlug = workspaceOf(input);
+		const now = Date.now();
+		await db
+			.insert(schema.externalMcpAudit)
+			.values({
+				id: uuidv7(),
+				userId,
+				clientId,
+				consentId,
+				workspaceSlug,
+				tool: params.name,
+				inputHash: await sha256(stableJson(input)),
+				outcome: "refused",
+				createdAt: now,
+				finishedAt: now,
+			})
+			.run();
+	}
 }
 
 /** The one workspace this exact external approval was given for. */
