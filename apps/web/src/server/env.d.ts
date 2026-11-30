@@ -4,6 +4,12 @@ declare namespace Cloudflare {
 	interface Env {
 		/** Public URL of the app. Inferred from the request when unset. */
 		BETTER_AUTH_URL?: string;
+		/** Approved exact HTTPS Client ID Metadata Document URLs. */
+		MCP_CIMD_CLIENT_IDS?: string;
+		/** Set to "1" to advertise the configured pilot to MCP clients. */
+		MCP_CIMD_ADVERTISE?: string;
+		/** Private, address-pinning HTTPS transport for client metadata. */
+		MCP_CIMD_TRANSPORT?: Fetcher;
 		GITHUB_CLIENT_ID?: string;
 		GITHUB_CLIENT_SECRET?: string;
 		/** Gateweave ID's issuer URL. Unset, machine tokens are off. */

@@ -72,7 +72,7 @@ function ConsentPage() {
 		}
 	}
 
-	const { clientName, viewer } = request;
+	const { clientName, clientHost, viewer } = request;
 	return (
 		<Card title={`Allow ${clientName} to use Gateweave Track?`}>
 			<p className="text-sm text-muted-foreground">
@@ -81,6 +81,12 @@ function ConsentPage() {
 				with your permissions.
 			</p>
 			<p className="text-sm text-muted-foreground">
+				{clientHost && (
+					<>
+						The app identifies itself at{" "}
+						<span className="break-all font-medium text-foreground">{clientHost}</span>.{" "}
+					</>
+				)}
 				Then you go back to{" "}
 				<span className="font-medium text-foreground">{destination(search.redirect_uri)}</span>. Any
 				app can give itself any name, so only allow this if you just connected {clientName}{" "}

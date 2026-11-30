@@ -5,6 +5,7 @@ import { z } from "zod";
 export interface ConsentRequest {
 	/** The app asking for access, as it named itself when it registered. */
 	clientName: string;
+	clientHost: string | null;
 	viewer: { email: string } | null;
 }
 
@@ -16,14 +17,16 @@ export const getConsentRequest = createServerFn({ method: "GET" })
 		const auth = getAuth();
 		const headers = getRequestHeaders();
 		const session = await auth.api.getSession({ headers });
-		if (!session) return { clientName: "", viewer: null };
+		if (!session) return { clientName: "", clientHost: null, viewer: null };
 		try {
 			const client = await auth.api.getOAuthClientPublic({
 				query: { client_id: clientId },
 				headers,
 			});
+			const identifier = URL.parse(client.client_id);
 			return {
 				clientName: client.client_name?.trim() || "An unnamed app",
+				clientHost: identifier?.protocol === "https:" ? identifier.host : null,
 				viewer: { email: session.user.email },
 			};
 		} catch {
