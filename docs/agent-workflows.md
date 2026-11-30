@@ -24,21 +24,22 @@
 | `pnpm dev:seed`   | Fill the running app with sample people, teams and issues (`--help`)         |
 | `pnpm check`      | Biome lint and format, and the migrations check (`pnpm format` fixes most)   |
 | `pnpm typecheck`  | Type-check every package (regenerates Wrangler and route types first)        |
-| `pnpm test`       | Run every test suite                                                         |
+| `pnpm test`       | Run package and repository script tests                                      |
 | `pnpm test:e2e`   | Build, then run the browser tests (Playwright, Chromium) on port 4711        |
 | `pnpm test:perf`  | Build, then time a cached open and edit propagation against the budgets      |
 | `pnpm test:smoke` | Check a live deployment from outside (`TRACK_SMOKE_URL=https://…`)           |
 | `pnpm build`      | Production build                                                             |
-| `pnpm verify`     | Everything CI runs: check, typecheck, test, build                            |
+| `pnpm verify`     | Check, typecheck, test, build. Run e2e and perf separately.                  |
 | `pnpm run deploy` | Build, apply D1 migrations, deploy (see `docs/self-hosting.md`)              |
 | `pnpm wrangler`   | The pinned Wrangler, run from the repository root                            |
 
 ## Gateway invariants
 
-6. **The Durable Object has no public route.** Only the gateways reach it, after checking D1
-   membership: `apps/web/src/server/sync.ts` for browsers (Origin and session first) and
-   `apps/web/src/server/mcp/index.ts` for AI agents (an OAuth token or an agent member's key
-   first, never cookies). GitHub's deliveries (`apps/web/src/server/github.ts`) carry no member:
+6. **The Durable Object has no public route.** Only the gateways reach it. The browser gateway
+   (`apps/web/src/server/sync.ts`) checks Origin, session and D1 membership. The member MCP path
+   (`apps/web/src/server/mcp/index.ts`) checks an OAuth token or an agent member's key and D1
+   membership. It reads no cookies. The other entrypoints follow the admission rules below.
+   GitHub's deliveries (`apps/web/src/server/github.ts`) carry no member:
    the object checks their signature against the connection's secret before reading them.
    The events gateway (`apps/web/src/server/events.ts`, `POST /api/events`) admits a source by its
    bearer key hash in D1 and its active source row in the workspace object, which also refuses a
