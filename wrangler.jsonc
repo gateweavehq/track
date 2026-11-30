@@ -85,7 +85,7 @@
 		"staging": {
 			"name": "gateweave-track-staging",
 			"placement": { "region": "gcp:europe-central2" },
-			"vars": { "DURABLE_OBJECT_JURISDICTION": "eu" },
+			"vars": { "DURABLE_OBJECT_JURISDICTION": "eu", "EXTERNAL_MCP": "1" },
 			"d1_databases": [
 				{
 					"binding": "DB",

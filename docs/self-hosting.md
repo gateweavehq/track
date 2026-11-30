@@ -171,6 +171,7 @@ updating. A site key missing there means the request forms were not open.
 | `SIGN_UP_REQUEST_URL`         | Where to ask for an account, shown while sign-up is closed. See below.        |
 | `CONNECT_ORIGINS`             | Origins shown as known when an agent or source is connected. See below.       |
 | `DURABLE_OBJECT_JURISDICTION` | Keeps workspaces in a jurisdiction, such as `eu`. See above.                  |
+| `EXTERNAL_MCP`                | `1` serves the read-only external MCP façade. Staging only; see below.        |
 
 ### Your legal pages
 
@@ -247,6 +248,11 @@ To roll back, remove `MCP_CIMD_CLIENT_IDS`. Discovery then stops advertising met
 new metadata clients are refused, and the provider uses the last stored metadata for existing
 clients. DCR and saved grants continue to work. People can revoke assistant grants from their
 account settings.
+
+`EXTERNAL_MCP=1` serves `/mcp/external`, the read-only staging façade described in
+[the MCP reference](mcp.md#external-ai-clients-staging-only). Leave it unset outside staging: the
+setting controls both the endpoint and advertisement of its `track:external-read` scope, and
+production stays closed while the client compatibility matrix is unfinished.
 
 An agent that works on its own, such as one that triages new issues, gets a member of its own
 instead: an admin creates it under Settings, Agents, and gives its MCP client the key shown there,

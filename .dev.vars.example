@@ -32,6 +32,9 @@ BETTER_AUTH_SECRET=
 # MCP_CIMD_CLIENT_IDS=
 # MCP_CIMD_ADVERTISE=0
 
+# Optional, staging only: serves the read-only external MCP facade at /mcp/external.
+# EXTERNAL_MCP=1
+
 # Optional: Gateweave ID's issuer, which turns on read-only machine clients over MCP.
 # ID_ISSUER=
 

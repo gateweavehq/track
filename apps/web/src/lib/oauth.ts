@@ -7,6 +7,8 @@ export interface ConsentRequest {
 	clientName: string;
 	clientHost: string | null;
 	viewer: { email: string } | null;
+	/** The workspace chosen for an external read-only grant, when this flow has one. */
+	workspaceName: string | null;
 }
 
 /** What the consent page shows. Null when the client does not exist or was disabled. */
@@ -17,17 +19,38 @@ export const getConsentRequest = createServerFn({ method: "GET" })
 		const auth = getAuth();
 		const headers = getRequestHeaders();
 		const session = await auth.api.getSession({ headers });
-		if (!session) return { clientName: "", clientHost: null, viewer: null };
+		if (!session) return { clientName: "", clientHost: null, viewer: null, workspaceName: null };
 		try {
 			const client = await auth.api.getOAuthClientPublic({
 				query: { client_id: clientId },
 				headers,
 			});
 			const identifier = URL.parse(client.client_id);
+			const workspaceId = (session.session as Record<string, unknown>).activeOrganizationId;
+			let workspaceName: string | null = null;
+			if (typeof workspaceId === "string" && workspaceId) {
+				const { db } = await import("#/server/auth");
+				const { schema } = await import("#/server/db");
+				const { and, eq } = await import("drizzle-orm");
+				const workspace = await db
+					.select({ name: schema.organization.name })
+					.from(schema.organization)
+					.innerJoin(
+						schema.member,
+						and(
+							eq(schema.member.organizationId, schema.organization.id),
+							eq(schema.member.userId, session.user.id),
+						),
+					)
+					.where(eq(schema.organization.id, workspaceId))
+					.get();
+				workspaceName = workspace?.name ?? null;
+			}
 			return {
 				clientName: client.client_name?.trim() || "An unnamed app",
 				clientHost: identifier?.protocol === "https:" ? identifier.host : null,
 				viewer: { email: session.user.email },
+				workspaceName,
 			};
 		} catch {
 			return null;

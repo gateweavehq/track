@@ -112,16 +112,22 @@ export async function findConsentId(
 	userId: string,
 	clientId: string,
 	scope: string,
+	referenceId?: string,
 ): Promise<string | null> {
 	const rows = await db
 		.select({
 			id: schema.oauthConsent.id,
 			scopes: schema.oauthConsent.scopes,
+			referenceId: schema.oauthConsent.referenceId,
 			updatedAt: schema.oauthConsent.updatedAt,
 		})
 		.from(schema.oauthConsent)
 		.where(and(eq(schema.oauthConsent.userId, userId), eq(schema.oauthConsent.clientId, clientId)));
-	const allowing = rows.filter((row) => strings(row.scopes).includes(scope));
+	const allowing = rows.filter(
+		(row) =>
+			strings(row.scopes).includes(scope) &&
+			(referenceId === undefined || row.referenceId === referenceId),
+	);
 	allowing.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
 	return allowing[0]?.id ?? null;
 }

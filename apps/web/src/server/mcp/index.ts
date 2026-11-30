@@ -243,7 +243,7 @@ function bearerToken(request: Request): string | null {
  * What a caller reaches: every workspace the user is in, or, for an agent's key, the one
  * workspace the key was made for.
  */
-function accessFor(
+export function accessFor(
 	userId: string,
 	oauthClientId: string,
 	origin: string,

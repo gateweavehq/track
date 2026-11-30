@@ -32,6 +32,7 @@ export const OPTIONAL_SECRETS = [
 	// Local workerd has no jurisdictions: set, every workspace fails to open.
 	"DURABLE_OBJECT_JURISDICTION",
 	"TRACK_DEMO",
+	"EXTERNAL_MCP",
 ] as const;
 
 /** What local dev loads from .dev.vars: the required secrets, and the optional ones it sets. */

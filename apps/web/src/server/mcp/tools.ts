@@ -363,7 +363,7 @@ function strictInput<Shape extends Record<string, z.ZodType>>(name: string, shap
 
 // `get_panel` is not here: its read path upserts the caller as a workspace member, and a
 // machine client is deliberately not one.
-const READ_TOOL_NAMES = new Set([
+export const READ_TOOL_NAMES = new Set([
 	"list_workspaces",
 	"get_workspace",
 	"search_issues",
@@ -391,17 +391,44 @@ export const WRITE_TOOL_NAMES = new Set([
 	"post_project_update",
 ]);
 
+export interface TrackServerOptions {
+	/** The read tools a read-only caller may see. Defaults to the operator MCP's read tools. */
+	readToolNames?: ReadonlySet<string>;
+	/** Set false for a façade that offers no prompts. Defaults to true. */
+	includePrompts?: boolean;
+	/** Wraps each visible tool call, for a façade's quota and audit enforcement. */
+	observeTool?: (
+		name: string,
+		input: unknown,
+		call: () => Promise<CallToolResult>,
+	) => Promise<CallToolResult>;
+}
+
+type RegisteredToolHandler = (input: unknown, extra: unknown) => Promise<CallToolResult>;
+
 /** Builds the MCP server for one request. */
-export function createTrackServer(access: TrackAccess): McpServer {
+export function createTrackServer(
+	access: TrackAccess,
+	options: TrackServerOptions = {},
+): McpServer {
 	const server = new McpServer({ name: "gateweave-track", version: "1.0.0" });
+	if (options.includePrompts === false) {
+		server.registerPrompt = (() => undefined) as unknown as typeof server.registerPrompt;
+	}
 	if (access.readOnly) {
 		// Registration is the one place tools/list and tools/call both consult, so a write that
 		// never registers cannot be reached either way. The gateway answers direct write calls
 		// before this server sees them, with the scope they lack.
+		const readToolNames = options.readToolNames ?? READ_TOOL_NAMES;
 		const registerTool = server.registerTool.bind(server);
 		server.registerTool = ((name: never, config: never, handler: never) => {
-			if (!READ_TOOL_NAMES.has(name)) return undefined;
-			return registerTool(name, config, handler);
+			if (!readToolNames.has(name)) return undefined;
+			if (!options.observeTool) return registerTool(name, config, handler);
+			const callHandler = handler as unknown as RegisteredToolHandler;
+			const observe = options.observeTool;
+			const observed = (input: unknown, extra: unknown) =>
+				observe(name, input, () => callHandler(input, extra));
+			return registerTool(name, config, observed as never);
 		}) as typeof server.registerTool;
 	}
 

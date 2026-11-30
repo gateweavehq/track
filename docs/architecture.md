@@ -758,6 +758,26 @@ The daily cron also deletes clients that were registered without a user (dynamic
 are over a day old, and have no consent and no refresh token still valid, because anyone can
 register one (`db/prune.ts`).
 
+#### External MCP façade
+
+`/mcp/external` is a separate read-only façade for outside AI applications, served only when
+`EXTERNAL_MCP` is `1` (staging, not production). It reuses the OAuth issuer and consent rows but
+requires the narrower `track:external-read` scope. Better Auth's post-login step sends the person
+to `/oauth/workspace`; the chosen workspace id becomes the consent's reference id, so the consent,
+the access token claim and every refresh of it stay tied to that one workspace. The façade looks
+the reference up for the exact `consent_id` in the token and uses the same workspace pinning as an
+agent key. Membership is still checked on every call, so leaving the workspace ends access.
+
+The façade registers only `list_workspaces`, `search_issues` and `get_issue`, no prompts or write
+tools. Registration is the enforcement point for tool visibility, and the tools still enforce
+their own schemas and pagination caps. A wrapping WorkspaceAccess pseudonymizes member email
+addresses before the shared read tools format them. Each accepted call is pre-written to D1's
+`external_mcp_audit` table and then marked success, error or refused; the row carries actor,
+client, consent, workspace, tool, canonical-input hash, outcome and timestamps, never payloads.
+The durable rate limiter applies per-client/person and per-client/workspace quotas. OAuth client,
+grant, key and sync internals remain authoritative in their existing tables; the façade adds no
+second source of truth.
+
 Each tool call resolves the workspace slug to the caller's membership in D1, as the sync gateway
 does, and then reads or mutates through the Durable Object's RPC (see
 [Server-side clients](#server-side-clients)). A workspace the caller does not belong to is

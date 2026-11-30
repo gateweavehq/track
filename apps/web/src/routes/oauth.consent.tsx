@@ -72,13 +72,25 @@ function ConsentPage() {
 		}
 	}
 
-	const { clientName, clientHost, viewer } = request;
+	const { clientName, clientHost, viewer, workspaceName } = request;
 	return (
 		<Card title={`Allow ${clientName} to use Gateweave Track?`}>
 			<p className="text-sm text-muted-foreground">
-				It will act as you, <span className="text-foreground">{viewer.email}</span>, in every
-				workspace you belong to: it can see teams and members, and read, create and change issues
-				with your permissions.
+				{new URLSearchParams(searchStr).get("scope")?.split(" ").includes("track:external-read") ? (
+					<>
+						It will act as you, <span className="text-foreground">{viewer.email}</span>, only in{" "}
+						<span className="font-medium text-foreground">
+							{workspaceName ?? "the workspace you just chose"}
+						</span>
+						: it can read issues, but cannot create, change or delete anything.
+					</>
+				) : (
+					<>
+						It will act as you, <span className="text-foreground">{viewer.email}</span>, in every
+						workspace you belong to: it can see teams and members, and read, create and change
+						issues with your permissions.
+					</>
+				)}
 			</p>
 			<p className="text-sm text-muted-foreground">
 				{clientHost && (

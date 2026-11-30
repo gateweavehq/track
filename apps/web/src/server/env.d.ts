@@ -10,6 +10,8 @@ declare namespace Cloudflare {
 		MCP_CIMD_ADVERTISE?: string;
 		/** Private, address-pinning HTTPS transport for client metadata. */
 		MCP_CIMD_TRANSPORT?: Fetcher;
+		/** Set to "1" only on staging to serve the read-only external MCP façade. */
+		EXTERNAL_MCP?: string;
 		GITHUB_CLIENT_ID?: string;
 		GITHUB_CLIENT_SECRET?: string;
 		/** Gateweave ID's issuer URL. Unset, machine tokens are off. */

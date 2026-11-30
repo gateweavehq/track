@@ -25,6 +25,7 @@ import { Route as ConnectAgentRouteImport } from './routes/connect.agent'
 import { Route as ConnectSourceRouteImport } from './routes/connect.source'
 import { Route as InviteInvitationIdRouteImport } from './routes/invite.$invitationId'
 import { Route as OauthConsentRouteImport } from './routes/oauth.consent'
+import { Route as OauthWorkspaceRouteImport } from './routes/oauth.workspace'
 import { Route as SettingsAccountRouteImport } from './routes/settings.account'
 import { Route as WorkspaceCycleCycleIdRouteImport } from './routes/$workspace/cycle.$cycleId'
 import { Route as WorkspaceIssueIssueKeyRouteImport } from './routes/$workspace/issue.$issueKey'
@@ -130,6 +131,11 @@ const InviteInvitationIdRoute = InviteInvitationIdRouteImport.update({
 const OauthConsentRoute = OauthConsentRouteImport.update({
   id: '/oauth/consent',
   path: '/oauth/consent',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OauthWorkspaceRoute = OauthWorkspaceRouteImport.update({
+  id: '/oauth/workspace',
+  path: '/oauth/workspace',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsAccountRoute = SettingsAccountRouteImport.update({
@@ -290,6 +296,7 @@ export interface FileRoutesByFullPath {
   '/connect/source': typeof ConnectSourceRoute
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/oauth/consent': typeof OauthConsentRoute
+  '/oauth/workspace': typeof OauthWorkspaceRoute
   '/settings/account': typeof SettingsAccountRoute
   '/$workspace/': typeof WorkspaceIndexRoute
   '/$workspace/cycle/$cycleId': typeof WorkspaceCycleCycleIdRoute
@@ -332,6 +339,7 @@ export interface FileRoutesByTo {
   '/connect/source': typeof ConnectSourceRoute
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/oauth/consent': typeof OauthConsentRoute
+  '/oauth/workspace': typeof OauthWorkspaceRoute
   '/settings/account': typeof SettingsAccountRoute
   '/$workspace': typeof WorkspaceIndexRoute
   '/$workspace/cycle/$cycleId': typeof WorkspaceCycleCycleIdRoute
@@ -377,6 +385,7 @@ export interface FileRoutesById {
   '/connect/source': typeof ConnectSourceRoute
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/oauth/consent': typeof OauthConsentRoute
+  '/oauth/workspace': typeof OauthWorkspaceRoute
   '/settings/account': typeof SettingsAccountRoute
   '/$workspace/': typeof WorkspaceIndexRoute
   '/$workspace/cycle/$cycleId': typeof WorkspaceCycleCycleIdRoute
@@ -423,6 +432,7 @@ export interface FileRouteTypes {
     | '/connect/source'
     | '/invite/$invitationId'
     | '/oauth/consent'
+    | '/oauth/workspace'
     | '/settings/account'
     | '/$workspace/'
     | '/$workspace/cycle/$cycleId'
@@ -465,6 +475,7 @@ export interface FileRouteTypes {
     | '/connect/source'
     | '/invite/$invitationId'
     | '/oauth/consent'
+    | '/oauth/workspace'
     | '/settings/account'
     | '/$workspace'
     | '/$workspace/cycle/$cycleId'
@@ -509,6 +520,7 @@ export interface FileRouteTypes {
     | '/connect/source'
     | '/invite/$invitationId'
     | '/oauth/consent'
+    | '/oauth/workspace'
     | '/settings/account'
     | '/$workspace/'
     | '/$workspace/cycle/$cycleId'
@@ -548,6 +560,7 @@ export interface RootRouteChildren {
   ConnectSourceRoute: typeof ConnectSourceRoute
   InviteInvitationIdRoute: typeof InviteInvitationIdRoute
   OauthConsentRoute: typeof OauthConsentRoute
+  OauthWorkspaceRoute: typeof OauthWorkspaceRoute
   SettingsAccountRoute: typeof SettingsAccountRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
 }
@@ -664,6 +677,13 @@ declare module '@tanstack/react-router' {
       path: '/oauth/consent'
       fullPath: '/oauth/consent'
       preLoaderRoute: typeof OauthConsentRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/oauth/workspace': {
+      id: '/oauth/workspace'
+      path: '/oauth/workspace'
+      fullPath: '/oauth/workspace'
+      preLoaderRoute: typeof OauthWorkspaceRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/account': {
@@ -943,6 +963,7 @@ const rootRouteChildren: RootRouteChildren = {
   ConnectSourceRoute: ConnectSourceRoute,
   InviteInvitationIdRoute: InviteInvitationIdRoute,
   OauthConsentRoute: OauthConsentRoute,
+  OauthWorkspaceRoute: OauthWorkspaceRoute,
   SettingsAccountRoute: SettingsAccountRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
 }

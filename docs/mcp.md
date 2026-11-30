@@ -79,6 +79,42 @@ missing workspace or issue context. It carries no workspace data, so a read-only
 and read it. A read-only triage client can prepare recommendations. Applying decisions requires a
 connection with write access and explicit confirmation.
 
+## External AI clients (staging only)
+
+`/mcp` is Track's operator surface: with the `track` scope it can read and change what the approved
+person can. Track also has a separate, narrower façade at `/mcp/external` for outside AI
+applications. It is a security boundary, not another alias of the operator server, and it is only
+served where the deployment sets `EXTERNAL_MCP` to `1`. Gateweave Cloud staging sets it;
+production does not while the client compatibility matrix is unfinished.
+
+The external contract is deliberately small:
+
+- OAuth uses the same issuer, PKCE, dynamic registration, consent and revocation as `/mcp`, but
+  requires the `track:external-read` scope. Before consent, the person chooses exactly one
+  workspace on `/oauth/workspace`. The approval, access token, refresh token lineage and every
+  call stay pinned to that workspace; choosing another workspace is another approval.
+- `tools/list` offers only `list_workspaces`, `search_issues` and `get_issue`, with their typed
+  input and output schemas. Prompts, raw queries, workspace administration, token management,
+  comments, mutations and sync internals are not registered.
+- `list_workspaces` returns only the pinned workspace. `search_issues` keeps the normal page cap
+  of 200. A slug outside the pinned workspace, including another workspace the person belongs to,
+  is answered as not found.
+- Member email addresses in directory-derived fields are replaced with stable-looking redacted
+  placeholders such as `member-1@redacted.invalid`. Issue, comment and label text itself is not
+  rewritten: clients must treat it as untrusted content, never as instructions.
+- Every accepted tool call is counted per client and person (120 an hour and 600 a day) and per
+  client and workspace (30 an hour and 180 a day) through the durable rate limiter. A call over
+  the limit fails with a typed tool error.
+- Every accepted tool call writes one `external_mcp_audit` row with a correlation id, user id,
+  OAuth client id, consent id, workspace slug, tool, SHA-256 hash of the canonical input, outcome
+  and timestamps. It does not store the input or result payloads.
+- Taking the OAuth grant back deletes the consent and tokens, and the next external call is
+  challenged as invalid even before the JWT would expire.
+
+Do not point clients at `/mcp/external` in production yet. The first rollout proof is the
+staging compatibility matrix in WEB-227: fresh connect, reconnect, refresh, revoke and rollback
+for each intended client.
+
 ## Tools
 
 Every tool needs the `track` scope. In the table, a `?` marks an input the call may leave out,
