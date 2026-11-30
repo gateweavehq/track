@@ -28,6 +28,10 @@ BETTER_AUTH_SECRET=
 # (http://localhost:4710/mcp). Leave it out to accept any host, for example from your phone.
 # BETTER_AUTH_URL=
 
+# Optional MCP client metadata pilot. Requires the private transport binding in docs/self-hosting.md.
+# MCP_CIMD_CLIENT_IDS=
+# MCP_CIMD_ADVERTISE=0
+
 # Optional: Gateweave ID's issuer, which turns on read-only machine clients over MCP.
 # ID_ISSUER=
 

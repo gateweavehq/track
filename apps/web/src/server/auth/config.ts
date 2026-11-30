@@ -28,6 +28,7 @@ import {
 import { EndedSessions } from "./ended-sessions";
 import { findConsentId } from "./grants";
 import { machineClients } from "./machine-clients";
+import { type ClientMetadataConfig, trackClientDiscovery } from "./mcp-client-metadata";
 import { type OidcProvider, oidcDatabaseHooks, oidcSignIn } from "./oidc-sign-in";
 import { passwordTries, tellOfSpentTries } from "./password-tries";
 import { sessionOf } from "./session-of";
@@ -49,6 +50,7 @@ export interface AuthConfig {
 	 * tokens bound to this URL. It must be canonical, so it needs a pinned `baseURL`.
 	 */
 	mcpResource?: string | undefined;
+	mcpClientMetadata?: ClientMetadataConfig | undefined;
 	/** Called after any change to who belongs to a workspace, or with which role. */
 	onMembershipChange?: (workspaceId: string, userId: string) => Promise<void>;
 	/**
@@ -498,6 +500,7 @@ export function createAuth(config: AuthConfig) {
 							// not just whatever approval the same client has now. Refresh tokens are deleted
 							// with a consent, so the consent found while issuing is the one the grant stands on.
 							extensions: [
+								{ clientDiscovery: trackClientDiscovery(config.mcpClientMetadata) },
 								{
 									claims: {
 										accessToken: async ({ user, client, scopes }) => {

@@ -273,9 +273,11 @@ export async function startTrack(
 		isolateVars = [],
 		outbound: standIn,
 		connectBoundary,
+		clientMetadataTransport,
 	}: {
 		isolates?: number;
 		connectBoundary?: (step: string, id: string) => Promise<boolean>;
+		clientMetadataTransport?: (request: Request) => Promise<Response>;
 		demo?: boolean;
 		/** What a branch's Preview lacks. */
 		withoutDatabase?: boolean;
@@ -341,6 +343,9 @@ export async function startTrack(
 					...(!demo && {
 						serviceBindings: {
 							EMAIL: "outbox",
+							...(clientMetadataTransport && {
+								MCP_CIMD_TRANSPORT: clientMetadataTransport,
+							}),
 							...(connectBoundary && {
 								connectBoundary: async (request: Request) => {
 									const proceed = await connectBoundary(
