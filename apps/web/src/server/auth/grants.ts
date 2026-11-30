@@ -1,6 +1,7 @@
-import { and, eq, max } from "drizzle-orm";
+import { and, eq, inArray, max } from "drizzle-orm";
 import type { Database } from "../db";
 import { schema } from "../db";
+import { EXTERNAL_MCP_SCOPE, MCP_SCOPE } from "./scopes";
 
 /**
  * What a person lets AI assistants do as them: the OAuth clients they approved on the consent page.
@@ -15,6 +16,13 @@ export interface Grant {
 	/** The first address the app sends the person back to. */
 	redirectUri: string | null;
 	scopes: string[];
+	/** Whether any approval lets the client act as the person across their workspaces. */
+	operatorAccess: boolean;
+	/**
+	 * The workspace each external read-only approval is pinned to. Null means the workspace cannot
+	 * be resolved through the person's current membership, so its name is never shown.
+	 */
+	externalWorkspaces: ({ name: string; slug: string } | null)[];
 	/** When the person allowed it, or allowed it again. */
 	allowedAt: number;
 	/**
@@ -46,6 +54,7 @@ export async function listGrants(db: Database, userId: string): Promise<Grant[]>
 		.select({
 			clientId: schema.oauthConsent.clientId,
 			scopes: schema.oauthConsent.scopes,
+			referenceId: schema.oauthConsent.referenceId,
 			createdAt: schema.oauthConsent.createdAt,
 			updatedAt: schema.oauthConsent.updatedAt,
 			name: schema.oauthClient.name,
@@ -63,22 +72,64 @@ export async function listGrants(db: Database, userId: string): Promise<Grant[]>
 		.where(eq(schema.oauthRefreshToken.userId, userId))
 		.groupBy(schema.oauthRefreshToken.clientId);
 	const lastUsed = new Map(used.map(({ clientId, at }) => [clientId, at]));
+	const pinnedIds = [
+		...new Set(
+			consents
+				.filter((consent) => strings(consent.scopes).includes(EXTERNAL_MCP_SCOPE))
+				.map((consent) => consent.referenceId)
+				.filter((id): id is string => typeof id === "string"),
+		),
+	];
+	const pinnedRows = pinnedIds.length
+		? await db
+				.select({
+					id: schema.organization.id,
+					name: schema.organization.name,
+					slug: schema.organization.slug,
+				})
+				.from(schema.organization)
+				.innerJoin(
+					schema.member,
+					and(
+						eq(schema.member.organizationId, schema.organization.id),
+						eq(schema.member.userId, userId),
+					),
+				)
+				.where(inArray(schema.organization.id, pinnedIds))
+		: [];
+	const pinned = new Map(pinnedRows.map((row) => [row.id, { name: row.name, slug: row.slug }]));
 
 	const grants = new Map<string, Grant>();
 	for (const consent of consents) {
 		const allowedAt = Math.max(consent.createdAt.getTime(), consent.updatedAt.getTime());
 		const rotated = lastUsed.get(consent.clientId);
 		const lastUsedAt = rotated ? new Date(rotated).getTime() : null;
+		const scopes = strings(consent.scopes);
+		const externalWorkspace = scopes.includes(EXTERNAL_MCP_SCOPE)
+			? ((consent.referenceId ? pinned.get(consent.referenceId) : null) ?? null)
+			: undefined;
 		const grant: Grant = {
 			clientId: consent.clientId,
 			name: consent.name?.trim() || null,
 			redirectUri: strings(consent.redirectUris)[0] ?? null,
-			scopes: strings(consent.scopes),
+			scopes,
+			operatorAccess: scopes.includes(MCP_SCOPE),
+			externalWorkspaces: externalWorkspace === undefined ? [] : [externalWorkspace],
 			allowedAt,
 			lastUsedAt,
 		};
 		const seen = grants.get(consent.clientId);
-		if (!seen || seen.allowedAt < allowedAt) grants.set(consent.clientId, grant);
+		if (!seen || seen.allowedAt < allowedAt) {
+			grants.set(consent.clientId, {
+				...grant,
+				operatorAccess: (seen?.operatorAccess ?? false) || grant.operatorAccess,
+				externalWorkspaces: [...(seen?.externalWorkspaces ?? []), ...grant.externalWorkspaces],
+			});
+		} else {
+			seen.operatorAccess ||= grant.operatorAccess;
+			seen.externalWorkspaces.push(...grant.externalWorkspaces);
+			seen.scopes = [...new Set([...seen.scopes, ...grant.scopes])];
+		}
 	}
 	return [...grants.values()].sort(
 		(a, b) => (b.lastUsedAt ?? b.allowedAt) - (a.lastUsedAt ?? a.allowedAt),

@@ -33,6 +33,7 @@ import { type ClientMetadataConfig, trackClientDiscovery } from "./mcp-client-me
 import { type OidcProvider, oidcDatabaseHooks, oidcSignIn } from "./oidc-sign-in";
 import { passwordTries, tellOfSpentTries } from "./password-tries";
 import { passwordResetLink } from "./reset-link";
+import { EXTERNAL_MCP_SCOPE, MCP_SCOPE } from "./scopes";
 import { sessionOf } from "./session-of";
 
 export interface AuthConfig {
@@ -98,11 +99,7 @@ export interface AuthConfig {
 	allowSpentTriesEmail?: ((userId: string) => Promise<boolean>) | undefined;
 }
 
-/** Lets an agent act as the user in Track: read and change what the user can. */
-export const MCP_SCOPE = "track";
-
-/** Lets an outside AI client read a narrow slice of Track, and nothing else. */
-export const EXTERNAL_MCP_SCOPE = "track:external-read";
+export { EXTERNAL_MCP_SCOPE, MCP_SCOPE } from "./scopes";
 
 const EXTERNAL_GRANT_SCOPES = new Set([
 	"openid",

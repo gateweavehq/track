@@ -69,6 +69,8 @@ interface Grant {
 	clientId: string;
 	name: string | null;
 	goesTo: string;
+	operatorAccess: boolean;
+	externalWorkspaces: ({ name: string; slug: string } | null)[];
 	allowedAt: number;
 	lastUsedAt: number | null;
 }
@@ -371,10 +373,14 @@ describe("taking an assistant's access back", () => {
 			expect(Object.keys(grant).sort()).toEqual([
 				"allowedAt",
 				"clientId",
+				"externalWorkspaces",
 				"goesTo",
 				"lastUsedAt",
 				"name",
+				"operatorAccess",
 			]);
+			expect(grant.operatorAccess).toBe(true);
+			expect(grant.externalWorkspaces).toEqual([]);
 		}
 		const stored = await track.db
 			.prepare(
@@ -438,6 +444,92 @@ describe("taking an assistant's access back", () => {
 
 		// Taking it back twice deletes nothing more.
 		expect(await takeBack(maya, coder.clientId)).toBe(false);
+	});
+
+	it("shows exact external workspaces without exposing unresolved memberships", async () => {
+		const email = "pinned.grants@example.com";
+		const cookie = await signUp("Pina Grant", email);
+		const person = await track.db
+			.prepare("SELECT id FROM user WHERE email = ?")
+			.bind(email)
+			.first<{ id: string }>();
+		if (!person) throw new Error("The test person was not stored");
+
+		async function organization(name: string, slug: string) {
+			const created = await authApi("/organization/create", cookie, { name, slug });
+			return ((await created.json()) as { id: string }).id;
+		}
+		const alphaId = await organization("Alpha Workspace", "alpha-pinned");
+		const betaId = await organization("Beta Workspace", "beta-pinned");
+		const hiddenId = await organization("Hidden Workspace", "hidden-pinned");
+		await signUp("Backup Owner", "backup-owner.grants@example.com");
+		const backup = await track.db
+			.prepare("SELECT id FROM user WHERE email = ?")
+			.bind("backup-owner.grants@example.com")
+			.first<{ id: string }>();
+		if (!backup) throw new Error("The backup owner was not stored");
+		await track.db
+			.prepare("INSERT INTO member(id,organization_id,user_id,role,created_at) VALUES(?,?,?,?,?)")
+			.bind(crypto.randomUUID(), hiddenId, backup.id, "owner", Date.now())
+			.run();
+		await track.db
+			.prepare("DELETE FROM member WHERE organization_id = ? AND user_id = ?")
+			.bind(hiddenId, person.id)
+			.run();
+
+		const now = Date.now();
+		async function client(clientId: string, name: string) {
+			await track.db
+				.prepare(
+					"INSERT INTO oauth_client(id,client_id,redirect_uris,name,token_endpoint_auth_method) VALUES(?,?,?,?,?)",
+				)
+				.bind(`client-row-${clientId}`, clientId, JSON.stringify([redirectUrl]), name, "none")
+				.run();
+		}
+		async function consent(
+			id: string,
+			clientId: string,
+			scopes: string[],
+			referenceId: string | null,
+		) {
+			await track.db
+				.prepare(
+					"INSERT INTO oauth_consent(id,client_id,user_id,reference_id,scopes,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+				)
+				.bind(id, clientId, person.id, referenceId, JSON.stringify(scopes), now, now)
+				.run();
+		}
+
+		await client("external-multi", "External Multi");
+		await consent("consent-alpha", "external-multi", ["openid", "track:external-read"], alphaId);
+		await consent("consent-beta", "external-multi", ["openid", "track:external-read"], betaId);
+		await client("external-hidden", "External Hidden");
+		await consent("consent-hidden", "external-hidden", ["openid", "track:external-read"], hiddenId);
+		await client("operator-wide", "Operator Wide");
+		await consent("consent-operator", "operator-wide", ["openid", "track"], null);
+
+		const beforeTakeBack = await grantsOf(cookie);
+		const multi = beforeTakeBack.find((grant) => grant.clientId === "external-multi");
+		expect(multi?.operatorAccess).toBe(false);
+		expect(multi?.externalWorkspaces).toHaveLength(2);
+		expect(multi?.externalWorkspaces).toEqual(
+			expect.arrayContaining([
+				{ name: "Alpha Workspace", slug: "alpha-pinned" },
+				{ name: "Beta Workspace", slug: "beta-pinned" },
+			]),
+		);
+		expect(
+			beforeTakeBack.find((grant) => grant.clientId === "external-hidden")?.externalWorkspaces,
+		).toEqual([null]);
+		expect(JSON.stringify(beforeTakeBack)).not.toContain("Hidden Workspace");
+		const operator = beforeTakeBack.find((grant) => grant.clientId === "operator-wide");
+		expect(operator?.operatorAccess).toBe(true);
+		expect(operator?.externalWorkspaces).toEqual([]);
+
+		expect(await takeBack(cookie, "external-hidden")).toBe(true);
+		expect((await grantsOf(cookie)).some((grant) => grant.clientId === "external-hidden")).toBe(
+			false,
+		);
 	});
 
 	it("refuses a credential issued under an approval the person later replaced", async () => {

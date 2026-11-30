@@ -7,8 +7,8 @@ import { formatDateTime, formatRelative, formatShortDate } from "#/lib/dates";
 import { type AssistantGrant, takeBackAssistant } from "#/lib/oauth";
 
 /**
- * The AI assistants the person allowed on the consent page. Each acts as them in every workspace
- * until they take it back, which also ends the access token it holds.
+ * The AI assistants the person allowed on the consent page. Operator access follows the person's
+ * workspaces; external read-only access names exactly the pinned workspace it can read.
  */
 export function Assistants({ grants }: { grants: AssistantGrant[] }) {
 	const router = useRouter();
@@ -38,7 +38,8 @@ export function Assistants({ grants }: { grants: AssistantGrant[] }) {
 			) : (
 				<>
 					<p className="text-sm text-muted-foreground">
-						These apps act as you in every workspace you belong to.
+						Operator assistants act as you in your workspaces. External read-only access is limited
+						to the workspace shown for it.
 					</p>
 					<ul className="divide-y rounded-lg border">
 						{grants.map((grant) => (
@@ -52,6 +53,35 @@ export function Assistants({ grants }: { grants: AssistantGrant[] }) {
 										<span className="font-normal text-muted-foreground">named by the app</span>
 									</p>
 									<p className="break-words text-muted-foreground">Goes to {grant.goesTo}</p>
+									{grant.operatorAccess && (
+										<p className="text-muted-foreground">
+											Acts as you in every workspace you belong to.
+										</p>
+									)}
+									{[
+										...new Map(
+											grant.externalWorkspaces
+												.filter(Boolean)
+												.map((workspace) => [workspace?.slug, workspace]),
+										).values(),
+									].map((workspace) => (
+										<p key={workspace?.slug} className="text-muted-foreground">
+											Read-only access only to {workspace?.name} ({workspace?.slug}).
+										</p>
+									))}
+									{(() => {
+										const unresolved = grant.externalWorkspaces.filter(
+											(workspace) => !workspace,
+										).length;
+										if (!unresolved) return null;
+										return (
+											<p className="text-muted-foreground">
+												Read-only access pinned to{" "}
+												{unresolved === 1 ? "one workspace" : `${unresolved} workspaces`}
+												{" that cannot be resolved now."}
+											</p>
+										);
+									})()}
 									<p className="text-muted-foreground">
 										Allowed {formatShortDate(grant.allowedAt)}
 										{" · "}

@@ -87,6 +87,8 @@ export interface AssistantGrant {
 	/** What the app called itself, or null if it gave no name. */
 	name: string | null;
 	goesTo: string;
+	operatorAccess: boolean;
+	externalWorkspaces: ({ name: string; slug: string } | null)[];
 	allowedAt: number;
 	lastUsedAt: number | null;
 }
@@ -99,13 +101,25 @@ export const getAssistantGrants = createServerFn({ method: "GET" }).handler(
 		const session = await getAuth().api.getSession({ headers: getRequestHeaders() });
 		if (!session) return [];
 		const grants = await listGrants(db, session.user.id);
-		return grants.map(({ clientId, name, redirectUri, allowedAt, lastUsedAt }) => ({
-			clientId,
-			name,
-			goesTo: destination(redirectUri),
-			allowedAt,
-			lastUsedAt,
-		}));
+		return grants.map(
+			({
+				clientId,
+				name,
+				redirectUri,
+				operatorAccess,
+				externalWorkspaces,
+				allowedAt,
+				lastUsedAt,
+			}) => ({
+				clientId,
+				name,
+				goesTo: destination(redirectUri),
+				operatorAccess,
+				externalWorkspaces,
+				allowedAt,
+				lastUsedAt,
+			}),
+		);
 	},
 );
 
