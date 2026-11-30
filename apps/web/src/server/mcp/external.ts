@@ -6,8 +6,9 @@ import { createDpopReplayStore } from "better-auth/oauth2";
 import { and, eq } from "drizzle-orm";
 import type { JWTPayload } from "jose";
 import { db, externalMcpResource, getAuth } from "../auth";
-import { EXTERNAL_MCP_SCOPE } from "../auth/config";
+import { EXTERNAL_MCP_SCOPE, MCP_SCOPE } from "../auth/config";
 import { hasConsent } from "../auth/grants";
+import { readText } from "../body";
 import { schema } from "../db";
 import type { UploadAsker } from "../files";
 import { allowExternalMcpCall } from "../rate-limit";
@@ -16,6 +17,8 @@ import { protectResource } from "./protect";
 import { createTrackServer, type TrackAccess, type WorkspaceAccess } from "./tools";
 
 const EXTERNAL_MCP_PATH = "/mcp/external";
+const EXTERNAL_REQUEST_BYTES = 1024 * 1024;
+const EXTERNAL_BATCH_AUDITS = 10;
 const EXTERNAL_TOOL_NAMES = new Set(["list_workspaces", "search_issues", "get_issue"]);
 
 export function isExternalMcpRequest(url: URL): boolean {
@@ -80,20 +83,29 @@ function protectExternal(resource: string) {
 
 	const serve = async (request: Request, claims: JWTPayload) => {
 		const clientId = typeof claims.azp === "string" ? claims.azp : claims.client_id;
-		if (
-			typeof claims.sub === "string" &&
-			typeof claims.consent_id === "string" &&
-			typeof clientId === "string"
-		) {
-			await auditUnregisteredTools(
-				request.method,
-				await request.clone().text(),
-				claims.sub,
-				clientId,
-				claims.consent_id,
-			);
+		let mcpRequest = request;
+		if (request.method === "POST") {
+			const raw = await readText(request, EXTERNAL_REQUEST_BYTES, true);
+			if (raw === null) {
+				return Response.json(
+					{
+						jsonrpc: "2.0",
+						error: { code: -32000, message: "External MCP request is too large" },
+						id: null,
+					},
+					{ status: 413 },
+				);
+			}
+			if (
+				typeof claims.sub === "string" &&
+				typeof claims.consent_id === "string" &&
+				typeof clientId === "string"
+			) {
+				await auditUnregisteredTools(raw, claims.sub, clientId, claims.consent_id);
+			}
+			mcpRequest = new Request(request, { body: raw });
 		}
-		return mcpHandler.fetch(request, {
+		return mcpHandler.fetch(mcpRequest, {
 			authInfo: {
 				token: request.headers.get("Authorization")?.replace(/^\S+\s+/, "") ?? "",
 				clientId: typeof clientId === "string" ? clientId : "",
@@ -131,21 +143,23 @@ function protectExternal(resource: string) {
 
 /** Refused tool names never reach a registered handler, so their abuse is audited here. */
 async function auditUnregisteredTools(
-	method: string,
 	text: string,
 	userId: string,
 	clientId: string,
 	consentId: string,
 ): Promise<void> {
-	if (method !== "POST") return;
 	let body: unknown;
 	try {
 		body = JSON.parse(text);
 	} catch {
 		return;
 	}
+	const pinned = await pinnedWorkspace(userId, consentId);
+	if (!pinned) return;
 	const messages = Array.isArray(body) ? body : [body];
+	let audited = 0;
 	for (const message of messages) {
+		if (audited >= EXTERNAL_BATCH_AUDITS) return;
 		if (typeof message !== "object" || message === null) continue;
 		const call = message as { method?: unknown; params?: unknown };
 		if (call.method !== "tools/call" || typeof call.params !== "object" || call.params === null) {
@@ -156,6 +170,8 @@ async function auditUnregisteredTools(
 		const input =
 			typeof params.arguments === "object" && params.arguments !== null ? params.arguments : {};
 		const workspaceSlug = workspaceOf(input);
+		if (!(await allowExternalMcpCall(clientId, userId, pinned.slug))) continue;
+		audited += 1;
 		const now = Date.now();
 		await db
 			.insert(schema.externalMcpAudit)
@@ -164,8 +180,8 @@ async function auditUnregisteredTools(
 				userId,
 				clientId,
 				consentId,
-				workspaceSlug,
-				tool: params.name,
+				workspaceSlug: workspaceSlug?.slice(0, 128) ?? null,
+				tool: params.name.slice(0, 128),
 				inputHash: await sha256(stableJson(input)),
 				outcome: "refused",
 				createdAt: now,
@@ -173,6 +189,70 @@ async function auditUnregisteredTools(
 			})
 			.run();
 	}
+}
+
+/** Better Auth's adapter stores some JSON columns doubly encoded in D1. */
+function redirectUriList(value: unknown): string[] {
+	let parsed = value;
+	for (let n = 0; n < 2; n++) {
+		if (Array.isArray(parsed))
+			return parsed.filter((each): each is string => typeof each === "string");
+		if (typeof parsed !== "string") return [];
+		try {
+			parsed = JSON.parse(parsed);
+		} catch {
+			return [];
+		}
+	}
+	return Array.isArray(parsed)
+		? parsed.filter((each): each is string => typeof each === "string")
+		: [];
+}
+
+/** Refuses an authorization that mixes the external boundary with operator access or another resource. */
+export async function externalAuthorizationRefusal(request: Request): Promise<Response | null> {
+	if (!externalMcpResource) return null;
+	const url = new URL(request.url);
+	if (url.pathname !== "/api/auth/oauth2/authorize") return null;
+	const scopes = new Set((url.searchParams.get("scope") ?? "").split(/\s+/).filter(Boolean));
+	const resources = url.searchParams.getAll("resource");
+	const externalRequested = scopes.has(EXTERNAL_MCP_SCOPE);
+	const mixedScope = externalRequested && scopes.has(MCP_SCOPE);
+	const wrongResource =
+		externalRequested && (resources.length !== 1 || resources[0] !== externalMcpResource);
+	const externalWithoutScope =
+		!externalRequested &&
+		externalMcpResource !== undefined &&
+		resources.includes(externalMcpResource);
+	if (!mixedScope && !wrongResource && !externalWithoutScope) return null;
+	const redirect = url.searchParams.get("redirect_uri");
+	const clientId = url.searchParams.get("client_id");
+	const client = clientId
+		? await db
+				.select({ redirectUris: schema.oauthClient.redirectUris })
+				.from(schema.oauthClient)
+				.where(eq(schema.oauthClient.clientId, clientId))
+				.get()
+		: null;
+	const registered = redirectUriList(client?.redirectUris);
+	if (!redirect || !registered.includes(redirect)) {
+		return Response.json(
+			{
+				error: "invalid_scope",
+				error_description: "External read access cannot be combined with other resources",
+			},
+			{ status: 400 },
+		);
+	}
+	const target = new URL(redirect);
+	target.searchParams.set("error", "invalid_scope");
+	target.searchParams.set(
+		"error_description",
+		"External read access cannot be combined with other resources",
+	);
+	const state = url.searchParams.get("state");
+	if (state) target.searchParams.set("state", state);
+	return Response.redirect(target.href, 302);
 }
 
 /** The one workspace this exact external approval was given for. */
@@ -236,7 +316,7 @@ async function observeExternalTool(
 	const id = uuidv7();
 	const inputHash = await sha256(stableJson(input));
 	const start = Date.now();
-	const audit = (outcome: "started" | "success" | "error" | "refused", finishedAt: number | null) =>
+	const audit = (outcome: "success" | "error" | "refused") =>
 		db
 			.insert(schema.externalMcpAudit)
 			.values({
@@ -244,29 +324,24 @@ async function observeExternalTool(
 				userId,
 				clientId,
 				consentId,
-				workspaceSlug,
-				tool: name,
+				workspaceSlug: workspaceSlug?.slice(0, 128) ?? null,
+				tool: name.slice(0, 128),
 				inputHash,
 				outcome,
 				createdAt: start,
-				finishedAt,
-			})
-			.onConflictDoUpdate({
-				target: schema.externalMcpAudit.id,
-				set: { outcome, finishedAt },
+				finishedAt: Date.now(),
 			})
 			.run();
 
-	await audit("started", null);
-	if (!(await allowExternalMcpCall(clientId, userId, workspaceSlug))) {
-		await audit("refused", Date.now());
+	if (!(await allowExternalMcpCall(clientId, userId, pinnedSlug))) {
+		await audit("refused");
 		return {
 			content: [{ type: "text", text: "Rate limit exceeded for this external MCP client." }],
 			isError: true,
 		};
 	}
 	if (workspaceSlug && workspaceSlug !== pinnedSlug) {
-		await audit("refused", Date.now());
+		await audit("refused");
 		return {
 			content: [
 				{ type: "text", text: "Workspace not found or not approved for this external MCP grant." },
@@ -276,10 +351,10 @@ async function observeExternalTool(
 	}
 	try {
 		const result = await call();
-		await audit(result.isError ? "error" : "success", Date.now());
+		await audit(result.isError ? "error" : "success");
 		return result;
 	} catch (error) {
-		await audit("error", Date.now());
+		await audit("error");
 		throw error;
 	}
 }

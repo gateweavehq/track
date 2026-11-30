@@ -9,7 +9,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startTrack } from "./track-worker";
 
-// The external MCP façade (TRK-182) end to end: discovery, OAuth consent, curated read tools,
+// The external MCP façade end to end: discovery, OAuth consent, curated read tools,
 // cross-workspace isolation, redaction, revocation, audit and quotas against the built Worker.
 
 const origin = "https://track.test";
@@ -74,13 +74,19 @@ interface Person {
 	cookie: string;
 }
 
-async function authApi(path: string, cookie: string | null, body: object) {
+async function authApi(
+	path: string,
+	cookie: string | null,
+	body: object,
+	extraHeaders: Record<string, string> = {},
+) {
 	const response = await track.fetch(`${origin}/api/auth${path}`, {
 		method: "POST",
 		headers: {
 			"content-type": "application/json",
 			origin,
 			...(cookie && { cookie }),
+			...extraHeaders,
 		},
 		body: JSON.stringify(body),
 	});
@@ -88,8 +94,19 @@ async function authApi(path: string, cookie: string | null, body: object) {
 	return response;
 }
 
+let signUpCount = 0;
+
 async function signUp(name: string, email: string): Promise<Person> {
-	const response = await authApi("/sign-up/email", null, { name, email, password });
+	signUpCount += 1;
+	// Each signup is a different client here, so the shared auth abuse limit does not couple tests.
+	const response = await authApi(
+		"/sign-up/email",
+		null,
+		{ name, email, password },
+		{
+			"cf-connecting-ip": `198.51.100.${signUpCount}`,
+		},
+	);
 	const { user } = (await response.json()) as { user: { id: string } };
 	const cookie = response.headers
 		.getSetCookie()
@@ -301,6 +318,102 @@ describe("the read-only external MCP façade", () => {
 			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
 		});
 		expect(revoked.status).toBe(401);
+		await client.close();
+	});
+
+	it("refuses to mix external read access with operator access", async () => {
+		const owner = await signUp("Mina Mixed", "mina.mixed@example.com");
+		const provider = new MemoryProvider();
+		const transport = new StreamableHTTPClientTransport(new URL(`${origin}/mcp/external`), {
+			authProvider: provider,
+			fetch: track.fetch,
+		});
+		const client = new Client({ name: "mixed-scope-test", version: "1.0.0" });
+		await expect(client.connect(transport)).rejects.toBeInstanceOf(UnauthorizedError);
+		if (!provider.client || !provider.authorizationUrl)
+			throw new Error("registration did not happen");
+
+		for (const resource of [`${origin}/mcp`, `${origin}/mcp/external`]) {
+			const mixed = new URL(`${origin}/api/auth/oauth2/authorize`);
+			mixed.search = new URLSearchParams({
+				response_type: "code",
+				client_id: provider.client.client_id,
+				redirect_uri: redirectUrl,
+				scope: "openid offline_access track track:external-read",
+				resource,
+				code_challenge: "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+				code_challenge_method: "S256",
+				state: `mixed-${resource.endsWith("/external") ? "external" : "operator"}`,
+			}).toString();
+			const response = await track.fetch(mixed, {
+				headers: { cookie: owner.cookie },
+				redirect: "manual",
+			});
+			expect(response.status).toBe(302);
+			const target = new URL(response.headers.get("location") ?? "");
+			expect(`${target.origin}${target.pathname}`).toBe(redirectUrl);
+			expect(target.searchParams.get("error")).toBe("invalid_scope");
+		}
+
+		await client.close();
+	});
+
+	it("caps external bodies and hidden-tool audit writes", async () => {
+		const owner = await signUp("Abby Audit", "abby.audit@example.com");
+		const acme = await workspace(owner, "Audit Acme", "audit-acme");
+		const { client, provider } = await connectExternal(owner, acme.id);
+		const token = provider.savedTokens?.access_token;
+		expect(token).toBeTruthy();
+
+		const tooLarge = JSON.stringify({
+			jsonrpc: "2.0",
+			id: 1,
+			method: "tools/list",
+			padding: "x".repeat(1024 * 1024),
+		});
+		const large = await track.fetch(`${origin}/mcp/external`, {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${token}`,
+				"content-type": "application/json",
+				accept: "application/json, text/event-stream",
+			},
+			body: tooLarge,
+		});
+		expect(large.status).toBe(413);
+
+		const longWorkspace = `audit-acme-${"w".repeat(150)}`;
+		const longTool = `hidden-${"t".repeat(150)}`;
+		const batch = Array.from({ length: 12 }, (_, n) => ({
+			jsonrpc: "2.0",
+			id: n + 1,
+			method: "tools/call",
+			params: {
+				name: `${longTool}-${n}`,
+				arguments: { workspace: longWorkspace },
+			},
+		}));
+		const response = await track.fetch(`${origin}/mcp/external`, {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${token}`,
+				"content-type": "application/json",
+				accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify(batch),
+		});
+		expect(response.status).toBeLessThan(500);
+		const rows = await track.db
+			.prepare(
+				"SELECT tool, workspace_slug FROM external_mcp_audit WHERE client_id = ? AND tool LIKE 'hidden-%'",
+			)
+			.bind(provider.client?.client_id ?? "")
+			.all<{ tool: string; workspace_slug: string }>();
+		expect(rows.results).toHaveLength(10);
+		for (const row of rows.results) {
+			expect(row.tool.length).toBeLessThanOrEqual(128);
+			expect(row.workspace_slug.length).toBeLessThanOrEqual(128);
+		}
 		await client.close();
 	});
 

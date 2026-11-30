@@ -73,10 +73,18 @@ function ConsentPage() {
 	}
 
 	const { clientName, clientHost, viewer, workspaceName } = request;
+	const oauthParams = new URLSearchParams(searchStr);
+	const scopes = new Set((oauthParams.get("scope") ?? "").split(/\s+/).filter(Boolean));
+	const resources = oauthParams.getAll("resource");
+	const externalConsent =
+		scopes.has("track:external-read") &&
+		!scopes.has("track") &&
+		resources.length === 1 &&
+		resources[0] === request.externalResource;
 	return (
 		<Card title={`Allow ${clientName} to use Gateweave Track?`}>
 			<p className="text-sm text-muted-foreground">
-				{new URLSearchParams(searchStr).get("scope")?.split(" ").includes("track:external-read") ? (
+				{externalConsent ? (
 					<>
 						It will act as you, <span className="text-foreground">{viewer.email}</span>, only in{" "}
 						<span className="font-medium text-foreground">

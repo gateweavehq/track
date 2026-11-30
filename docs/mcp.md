@@ -106,13 +106,15 @@ The external contract is deliberately small:
   client and workspace (30 an hour and 180 a day) through the durable rate limiter. A call over
   the limit fails with a typed tool error.
 - Every accepted tool call writes one `external_mcp_audit` row with a correlation id, user id,
-  OAuth client id, consent id, workspace slug, tool, SHA-256 hash of the canonical input, outcome
-  and timestamps. It does not store the input or result payloads.
+  OAuth client id, consent id, truncated workspace slug, truncated tool name, SHA-256 hash of the
+  canonical input, outcome and timestamps. It does not store the input or result payloads. Hidden
+  tool names are audited before the MCP server rejects them, after the quota check, at most ten per
+  request. Bodies over 1 MiB are refused, and audit rows are deleted after thirty days.
 - Taking the OAuth grant back deletes the consent and tokens, and the next external call is
   challenged as invalid even before the JWT would expire.
 
 Do not point clients at `/mcp/external` in production yet. The first rollout proof is the
-staging compatibility matrix in WEB-227: fresh connect, reconnect, refresh, revoke and rollback
+staging compatibility matrix: fresh connect, reconnect, refresh, revoke and rollback
 for each intended client.
 
 ## Tools

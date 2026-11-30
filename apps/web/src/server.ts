@@ -14,6 +14,7 @@ import { handleIntakeEmail } from "./server/intake-email";
 import { handleIntakeFormRequest, isIntakeFormRequest } from "./server/intake-form";
 import { handleMcpRequest, isMcpRequest } from "./server/mcp";
 import {
+	externalAuthorizationRefusal,
 	externalMcpMetadata,
 	handleExternalMcpRequest,
 	isExternalMcpRequest,
@@ -48,7 +49,7 @@ function notSetUp() {
 	);
 }
 
-function route(request: Request, nonce: string): Response | Promise<Response> {
+async function route(request: Request, nonce: string): Promise<Response> {
 	if (!isSetUp()) return notSetUp();
 	const url = new URL(request.url);
 	if (url.pathname === "/api/events") return handleEvent(request);
@@ -57,6 +58,8 @@ function route(request: Request, nonce: string): Response | Promise<Response> {
 	if (isSyncRequest(url)) return handleSyncRequest(request);
 	if (isMcpRequest(url)) return handleMcpRequest(request);
 	if (isExternalMcpRequest(url)) return handleExternalMcpRequest(request);
+	const authorizationRefusal = await externalAuthorizationRefusal(request);
+	if (authorizationRefusal) return authorizationRefusal;
 	const externalMetadata = externalMcpMetadata(request);
 	if (externalMetadata) return externalMetadata;
 	// Uploads stream to R2 as they arrive, without TanStack Start reading the body first.

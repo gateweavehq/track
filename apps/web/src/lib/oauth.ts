@@ -9,17 +9,27 @@ export interface ConsentRequest {
 	viewer: { email: string } | null;
 	/** The workspace chosen for an external read-only grant, when this flow has one. */
 	workspaceName: string | null;
+	/** The exact resource URI of the external read-only façade, where served. */
+	externalResource: string | null;
 }
 
 /** What the consent page shows. Null when the client does not exist or was disabled. */
 export const getConsentRequest = createServerFn({ method: "GET" })
 	.validator(z.string().min(1).max(256))
 	.handler(async ({ data: clientId }): Promise<ConsentRequest | null> => {
-		const { getAuth } = await import("#/server/auth");
+		const { externalMcpResource, getAuth } = await import("#/server/auth");
 		const auth = getAuth();
 		const headers = getRequestHeaders();
 		const session = await auth.api.getSession({ headers });
-		if (!session) return { clientName: "", clientHost: null, viewer: null, workspaceName: null };
+		if (!session) {
+			return {
+				clientName: "",
+				clientHost: null,
+				viewer: null,
+				workspaceName: null,
+				externalResource: null,
+			};
+		}
 		try {
 			const client = await auth.api.getOAuthClientPublic({
 				query: { client_id: clientId },
@@ -51,6 +61,7 @@ export const getConsentRequest = createServerFn({ method: "GET" })
 				clientHost: identifier?.protocol === "https:" ? identifier.host : null,
 				viewer: { email: session.user.email },
 				workspaceName,
+				externalResource: externalMcpResource ?? null,
 			};
 		} catch {
 			return null;

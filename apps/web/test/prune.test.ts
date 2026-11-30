@@ -119,6 +119,23 @@ describe("the daily cron", () => {
 		expect(await has("oauth_client_assertion", "live-assertion")).toBe(true);
 	});
 
+	it("deletes external MCP audit rows after thirty days", async () => {
+		const insert = (rowId: string, createdAt: number) =>
+			track.db
+				.prepare(
+					"INSERT INTO external_mcp_audit (id, user_id, client_id, consent_id, workspace_slug, tool, input_hash, outcome, created_at, finished_at) VALUES (?1, 'someone', 'an-app', 'a-consent', 'prunable', 'search_issues', ?1, 'success', ?2, ?2)",
+				)
+				.bind(rowId, createdAt);
+		const now = Date.now();
+		await track.db.batch([
+			insert("old-external-audit", now - 31 * 24 * HOUR),
+			insert("live-external-audit", now - 29 * 24 * HOUR),
+		]);
+		await track.runScheduled();
+		expect(await has("external_mcp_audit", "old-external-audit")).toBe(false);
+		expect(await has("external_mcp_audit", "live-external-audit")).toBe(true);
+	});
+
 	it("leaves a person and their workspace alone", async () => {
 		await track.runScheduled();
 		expect(await has("user", "someone")).toBe(true);

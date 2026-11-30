@@ -496,9 +496,25 @@ export function createAuth(config: AuthConfig) {
 						mcp({
 							resource: config.mcpResource,
 							...(config.externalMcpResource && {
-								resources: [config.externalMcpResource],
-								// Registration may link a client to both resources. A scope still decides what
-								// the person actually lets that client do at each one.
+								resources: [
+									{
+										identifier: config.mcpResource,
+										allowedScopes: ["openid", "profile", "email", "offline_access", MCP_SCOPE],
+									},
+									{
+										identifier: config.externalMcpResource,
+										allowedScopes: [
+											"openid",
+											"profile",
+											"email",
+											"offline_access",
+											EXTERNAL_MCP_SCOPE,
+										],
+									},
+								],
+								resourceSeedMode: "merge" as const,
+								// Registration may link a client to both resources. Scope and resource policy still
+								// decide what the person actually lets that client do at each one.
 								clientRegistrationDefaultResources: [config.externalMcpResource],
 							}),
 							loginPage: "/login",
