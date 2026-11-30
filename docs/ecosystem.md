@@ -36,6 +36,8 @@ Every product follows the same principles as Track:
 | **CRM**    | Contacts, companies and deals                                     | Proposed                                                                   |
 | **ERP**    | Invoicing, inventory and orders, one module at a time             | Later                                                                      |
 
+For Track's built-in rules and external workflow templates, see the [automation guide](automation.md).
+
 ## Shared platform
 
 Built once and used by every product.
