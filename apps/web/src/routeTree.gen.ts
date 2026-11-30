@@ -23,6 +23,7 @@ import { Route as WorkspaceRunsRouteImport } from './routes/$workspace/runs'
 import { Route as WorkspaceSettingsRouteImport } from './routes/$workspace/settings'
 import { Route as ConnectAgentRouteImport } from './routes/connect.agent'
 import { Route as ConnectSourceRouteImport } from './routes/connect.source'
+import { Route as InviteIndexRouteImport } from './routes/invite.index'
 import { Route as InviteInvitationIdRouteImport } from './routes/invite.$invitationId'
 import { Route as OauthConsentRouteImport } from './routes/oauth.consent'
 import { Route as OauthWorkspaceRouteImport } from './routes/oauth.workspace'
@@ -121,6 +122,11 @@ const ConnectAgentRoute = ConnectAgentRouteImport.update({
 const ConnectSourceRoute = ConnectSourceRouteImport.update({
   id: '/connect/source',
   path: '/connect/source',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InviteIndexRoute = InviteIndexRouteImport.update({
+  id: '/invite/',
+  path: '/invite/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const InviteInvitationIdRoute = InviteInvitationIdRouteImport.update({
@@ -299,6 +305,7 @@ export interface FileRoutesByFullPath {
   '/oauth/workspace': typeof OauthWorkspaceRoute
   '/settings/account': typeof SettingsAccountRoute
   '/$workspace/': typeof WorkspaceIndexRoute
+  '/invite/': typeof InviteIndexRoute
   '/$workspace/cycle/$cycleId': typeof WorkspaceCycleCycleIdRoute
   '/$workspace/issue/$issueKey': typeof WorkspaceIssueIssueKeyRoute
   '/$workspace/project/$projectId': typeof WorkspaceProjectProjectIdRoute
@@ -342,6 +349,7 @@ export interface FileRoutesByTo {
   '/oauth/workspace': typeof OauthWorkspaceRoute
   '/settings/account': typeof SettingsAccountRoute
   '/$workspace': typeof WorkspaceIndexRoute
+  '/invite': typeof InviteIndexRoute
   '/$workspace/cycle/$cycleId': typeof WorkspaceCycleCycleIdRoute
   '/$workspace/issue/$issueKey': typeof WorkspaceIssueIssueKeyRoute
   '/$workspace/project/$projectId': typeof WorkspaceProjectProjectIdRoute
@@ -388,6 +396,7 @@ export interface FileRoutesById {
   '/oauth/workspace': typeof OauthWorkspaceRoute
   '/settings/account': typeof SettingsAccountRoute
   '/$workspace/': typeof WorkspaceIndexRoute
+  '/invite/': typeof InviteIndexRoute
   '/$workspace/cycle/$cycleId': typeof WorkspaceCycleCycleIdRoute
   '/$workspace/issue/$issueKey': typeof WorkspaceIssueIssueKeyRoute
   '/$workspace/project/$projectId': typeof WorkspaceProjectProjectIdRoute
@@ -435,6 +444,7 @@ export interface FileRouteTypes {
     | '/oauth/workspace'
     | '/settings/account'
     | '/$workspace/'
+    | '/invite/'
     | '/$workspace/cycle/$cycleId'
     | '/$workspace/issue/$issueKey'
     | '/$workspace/project/$projectId'
@@ -478,6 +488,7 @@ export interface FileRouteTypes {
     | '/oauth/workspace'
     | '/settings/account'
     | '/$workspace'
+    | '/invite'
     | '/$workspace/cycle/$cycleId'
     | '/$workspace/issue/$issueKey'
     | '/$workspace/project/$projectId'
@@ -523,6 +534,7 @@ export interface FileRouteTypes {
     | '/oauth/workspace'
     | '/settings/account'
     | '/$workspace/'
+    | '/invite/'
     | '/$workspace/cycle/$cycleId'
     | '/$workspace/issue/$issueKey'
     | '/$workspace/project/$projectId'
@@ -562,6 +574,7 @@ export interface RootRouteChildren {
   OauthConsentRoute: typeof OauthConsentRoute
   OauthWorkspaceRoute: typeof OauthWorkspaceRoute
   SettingsAccountRoute: typeof SettingsAccountRoute
+  InviteIndexRoute: typeof InviteIndexRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
 }
 
@@ -663,6 +676,13 @@ declare module '@tanstack/react-router' {
       path: '/connect/source'
       fullPath: '/connect/source'
       preLoaderRoute: typeof ConnectSourceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/invite/': {
+      id: '/invite/'
+      path: '/invite'
+      fullPath: '/invite/'
+      preLoaderRoute: typeof InviteIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/invite/$invitationId': {
@@ -965,6 +985,7 @@ const rootRouteChildren: RootRouteChildren = {
   OauthConsentRoute: OauthConsentRoute,
   OauthWorkspaceRoute: OauthWorkspaceRoute,
   SettingsAccountRoute: SettingsAccountRoute,
+  InviteIndexRoute: InviteIndexRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
 }
 export const routeTree = rootRouteImport

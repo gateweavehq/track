@@ -125,6 +125,10 @@ export async function joinByInvitation(
 	await owner.getByLabel("Email address").fill(guest.email);
 	await owner.getByRole("button", { name: "Create invite link" }).click();
 	const link = await owner.getByLabel("Invite link").inputValue();
+	expect(link).toContain("/invite#");
+	const invitationId = decodeURIComponent(new URL(link).hash.slice(1));
+	const requestUrls: string[] = [];
+	guestPage.on("request", (request) => requestUrls.push(request.url()));
 
 	await guestPage.goto(link);
 	await guestPage.getByRole("link", { name: "Create an account" }).click();
@@ -134,6 +138,10 @@ export async function joinByInvitation(
 	await guestPage.getByRole("button", { name: "Create account" }).click();
 	await guestPage.getByRole("button", { name: `Join ${workspace.name}` }).click();
 	await expect(syncBadge(guestPage)).toHaveText("Live");
+	expect(requestUrls.some((url) => url.includes(invitationId))).toBe(false);
+	expect(
+		await guestPage.evaluate(() => localStorage.getItem("gateweave.track.pendingInvitation")),
+	).toBeNull();
 	return guest;
 }
 
