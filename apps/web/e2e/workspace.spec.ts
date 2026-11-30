@@ -163,6 +163,35 @@ test("an invitation cannot be answered before its page's script has run", async 
 	}
 });
 
+test("a changed invitation fragment replaces the invitation on the page", async ({
+	page,
+	browser,
+}) => {
+	const workspace = await startWorkspace(page);
+	await page.goto(`/${workspace.slug}/settings/members`);
+	await page.getByLabel("Email address").fill(newPerson("guest").email);
+	await page.getByRole("button", { name: "Create invite link" }).click();
+	const link = await page.getByLabel("Invite link").inputValue();
+
+	const guestContext = await newBrowserContext(browser);
+	try {
+		const guestPage = await guestContext.newPage();
+		await guestPage.goto(link);
+		await waitForHydration(guestPage);
+		await expect(guestPage.getByRole("heading", { name: `Join ${workspace.name}` })).toBeVisible();
+
+		await guestPage.evaluate(() => {
+			window.location.hash = "missing-invitation";
+		});
+		await expect(
+			guestPage.getByRole("heading", { name: "This invitation is no longer valid" }),
+		).toBeVisible();
+		await expect(guestPage.getByRole("heading", { name: `Join ${workspace.name}` })).toHaveCount(0);
+	} finally {
+		await guestContext.close();
+	}
+});
+
 test("an invitee can retry joining after the network returns", async ({ page, browser }) => {
 	const workspace = await startWorkspace(page);
 	const guestContext = await newBrowserContext(browser);
