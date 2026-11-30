@@ -10,5 +10,9 @@
 	"timeoutOrDuplicate": {
 		"siteKey": "1x00000000000000000000AA",
 		"secretKey": "3x0000000000000000000000000000000AA"
+	},
+	"interactive": {
+		"siteKey": "3x00000000000000000000FF",
+		"secretKey": "1x0000000000000000000000000000000AA"
 	}
 }

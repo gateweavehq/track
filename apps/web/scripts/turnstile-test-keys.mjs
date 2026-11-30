@@ -5,7 +5,11 @@ import { fileURLToPath } from "node:url";
 const keys = JSON.parse(
 	readFileSync(fileURLToPath(new URL("../src/lib/turnstile-test-keys.json", import.meta.url))),
 );
-const TEST_SITE_KEYS = new Set([keys.alwaysPass.siteKey, keys.alwaysFail.siteKey]);
+const TEST_SITE_KEYS = new Set([
+	keys.alwaysPass.siteKey,
+	keys.alwaysFail.siteKey,
+	keys.interactive.siteKey,
+]);
 const TEST_SECRET_KEYS = new Set([
 	keys.alwaysPass.secretKey,
 	keys.alwaysFail.secretKey,

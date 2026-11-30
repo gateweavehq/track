@@ -34,6 +34,7 @@ export function isIntakeFormRequest(url: URL): boolean {
 const TEST_SITE_KEYS = new Set<string>([
 	turnstileTestKeys.alwaysPass.siteKey,
 	turnstileTestKeys.alwaysFail.siteKey,
+	turnstileTestKeys.interactive.siteKey,
 ]);
 const TEST_SECRET_KEYS = new Set<string>([
 	turnstileTestKeys.alwaysPass.secretKey,

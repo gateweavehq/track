@@ -244,14 +244,16 @@ describe("request form", () => {
 		}
 	});
 
-	it("refuses to answer in production on any published Turnstile test secret", async () => {
-		for (const secretKey of [
-			turnstileTestKeys.alwaysPass.secretKey,
-			turnstileTestKeys.alwaysFail.secretKey,
-			turnstileTestKeys.timeoutOrDuplicate.secretKey,
-		]) {
+	it("refuses to answer in production on any published Turnstile test key", async () => {
+		const testKeys: Record<string, string>[] = [
+			{ TURNSTILE_SECRET_KEY: turnstileTestKeys.alwaysPass.secretKey },
+			{ TURNSTILE_SECRET_KEY: turnstileTestKeys.alwaysFail.secretKey },
+			{ TURNSTILE_SECRET_KEY: turnstileTestKeys.timeoutOrDuplicate.secretKey },
+			{ TURNSTILE_SITE_KEY: turnstileTestKeys.interactive.siteKey },
+		];
+		for (const vars of testKeys) {
 			const production = await startTrack(origin, {
-				vars: { GATEWEAVE_ENVIRONMENT: "cloud", TURNSTILE_SECRET_KEY: secretKey },
+				vars: { GATEWEAVE_ENVIRONMENT: "cloud", ...vars },
 			});
 			try {
 				const response = await production.fetch(`${origin}/login`);
