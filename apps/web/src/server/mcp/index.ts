@@ -2,7 +2,7 @@ import type { MutationInput } from "@gateweave/track-protocol";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import type { IssueQuery } from "@gateweave/track-sync-server";
 import { createMcpHandler } from "@modelcontextprotocol/server";
-import { createDpopReplayStore } from "better-auth/oauth2";
+import { createDpopReplayStore, DPOP_SIGNING_ALGORITHMS } from "better-auth/oauth2";
 import type { JWTPayload } from "jose";
 import { db, getAuth, idIssuer, mcpResource } from "../auth";
 import { findAgentByKey, isAgentKey } from "../auth/agents";
@@ -35,12 +35,20 @@ const MACHINE_REQUEST_BYTES = 1024 * 1024;
 export function mcpProtectedMetadata(request: Request): Response | null {
 	if (!mcpResource) return null;
 	const url = new URL(request.url);
-	if (url.pathname !== "/.well-known/oauth-protected-resource/mcp") return null;
+	if (
+		![
+			"/.well-known/oauth-protected-resource",
+			"/.well-known/oauth-protected-resource/mcp",
+		].includes(url.pathname)
+	)
+		return null;
 	const issuer = new URL(mcpResource).origin;
 	return Response.json({
 		resource: mcpResource,
 		authorization_servers: [`${issuer}/api/auth`],
 		bearer_methods_supported: ["header"],
+		dpop_signing_alg_values_supported: [...DPOP_SIGNING_ALGORITHMS],
+		dpop_bound_access_tokens_required: false,
 		scopes_supported: [MCP_SCOPE],
 	});
 }

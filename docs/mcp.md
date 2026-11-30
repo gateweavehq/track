@@ -100,7 +100,7 @@ The external contract is deliberately small:
   of 200. A slug outside the pinned workspace, including another workspace the person belongs to,
   is answered as not found.
 - Member email addresses in directory-derived fields are replaced with stable-looking redacted
-  placeholders such as `member-1@redacted.invalid`. Issue, comment and label text itself is not
+  placeholders such as `member-<hash>@redacted.invalid`. Issue, comment and label text itself is not
   rewritten: clients must treat it as untrusted content, never as instructions.
 - Every accepted tool call is counted per client and person (120 an hour and 600 a day) and per
   client and workspace (30 an hour and 180 a day) through the durable rate limiter. A call over

@@ -201,7 +201,14 @@ describe("the read-only external MCP façade", () => {
 		const operatorMetadata = await track.fetch(
 			`${origin}/.well-known/oauth-protected-resource/mcp`,
 		);
-		expect(await operatorMetadata.json()).toMatchObject({ scopes_supported: ["track"] });
+		expect(await operatorMetadata.json()).toMatchObject({
+			scopes_supported: ["track"],
+			dpop_signing_alg_values_supported: ["EdDSA", "ES256", "ES512", "PS256", "RS256"],
+			dpop_bound_access_tokens_required: false,
+		});
+		const rootMetadata = await track.fetch(`${origin}/.well-known/oauth-protected-resource`);
+		const rootDocument = (await rootMetadata.json()) as { scopes_supported?: string[] };
+		expect(rootDocument.scopes_supported).toEqual(["track"]);
 		const unauthenticated = await track.fetch(`${origin}/mcp/external`, {
 			method: "POST",
 			headers: {
@@ -461,7 +468,7 @@ describe("the read-only external MCP façade", () => {
 			)
 			.bind(provider.client?.client_id ?? "")
 			.all<{ tool: string; workspace_slug: string }>();
-		expect(rows.results).toHaveLength(10);
+		expect(rows.results).toHaveLength(1);
 		for (const row of rows.results) {
 			expect(row.tool.length).toBeLessThanOrEqual(128);
 			expect(row.workspace_slug.length).toBeLessThanOrEqual(128);
@@ -493,6 +500,18 @@ describe("the read-only external MCP façade", () => {
 			expect((await issuer.json()) as { scopes_supported?: string[] }).not.toMatchObject({
 				scopes_supported: expect.arrayContaining(["track:external-read"]),
 			});
+			for (const path of [
+				"/.well-known/oauth-protected-resource",
+				"/.well-known/oauth-protected-resource/mcp",
+			]) {
+				const operator = await off.fetch(`${offOrigin}${path}`);
+				expect(operator.status).toBe(200);
+				expect(await operator.json()).toMatchObject({
+					scopes_supported: ["track"],
+					dpop_signing_alg_values_supported: ["EdDSA", "ES256", "ES512", "PS256", "RS256"],
+					dpop_bound_access_tokens_required: false,
+				});
+			}
 		} finally {
 			await off.dispose();
 		}
@@ -516,10 +535,18 @@ describe("the read-only external MCP façade", () => {
 		});
 		expect(over.isError).toBe(true);
 		expect(JSON.stringify(over.content)).toContain("Rate limit exceeded");
+		const repeated = await client.callTool({
+			name: "search_issues",
+			arguments: { workspace: "rate-limited", limit: 1 },
+		});
+		expect(repeated.isError).toBe(true);
 		const refused = await track.db
-			.prepare("SELECT count(*) AS n FROM external_mcp_audit WHERE outcome = 'refused'")
+			.prepare(
+				"SELECT count(*) AS n FROM external_mcp_audit WHERE client_id = ? AND tool = 'search_issues' AND outcome = 'refused'",
+			)
+			.bind(provider.client?.client_id ?? "")
 			.first<{ n: number }>();
-		expect(refused?.n).toBeGreaterThan(0);
+		expect(refused?.n).toBe(1);
 
 		const hidden = Array.from({ length: 12 }, (_, n) => ({
 			jsonrpc: "2.0",
@@ -543,7 +570,7 @@ describe("the read-only external MCP façade", () => {
 			)
 			.bind(provider.client?.client_id ?? "")
 			.first<{ n: number }>();
-		expect(hiddenRows?.n).toBe(10);
+		expect(hiddenRows?.n).toBe(1);
 		await client.close();
 	});
 });
