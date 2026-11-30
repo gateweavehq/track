@@ -36,9 +36,10 @@
 ## Gateway invariants
 
 6. **The Durable Object has no public route.** Only the gateways reach it. The browser gateway
-   (`apps/web/src/server/sync.ts`) checks Origin, session and D1 membership. The member MCP path
-   (`apps/web/src/server/mcp/index.ts`) checks an OAuth token or an agent member's key and D1
-   membership. It reads no cookies. The other entrypoints follow the admission rules below.
+   (`apps/web/src/server/sync.ts`) checks Origin and session first, then D1 membership before
+   reaching the object. The member MCP path (`apps/web/src/server/mcp/index.ts`) checks an OAuth
+   token or an agent member's key first, then D1 membership before reaching the object. It reads
+   no cookies. The other entrypoints follow the admission rules below.
    GitHub's deliveries (`apps/web/src/server/github.ts`) carry no member:
    the object checks their signature against the connection's secret before reading them.
    The events gateway (`apps/web/src/server/events.ts`, `POST /api/events`) admits a source by its
