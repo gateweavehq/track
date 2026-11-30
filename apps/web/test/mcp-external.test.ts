@@ -353,10 +353,10 @@ describe("the read-only external MCP façade", () => {
 				headers: { cookie: owner.cookie },
 				redirect: "manual",
 			});
-			expect(response.status).toBe(302);
-			const target = new URL(response.headers.get("location") ?? "");
-			expect(`${target.origin}${target.pathname}`).toBe(redirectUrl);
-			expect(target.searchParams.get("error")).toBe("invalid_scope");
+			expect(response.status).toBe(400);
+			expect(await response.json()).toMatchObject({
+				message: "External read access cannot be combined with operator access",
+			});
 		}
 
 		const baseParameters = new URLSearchParams({
@@ -369,26 +369,27 @@ describe("the read-only external MCP façade", () => {
 			code_challenge_method: "S256",
 			state: "mixed-post",
 		});
-		const posted = await track.fetch(`${origin}/api/auth/oauth2/authorize`, {
+		const posted = await track.fetch(`${origin}/api/auth/oauth2/authorize?scope=openid`, {
 			method: "POST",
 			headers: {
 				cookie: owner.cookie,
+				origin,
 				"content-type": "application/x-www-form-urlencoded",
 			},
 			body: baseParameters,
 			redirect: "manual",
 		});
-		expect(posted.status).toBe(302);
-		expect(new URL(posted.headers.get("location") ?? "").searchParams.get("error")).toBe(
-			"invalid_scope",
-		);
+		expect(posted.status).toBe(400);
+		expect(await posted.json()).toMatchObject({
+			message: "External read access cannot be combined with operator access",
+		});
 
 		const noScope = new URL(`${origin}/api/auth/oauth2/authorize`);
 		noScope.search = new URLSearchParams({
 			response_type: "code",
 			client_id: provider.client.client_id,
 			redirect_uri: redirectUrl,
-			resource: `${origin}/mcp/external`,
+			resource: `${origin}/mcp`,
 			code_challenge: "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
 			code_challenge_method: "S256",
 			state: "mixed-default",
@@ -397,10 +398,10 @@ describe("the read-only external MCP façade", () => {
 			headers: { cookie: owner.cookie },
 			redirect: "manual",
 		});
-		expect(defaulted.status).toBe(302);
-		expect(new URL(defaulted.headers.get("location") ?? "").searchParams.get("error")).toBe(
-			"invalid_scope",
-		);
+		expect(defaulted.status).toBe(400);
+		expect(await defaulted.json()).toMatchObject({
+			message: "External read access cannot be combined with operator access",
+		});
 
 		await client.close();
 	});
@@ -496,7 +497,7 @@ describe("the read-only external MCP façade", () => {
 	it("enforces the per-client workspace quota", async () => {
 		const owner = await signUp("Rhea Rate", "rhea.rate@example.com");
 		const limited = await workspace(owner, "Rate Limited", "rate-limited");
-		const { client } = await connectExternal(owner, limited.id);
+		const { client, provider } = await connectExternal(owner, limited.id);
 		let last: unknown;
 		for (let n = 0; n < 30; n++) {
 			last = await client.callTool({
@@ -515,6 +516,30 @@ describe("the read-only external MCP façade", () => {
 			.prepare("SELECT count(*) AS n FROM external_mcp_audit WHERE outcome = 'refused'")
 			.first<{ n: number }>();
 		expect(refused?.n).toBeGreaterThan(0);
+
+		const hidden = Array.from({ length: 12 }, (_, n) => ({
+			jsonrpc: "2.0",
+			id: n + 100,
+			method: "tools/call",
+			params: { name: `quota-hidden-${n}`, arguments: { workspace: "rate-limited" } },
+		}));
+		const batch = await track.fetch(`${origin}/mcp/external`, {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${provider.savedTokens?.access_token}`,
+				"content-type": "application/json",
+				accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify(hidden),
+		});
+		expect(batch.status).toBeLessThan(500);
+		const hiddenRows = await track.db
+			.prepare(
+				"SELECT count(*) AS n FROM external_mcp_audit WHERE client_id = ? AND tool LIKE 'quota-hidden-%'",
+			)
+			.bind(provider.client?.client_id ?? "")
+			.first<{ n: number }>();
+		expect(hiddenRows?.n).toBe(10);
 		await client.close();
 	});
 });

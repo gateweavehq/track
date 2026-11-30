@@ -96,6 +96,30 @@ export interface AuthConfig {
 	allowSpentTriesEmail?: ((userId: string) => Promise<boolean>) | undefined;
 }
 
+/** Lets an agent act as the user in Track: read and change what the user can. */
+export const MCP_SCOPE = "track";
+
+/** Lets an outside AI client read a narrow slice of Track, and nothing else. */
+export const EXTERNAL_MCP_SCOPE = "track:external-read";
+
+const EXTERNAL_GRANT_SCOPES = new Set([
+	"openid",
+	"profile",
+	"email",
+	"offline_access",
+	EXTERNAL_MCP_SCOPE,
+]);
+
+/** External read access is never one scope among operator scopes: the consent must mean exactly one thing. */
+function refuseMixedExternalScopes(scopes: readonly string[]) {
+	if (!scopes.includes(EXTERNAL_MCP_SCOPE)) return;
+	if (scopes.some((scope) => !EXTERNAL_GRANT_SCOPES.has(scope))) {
+		throw new APIError("BAD_REQUEST", {
+			message: "External read access cannot be combined with operator access",
+		});
+	}
+}
+
 /**
  * Builds the Better Auth instance. Kept free of `cloudflare:workers` imports so the Better Auth
  * CLI can load it to generate the database schema.
@@ -523,6 +547,7 @@ export function createAuth(config: AuthConfig) {
 								postLogin: {
 									page: "/oauth/workspace",
 									consentReferenceId: async ({ user, session, scopes }) => {
+										refuseMixedExternalScopes(scopes);
 										if (!scopes.includes(EXTERNAL_MCP_SCOPE)) return undefined;
 										const reference = await externalWorkspaceReference(
 											config.db,
@@ -533,6 +558,7 @@ export function createAuth(config: AuthConfig) {
 										return reference;
 									},
 									shouldRedirect: async ({ user, session, scopes, isContinuation }) => {
+										refuseMixedExternalScopes(scopes);
 										if (!scopes.includes(EXTERNAL_MCP_SCOPE)) return false;
 										if (!isContinuation) return true;
 										return !(await externalWorkspaceReference(
@@ -662,12 +688,6 @@ export const DEMO_BLOCKED_PATHS: ReadonlySet<string> = new Set([
 	"/deployment/allow/add",
 	"/deployment/allow/remove",
 ]);
-
-/** Lets an agent act as the user in Track: read and change what the user can. */
-export const MCP_SCOPE = "track";
-
-/** Lets an outside AI client read a narrow slice of Track, and nothing else. */
-export const EXTERNAL_MCP_SCOPE = "track:external-read";
 
 /** What `/organization/leave` answers with once someone has left. */
 const leftMember = z.object({ organizationId: z.string(), userId: z.string() });

@@ -6,7 +6,7 @@ import { createDpopReplayStore } from "better-auth/oauth2";
 import { and, eq } from "drizzle-orm";
 import type { JWTPayload } from "jose";
 import { db, externalMcpResource, getAuth } from "../auth";
-import { EXTERNAL_MCP_SCOPE, MCP_SCOPE } from "../auth/config";
+import { EXTERNAL_MCP_SCOPE } from "../auth/config";
 import { hasConsent } from "../auth/grants";
 import { readText } from "../body";
 import { schema } from "../db";
@@ -141,19 +141,6 @@ function protectExternal(resource: string) {
 	};
 }
 
-/** Authorization parameters whether Better Auth is called as a GET or as a form POST. */
-async function authorizationParameters(request: Request): Promise<URLSearchParams> {
-	const merged = new URLSearchParams(new URL(request.url).search);
-	if (request.method !== "POST") return merged;
-	const type = request.headers.get("content-type") ?? "";
-	if (!type.startsWith("application/x-www-form-urlencoded")) return merged;
-	const raw = await readText(request.clone() as Request, 64 * 1024, true);
-	if (!raw) return merged;
-	const body = new URLSearchParams(raw);
-	for (const [key, value] of body) merged.append(key, value);
-	return merged;
-}
-
 /** Refused tool names never reach a registered handler, so their abuse is audited here. */
 async function auditUnregisteredTools(
 	text: string,
@@ -183,7 +170,8 @@ async function auditUnregisteredTools(
 		const input =
 			typeof params.arguments === "object" && params.arguments !== null ? params.arguments : {};
 		const workspaceSlug = workspaceOf(input);
-		if (!(await allowExternalMcpCall(clientId, userId, pinned.slug))) return;
+		// Hidden calls are refused either way; consume quota first and still write the bounded audit row.
+		await allowExternalMcpCall(clientId, userId, pinned.slug);
 		audited += 1;
 		const now = Date.now();
 		await db
@@ -202,71 +190,6 @@ async function auditUnregisteredTools(
 			})
 			.run();
 	}
-}
-
-/** Better Auth's adapter stores some JSON columns doubly encoded in D1. */
-function redirectUriList(value: unknown): string[] {
-	let parsed = value;
-	for (let n = 0; n < 2; n++) {
-		if (Array.isArray(parsed))
-			return parsed.filter((each): each is string => typeof each === "string");
-		if (typeof parsed !== "string") return [];
-		try {
-			parsed = JSON.parse(parsed);
-		} catch {
-			return [];
-		}
-	}
-	return Array.isArray(parsed)
-		? parsed.filter((each): each is string => typeof each === "string")
-		: [];
-}
-
-/** Refuses an authorization that mixes the external boundary with operator access or another resource. */
-export async function externalAuthorizationRefusal(request: Request): Promise<Response | null> {
-	if (!externalMcpResource) return null;
-	const url = new URL(request.url);
-	if (url.pathname !== "/api/auth/oauth2/authorize") return null;
-	const parameters = await authorizationParameters(request);
-	const scopes = new Set((parameters.get("scope") ?? "").split(/\s+/).filter(Boolean));
-	const resources = parameters.getAll("resource");
-	const externalRequested = scopes.has(EXTERNAL_MCP_SCOPE);
-	const mixedScope = externalRequested && scopes.has(MCP_SCOPE);
-	const wrongResource =
-		externalRequested && (resources.length !== 1 || resources[0] !== externalMcpResource);
-	const externalWithoutScope =
-		!externalRequested &&
-		externalMcpResource !== undefined &&
-		resources.includes(externalMcpResource);
-	if (!mixedScope && !wrongResource && !externalWithoutScope) return null;
-	const redirect = parameters.get("redirect_uri");
-	const clientId = parameters.get("client_id");
-	const client = clientId
-		? await db
-				.select({ redirectUris: schema.oauthClient.redirectUris })
-				.from(schema.oauthClient)
-				.where(eq(schema.oauthClient.clientId, clientId))
-				.get()
-		: null;
-	const registered = redirectUriList(client?.redirectUris);
-	if (!redirect || !registered.includes(redirect)) {
-		return Response.json(
-			{
-				error: "invalid_scope",
-				error_description: "External read access cannot be combined with other resources",
-			},
-			{ status: 400 },
-		);
-	}
-	const target = new URL(redirect);
-	target.searchParams.set("error", "invalid_scope");
-	target.searchParams.set(
-		"error_description",
-		"External read access cannot be combined with other resources",
-	);
-	const state = parameters.get("state");
-	if (state) target.searchParams.set("state", state);
-	return Response.redirect(target.href, 302);
 }
 
 /** The one workspace this exact external approval was given for. */

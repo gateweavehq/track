@@ -18,7 +18,6 @@ import {
 } from "./server/intake-form";
 import { handleMcpRequest, isMcpRequest, mcpProtectedMetadata } from "./server/mcp";
 import {
-	externalAuthorizationRefusal,
 	externalMcpMetadata,
 	handleExternalMcpRequest,
 	isExternalMcpRequest,
@@ -62,8 +61,6 @@ async function route(request: Request, nonce: string): Promise<Response> {
 	if (isSyncRequest(url)) return handleSyncRequest(request);
 	if (isMcpRequest(url)) return handleMcpRequest(request);
 	if (isExternalMcpRequest(url)) return handleExternalMcpRequest(request);
-	const authorizationRefusal = await externalAuthorizationRefusal(request);
-	if (authorizationRefusal) return authorizationRefusal;
 	const operatorMetadata = mcpProtectedMetadata(request);
 	if (operatorMetadata) return operatorMetadata;
 	const externalMetadata = externalMcpMetadata(request);
