@@ -11,7 +11,11 @@ import { handleFileRequest, isFileRequest } from "./server/files";
 import { handleGitHubRequest, isGitHubRequest } from "./server/github";
 import { handleGitHubAppRequest, isGitHubAppRequest } from "./server/github-app";
 import { handleIntakeEmail } from "./server/intake-email";
-import { handleIntakeFormRequest, isIntakeFormRequest } from "./server/intake-form";
+import {
+	handleIntakeFormRequest,
+	isIntakeFormRequest,
+	refuseProductionTurnstileTestKeys,
+} from "./server/intake-form";
 import { handleMcpRequest, isMcpRequest } from "./server/mcp";
 import {
 	externalAuthorizationRefusal,
@@ -79,6 +83,7 @@ async function route(request: Request, nonce: string): Promise<Response> {
 
 export default {
 	async fetch(request) {
+		refuseProductionTurnstileTestKeys(env);
 		const nonce = newNonce();
 		const response = await route(request, nonce);
 		// Vite's dev server adds inline scripts of its own for hot reload, which have no nonce.

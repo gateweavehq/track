@@ -337,7 +337,11 @@ account file requests into the team's intake. Forms take requests only once
 2. Set `TURNSTILE_SITE_KEY` to its site key and `TURNSTILE_SECRET_KEY` to its secret key, the
    second as a secret: `pnpm wrangler secret put TURNSTILE_SECRET_KEY`.
 
-Without both, admins can still turn a form on, but its link says the form is not open. Each
+Cloudflare's published test keys are for local development and Gateweave's staging only. Never
+put them on a production deployment: Track's deploy refuses any test key it can see in its own
+environment, Gateweave Cloud's Worker refuses to answer on one, and the post-deploy smoke test
+fails because the deployment serves nothing in that state. Do not turn Turnstile off instead;
+without both keys, admins can still turn a form on, but its link says the form is not open. Each
 client network can file 10 requests an hour and 30 a day across all forms.
 
 ### Intake email

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { convertV4MiniflareOptions, Miniflare, type V4ModuleDefinition } from "miniflare";
+import turnstileTestKeys from "../src/lib/turnstile-test-keys.json";
 
 const app = resolve(import.meta.dirname, "..");
 const serverDir = join(app, "dist/server");
@@ -40,7 +41,7 @@ export const RECEIVER_HOST = "hooks.test";
 
 /** Stands in for Turnstile: a token of this value passes its challenge, and any other fails. */
 export const TURNSTILE_PASS = "pass";
-export const TURNSTILE_SITE_KEY = "1x00000000000000000000AA";
+export const TURNSTILE_SITE_KEY = "0x4AAAAAAB1234567890abcd";
 /** The host Turnstile's stand-in says each challenge was solved on, unless a test changes it. */
 let TURNSTILE_HOSTNAME = "track.test";
 /** Has Turnstile's stand-in say challenges were solved on another host, as a page elsewhere would. */
@@ -367,9 +368,23 @@ export async function startTrack(
 						const url = new URL(request.url);
 						if (url.host === TURNSTILE_HOST && url.pathname === "/turnstile/v0/siteverify") {
 							const form = new URLSearchParams(await request.text());
+							const secret = form.get("secret");
+							if (secret === turnstileTestKeys.alwaysFail.secretKey) {
+								return Response.json({ success: false, "error-codes": ["invalid-input-response"] });
+							}
+							if (secret === turnstileTestKeys.timeoutOrDuplicate.secretKey) {
+								return Response.json({ success: false, "error-codes": ["timeout-or-duplicate"] });
+							}
+							if (secret === turnstileTestKeys.alwaysPass.secretKey) {
+								// Cloudflare's always-pass secret still requires the submitted response token, and
+								// its dummy token names example.com rather than the page's host.
+								return Response.json({
+									success: Boolean(form.get("response")),
+									hostname: "example.com",
+								});
+							}
 							const success =
-								form.get("secret") === "turnstile-test-secret" &&
-								form.get("response") === TURNSTILE_PASS;
+								secret === "turnstile-test-secret" && form.get("response") === TURNSTILE_PASS;
 							// Turnstile names the host the challenge was solved on.
 							return Response.json({ success, hostname: TURNSTILE_HOSTNAME });
 						}

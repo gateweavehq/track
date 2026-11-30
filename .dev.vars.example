@@ -46,10 +46,10 @@ BETTER_AUTH_SECRET=
 # `node apps/web/scripts/push-key.mjs`, and keep it: a new key makes everyone turn push on again.
 # PUSH_VAPID_KEY=
 
-# Optional: turns on teams' public request forms, behind Turnstile. Cloudflare's test keys, which
-# always pass, work locally: 1x00000000000000000000AA and 1x0000000000000000000000000000000AA.
-# TURNSTILE_SITE_KEY=
-# TURNSTILE_SECRET_KEY=
+# Optional: turns on teams' public request forms, behind Turnstile. Local development uses
+# Cloudflare's published always-pass test pair; production must use a real widget's keys instead.
+TURNSTILE_SITE_KEY=1x00000000000000000000AA
+TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 
 # Optional: turns on teams' intake email addresses, at a domain whose Email Routing sends every
 # address to this Worker (a catch-all rule), such as requests.example.com.

@@ -9,6 +9,10 @@ const root = join(import.meta.dirname, "..");
 const web = join(root, "apps", "web");
 const failures = [];
 
+const turnstileTestKeys = JSON.parse(
+	readFileSync(join(web, "src", "lib", "turnstile-test-keys.json"), "utf8"),
+);
+
 function pass(message) {
 	console.log(`  ok    ${message}`);
 }
@@ -69,6 +73,39 @@ else if (existsSync(join(web, ".dev.vars"))) {
 		"Run: pnpm dev:setup",
 	);
 } else fail(".dev.vars is missing or has no BETTER_AUTH_SECRET", "Run: pnpm dev:setup");
+
+const devVarsText = existsSync(devVars) ? readFileSync(devVars, "utf8") : "";
+const devValue = (name) => new RegExp(`^${name}\\s*=\\s*(\\S+)`, "m").exec(devVarsText)?.[1];
+const turnstileSite = devValue("TURNSTILE_SITE_KEY");
+const turnstileSecret = devValue("TURNSTILE_SECRET_KEY");
+const passPair =
+	turnstileSite === turnstileTestKeys.alwaysPass.siteKey &&
+	turnstileSecret === turnstileTestKeys.alwaysPass.secretKey;
+const failureTestKey = [
+	turnstileTestKeys.alwaysFail.siteKey,
+	turnstileTestKeys.alwaysFail.secretKey,
+	turnstileTestKeys.timeoutOrDuplicate.secretKey,
+].some((key) => turnstileSite === key || turnstileSecret === key);
+if (passPair) {
+	pass("Turnstile uses Cloudflare's always-pass test pair locally");
+} else if (failureTestKey) {
+	warn(
+		"Turnstile uses a published failing test key locally",
+		"Use the always-pass pair from .dev.vars.example locally; production must use real keys, never test keys.",
+	);
+} else if (turnstileSite && turnstileSecret) {
+	warn(
+		"Turnstile uses real-looking keys in local development",
+		"Use Cloudflare's always-pass test pair locally and keep real keys for production; do not turn the check off.",
+	);
+} else if (turnstileSite || turnstileSecret) {
+	warn(
+		"Only one Turnstile key is set",
+		"Set the always-pass pair from .dev.vars.example together, or comment both out.",
+	);
+} else {
+	pass("Turnstile forms are off locally");
+}
 
 const d1 = join(web, ".wrangler", "state", "v3", "d1");
 const migrated =

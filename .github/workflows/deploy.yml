@@ -45,6 +45,12 @@ jobs:
         run: pnpm --filter @gateweave/track-web db:migrate:staging
       - name: Deploy
         run: pnpm --filter @gateweave/track-web deploy:staging
+      # Cloudflare's published always-pass test secret keeps staging's forms real end to end.
+      # Write it only after the code that understands the test token has deployed.
+      - name: Use the staging Turnstile test secret
+        run: printf '%s' "$TURNSTILE_TEST_SECRET" | pnpm wrangler secret put TURNSTILE_SECRET_KEY --env staging
+        env:
+          TURNSTILE_TEST_SECRET: 1x0000000000000000000000000000000AA
       # The deployment as a visitor finds it (apps/web/smoke). A failure here stops what comes after.
       - name: Install Chromium
         run: |
