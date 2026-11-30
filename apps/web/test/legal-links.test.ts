@@ -11,6 +11,7 @@ const SIGN_IN_PAGES = [
 	"/login",
 	"/forgot-password",
 	"/reset-password",
+	"/invite",
 	"/invite/none",
 	"/oauth/consent?client_id=none",
 ];

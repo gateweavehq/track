@@ -2,12 +2,13 @@ import { isAdminRole, type MemberRole, type PersonRole } from "@gateweave/track-
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { z } from "zod";
+import { invitationLink } from "./invitation-link";
 
 /**
  * The invitation behind an invitation link, and who is signed in, if anyone. Works signed out,
  * so the page can say who invited whom before asking the recipient to sign in.
  */
-export const previewInvitation = createServerFn({ method: "GET" })
+export const previewInvitation = createServerFn({ method: "POST" })
 	.validator(z.string().min(1).max(128))
 	.handler(async ({ data: invitationId }) => {
 		const { getAuth, db, emailEnabled } = await import("#/server/auth");
@@ -106,9 +107,9 @@ export const getWorkspaceMembers = createServerFn({ method: "GET" })
 		};
 	});
 
-/** The link that opens an invitation. Share it with the person it is for. */
+/** The link that opens an invitation from this deployment. Share it with the person it is for. */
 export function invitationUrl(invitationId: string): string {
-	return new URL(`/invite/${encodeURIComponent(invitationId)}`, window.location.origin).href;
+	return invitationLink(window.location.origin, invitationId);
 }
 
 export const ROLE_LABELS: Record<MemberRole, string> = {

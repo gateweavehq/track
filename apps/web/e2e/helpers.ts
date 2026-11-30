@@ -125,6 +125,7 @@ export async function joinByInvitation(
 	await owner.getByLabel("Email address").fill(guest.email);
 	await owner.getByRole("button", { name: "Create invite link" }).click();
 	const link = await owner.getByLabel("Invite link").inputValue();
+	expect(link).toContain("/invite#");
 
 	await guestPage.goto(link);
 	await guestPage.getByRole("link", { name: "Create an account" }).click();

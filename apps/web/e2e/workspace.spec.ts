@@ -144,7 +144,10 @@ test("an invitation cannot be answered before its page's script has run", async 
 			await arrived;
 			await route.continue();
 		});
-		await guestPage.goto(link, { waitUntil: "commit" });
+		// Links made before the fragment form still open their invitation until they expire.
+		const invitationId = decodeURIComponent(new URL(link).hash.slice(1));
+		const legacyLink = new URL(`/invite/${encodeURIComponent(invitationId)}`, link).href;
+		await guestPage.goto(legacyLink, { waitUntil: "commit" });
 		const join = guestPage.getByRole("button", { name: `Join ${workspace.name}` });
 		await expect(join).toBeDisabled();
 		await expect(guestPage.getByRole("button", { name: "Decline" })).toBeDisabled();
@@ -171,12 +174,18 @@ test("an invitee can retry joining after the network returns", async ({ page, br
 		await page.getByLabel("Email address").fill(guest.email);
 		await page.getByRole("button", { name: "Create invite link" }).click();
 		const link = await page.getByLabel("Invite link").inputValue();
+		expect(link).toContain("/invite#");
+		const invitationId = decodeURIComponent(new URL(link).hash.slice(1));
+		const requestUrls: string[] = [];
+		guestPage.on("request", (request) => requestUrls.push(request.url()));
 
 		await guestPage.goto(link);
 		await waitForHydration(guestPage);
 		const join = guestPage.getByRole("button", { name: `Join ${workspace.name}` });
 		const decline = guestPage.getByRole("button", { name: "Decline" });
 		await expect(join).toBeEnabled();
+		expect(new URL(guestPage.url()).hash).toBe("");
+		expect(requestUrls.some((url) => url.includes(invitationId))).toBe(false);
 		await network.goOffline();
 		await join.click();
 		await expect(guestPage.getByText("Could not join")).toBeVisible();
@@ -187,6 +196,9 @@ test("an invitee can retry joining after the network returns", async ({ page, br
 		await network.goOnline();
 		await join.click();
 		await expect(guestPage).toHaveURL(new RegExp(`/${workspace.slug}(/team/ENG)?$`));
+		expect(
+			await guestPage.evaluate(() => localStorage.getItem("gateweave.track.pendingInvitation")),
+		).toBeNull();
 	} finally {
 		await guestContext.close();
 	}
