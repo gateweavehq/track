@@ -117,6 +117,23 @@ database answers with `pnpm wrangler d1 execute DB --remote --command "select 1"
 uses `gcp:europe-central2`. Static files are still served from near each visitor. See
 [Cloudflare's placement docs](https://developers.cloudflare.com/workers/configuration/placement/).
 
+### D1 read replicas and sign-in
+
+Track reads the primary D1 database through its direct binding. D1 routes reads to replicas only
+through the Sessions API. The D1 binding handles sign-in, membership and workspace discovery.
+The workspace's Durable Object serves issues and live synchronization. To open a socket, Track
+checks the sign-in session and membership before passing the member profile to the object. If
+distant sign-ins or workspace opens are slow, try the Worker placement described above.
+
+A D1 bookmark sets the oldest database version a query may read. Another request can revoke a
+sign-in session or remove a membership at a later version. Track uses the primary for access
+checks so those decisions use current permission data. See
+[Cloudflare's read replication guide](https://developers.cloudflare.com/d1/best-practices/read-replication/).
+
+Evaluate replica reads on a path that can safely display older data. Time the complete operation
+and its database and sync steps from near and far regions. D1's `served_by_primary` and
+`served_by_region` fields show whether the primary answered and which region served the query.
+
 ## Settings
 
 Everything except `BETTER_AUTH_SECRET` is optional. Set them in the Cloudflare dashboard
