@@ -15,8 +15,9 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { unstable_readConfig } from "wrangler";
 import { bucketCreateArgs, bucketCreateOutcome } from "./bucket.mjs";
+import { readDeployConfig } from "./deploy-config.mjs";
+import { assertNoConfiguredTestKeys } from "./turnstile-test-keys.mjs";
 
 const require = createRequire(import.meta.url);
 // Wrangler runs from the repository root: wrangler.jsonc is there, and so is the build's pointer
@@ -50,7 +51,7 @@ function ask(args) {
 }
 
 function databaseExists() {
-	const config = unstable_readConfig({ config: join(root, "wrangler.jsonc") });
+	const config = readDeployConfig(root);
 	const database = config.d1_databases.find(({ binding }) => binding === "DB");
 	if (!database) throw new Error('wrangler.jsonc has no D1 database bound as "DB"');
 	if (database.database_id) return true;
@@ -72,7 +73,7 @@ function workerExists() {
 const migrate = () => wrangler(["d1", "migrations", "apply", "DB", "--remote"]);
 
 function ensureBucket() {
-	const config = unstable_readConfig({ config: join(root, "wrangler.jsonc") });
+	const config = readDeployConfig(root);
 	const bucket = config.r2_buckets.find(({ binding }) => binding === "FILES");
 	// Without the binding, Track runs with attachments off.
 	if (!bucket?.bucket_name) return;
@@ -99,6 +100,9 @@ function ensureBucket() {
 	}
 }
 
+// Only the selected Wrangler environment's vars are uploaded by this deploy. Process env is not
+// allowed to mask them, nor to spoof the environment/test-mode markers.
+assertNoConfiguredTestKeys(readDeployConfig(root).vars ?? {});
 run("vite", "vite", ["build"]);
 ensureBucket();
 const exists = databaseExists();

@@ -11,17 +11,24 @@ import { Network } from "./network";
  * Better Auth limits sign-ups and sign-ins to a few per 10 seconds per client address, and
  * identifies the client by Cloudflare's `cf-connecting-ip` header. Every request in a local run
  * comes from one address, so tests that sign up in parallel would be throttled (429). Each
- * browser context therefore presents itself as a different client, as real people would.
+ * browser context therefore presents a harmless test-only mark, which the reverse proxy in
+ * e2e/server.mjs turns into Cloudflare's trusted header before the Worker. No route is installed:
+ * Playwright routes disable the HTTP cache whose behavior the performance budgets measure.
  */
-function clientHeaders(): Record<string, string> {
+function clientAddressMark() {
 	const octet = () => Math.floor(Math.random() * 256);
-	return { "cf-connecting-ip": `10.${octet()}.${octet()}.${1 + (octet() % 254)}` };
+	return { "x-track-e2e-client": `10.${octet()}.${octet()}.${1 + (octet() % 254)}` };
 }
 
 export const test = base.extend<{ network: Network; nothingRefused: undefined }>({
-	// biome-ignore lint/correctness/noEmptyPattern: Playwright needs the pattern to see that no fixture is used
-	extraHTTPHeaders: async ({}, use) => {
-		await use(clientHeaders());
+	context: async ({ browser, contextOptions, baseURL }, use) => {
+		const context = await browser.newContext({
+			...contextOptions,
+			baseURL,
+			extraHTTPHeaders: { ...contextOptions?.extraHTTPHeaders, ...clientAddressMark() },
+		});
+		await use(context);
+		await context.close();
 	},
 	network: async ({ context }, use) => {
 		await use(await Network.attach(context));
@@ -44,9 +51,12 @@ export const test = base.extend<{ network: Network; nothingRefused: undefined }>
 export { expect };
 
 /** A second, separate browser: its own storage, cookies and client address. */
-export function newBrowserContext(
+export async function newBrowserContext(
 	browser: Browser,
 	options: BrowserContextOptions = {},
 ): Promise<BrowserContext> {
-	return browser.newContext({ ...options, extraHTTPHeaders: clientHeaders() });
+	return browser.newContext({
+		...options,
+		extraHTTPHeaders: { ...options.extraHTTPHeaders, ...clientAddressMark() },
+	});
 }

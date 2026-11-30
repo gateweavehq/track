@@ -196,8 +196,12 @@ import {
 	activeMember,
 	type Db,
 	type MemberProfile,
+	pruneSnapshotCaptures,
 	readSnapshot,
+	readSnapshotResponse,
 	removeMember,
+	SNAPSHOT_IDLE_MS,
+	SnapshotCapacityError,
 	toSource,
 	upsertMember,
 } from "./state";
@@ -345,6 +349,10 @@ interface SocketState {
 /** One instance per workspace. Owns the workspace's data and fans changes out to clients. */
 export class WorkspaceDO extends DurableObject {
 	readonly #db: Db;
+	#activeSnapshotCaptures = new Map<
+		symbol,
+		{ memberId: string; capture: ReturnType<typeof readSnapshotResponse> }
+	>();
 	/**
 	 * Where a move (move.ts) has the workspace: frozen while it moves out, sealed once it has, or
 	 * taking a move's rows in. Kept in storage too; this saves reading it on every message.
@@ -356,6 +364,10 @@ export class WorkspaceDO extends DurableObject {
 		this.#db = drizzle(ctx.storage, { schema });
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
 		void ctx.blockConcurrencyWhile(async () => {
+			// Streams are local to their creating instance. Any retained captures are orphaned.
+			ctx.storage.transactionSync(() =>
+				pruneSnapshotCaptures(ctx.storage, Number.POSITIVE_INFINITY),
+			);
 			// A sealed workspace has moved, and nothing runs here even after its copy is deleted.
 			this.#move = moveStateAtStart(ctx.storage, Date.now());
 			if (this.#move === "sealed") return;
@@ -384,7 +396,75 @@ export class WorkspaceDO extends DurableObject {
 		const profile = memberProfile.parse(member);
 		this.#write(() => upsertMember(this.#db, profile, Date.now()));
 		this.#write(() => expireConnectSeals(this.#db, Date.now()));
-		return readSnapshot(this.#db, profile.id);
+		return readSnapshot(this.ctx.storage, this.#db, profile.id);
+	}
+
+	/** The authorized gateway transfers this body's bytes without cloning the snapshot over RPC. */
+	async snapshotResponse(
+		member: MemberProfile,
+		chunkBytes?: number,
+		memoryBytes?: number,
+	): Promise<Response> {
+		const profile = memberProfile.parse(member);
+		const moving = () =>
+			new Response(MOVING_MESSAGE, {
+				status: 503,
+				headers: { "Cache-Control": "no-store" },
+			});
+		if (this.#away()) return moving();
+		this.#write(() => upsertMember(this.#db, profile, Date.now()));
+		this.#write(() => expireConnectSeals(this.#db, Date.now()));
+		// Schedule cleanup before storing any chunks, so a crash after capture cannot strand them.
+		const expiry = Date.now() + SNAPSHOT_IDLE_MS;
+		const alarm = await this.ctx.storage.getAlarm();
+		if (this.#away()) return moving();
+		if (alarm === null || alarm > expiry) await this.ctx.storage.setAlarm(expiry);
+		if (this.#away()) return moving();
+		if (!activeMember(this.#db, profile.id)) {
+			return new Response("Workspace not found", {
+				status: 404,
+				headers: { "Cache-Control": "no-store" },
+			});
+		}
+		this.#reapSnapshotCaptures(Date.now());
+		const busy = () =>
+			new Response("Snapshot capacity is busy; retry shortly", {
+				status: 503,
+				headers: { "Cache-Control": "no-store", "Retry-After": "5" },
+			});
+		if (
+			this.#activeSnapshotCaptures.size >= 32 ||
+			[...this.#activeSnapshotCaptures.values()].filter((entry) => entry.memberId === profile.id)
+				.length >= 4
+		) {
+			return busy();
+		}
+		const token = Symbol();
+		try {
+			const capture = readSnapshotResponse(
+				this.ctx.storage,
+				this.#db,
+				profile.id,
+				() => !this.#away() && !!activeMember(this.#db, profile.id),
+				() => this.#activeSnapshotCaptures.delete(token),
+				chunkBytes,
+				memoryBytes,
+			);
+			this.#activeSnapshotCaptures.set(token, { memberId: profile.id, capture });
+			return capture.response;
+		} catch (error) {
+			if (error instanceof SnapshotCapacityError) return busy();
+			throw error;
+		}
+	}
+
+	#reapSnapshotCaptures(now: number): number | null {
+		let next = pruneSnapshotCaptures(this.ctx.storage, now);
+		for (const { capture } of this.#activeSnapshotCaptures.values()) {
+			if (capture.until <= now) capture.abort("Snapshot capture expired; retry");
+			else next = Math.min(next ?? capture.until, capture.until);
+		}
+		return next;
 	}
 
 	/**
@@ -1256,8 +1336,14 @@ export class WorkspaceDO extends DurableObject {
 
 	/** Seals the workspace once its copy is checked: it refuses everything from then on. */
 	async moveSeal(token: string): Promise<void> {
-		sealForMove(this.ctx.storage, token, Date.now());
+		this.ctx.storage.transactionSync(() => {
+			sealForMove(this.ctx.storage, token, Date.now());
+			pruneSnapshotCaptures(this.ctx.storage, Number.POSITIVE_INFINITY);
+		});
 		this.#move = "sealed";
+		for (const { capture } of this.#activeSnapshotCaptures.values()) {
+			capture.abort(MOVING_MESSAGE);
+		}
 		await this.ctx.storage.deleteAlarm();
 	}
 
@@ -1396,6 +1482,7 @@ export class WorkspaceDO extends DurableObject {
 			this.#move = null;
 		}
 		const now = Date.now();
+		this.#reapSnapshotCaptures(now);
 		this.#broadcast(this.ctx.storage.transactionSync(() => pruneExpiredSignals(this.#db, now)));
 		// Deliveries this queues go out below, in this same run.
 		this.#broadcast(this.ctx.storage.transactionSync(() => advanceCycles(this.#db, now)));
@@ -1449,9 +1536,11 @@ export class WorkspaceDO extends DurableObject {
 		// that is still due is a clock disagreement, or more than a batch: look again in a minute.
 		const soon = (at: number | null) =>
 			at === null ? Number.POSITIVE_INFINITY : Math.max(at, Date.now() + 60_000);
+		const nextCaptureExpiry = this.#reapSnapshotCaptures(Date.now());
 		const next = more
 			? Date.now()
 			: Math.min(
+					nextCaptureExpiry ?? Number.POSITIVE_INFINITY,
 					this.#compactionDue(),
 					nextDeliveryAt(this.#db) ?? Number.POSITIVE_INFINITY,
 					nextDigestAt(this.#db) ?? Number.POSITIVE_INFINITY,

@@ -203,7 +203,7 @@ describe("ended sessions", () => {
 				const sent = (await track.emails()).find(
 					(each) => each.to === email && each.subject.startsWith("Reset your"),
 				);
-				const link = /\/api\/auth\/reset-password\/([^?\s]+)/.exec(sent?.text ?? "")?.[1];
+				const link = /\/reset-password#([^\s]+)/.exec(sent?.text ?? "")?.[1];
 				if (!link) throw new Error("No reset email yet");
 				return link;
 			},

@@ -4,6 +4,12 @@ declare namespace Cloudflare {
 	interface Env {
 		/** Public URL of the app. Inferred from the request when unset. */
 		BETTER_AUTH_URL?: string;
+		/** Approved exact HTTPS Client ID Metadata Document URLs. */
+		MCP_CIMD_CLIENT_IDS?: string;
+		/** Set to "1" to advertise the configured pilot to MCP clients. */
+		MCP_CIMD_ADVERTISE?: string;
+		/** Private, address-pinning HTTPS transport for client metadata. */
+		MCP_CIMD_TRANSPORT?: Fetcher;
 		GITHUB_CLIENT_ID?: string;
 		GITHUB_CLIENT_SECRET?: string;
 		/** Gateweave ID's issuer URL. Unset, machine tokens are off. */
@@ -22,10 +28,13 @@ declare namespace Cloudflare {
 		 * onboarded to Cloudflare Email Sending. Email is off when unset.
 		 */
 		EMAIL_FROM?: string;
+		/** `cloud` only on track.gateweave.com; staging and local development use other values. */
+		GATEWEAVE_ENVIRONMENT?: string;
 		/**
 		 * Turnstile's site key and secret key, which turn on teams' public request forms. Without
 		 * both, no form takes requests.
 		 */
+		TURNSTILE_TEST_MODE?: string;
 		TURNSTILE_SITE_KEY?: string;
 		TURNSTILE_SECRET_KEY?: string;
 		/**

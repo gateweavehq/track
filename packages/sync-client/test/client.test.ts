@@ -36,6 +36,72 @@ describe("connecting", () => {
 		expect(alice.getState().members.get("alice")).toMatchObject({ name: "Alice", role: "owner" });
 	});
 
+	it("a fresh client loads every row through streamed gateway snapshots", async () => {
+		const ws = setup();
+		const alice = await ws.live("alice");
+		const team = make.team();
+		await alice.mutate(team);
+		for (let i = 0; i < 5; i++) await alice.mutate(make.issue(team.args.id, `Issue ${i}`));
+		const bob = await ws.live("bob");
+		expect(bob.getState().issues.size).toBe(5);
+		expect(bob.getState().members.get("alice")?.name).toBe("Alice");
+		expect(bob.getState().members.get("bob")?.name).toBe("Bob");
+	});
+
+	it("catches up from a captured gateway snapshot after a write before the socket opens", async () => {
+		const ws = setup();
+		const alice = await ws.live("alice");
+		const team = make.team();
+		await alice.mutate(team);
+		const base = ws.network("bob").transport;
+		let captured: (() => void) | undefined;
+		const capturedReady = new Promise<void>((resolve) => {
+			captured = resolve;
+		});
+		let release: (() => void) | undefined;
+		const delayed = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const bob = ws.client("bob", {
+			transport: {
+				...base,
+				async snapshot() {
+					const snapshot = await base.snapshot();
+					captured?.();
+					await delayed;
+					return snapshot;
+				},
+			},
+		});
+		await capturedReady;
+		await alice.mutate(make.issue(team.args.id, "After capture"));
+		release?.();
+		await waitForLive(bob);
+		expect(issueBy(bob, "After capture").number).toBe(1);
+	});
+
+	it.each([
+		["truncated", new TypeError("ReadableStream disconnected prematurely")],
+		["busy", new HttpError(503)],
+	])("retries a %s snapshot before bootstrapping", async (_, failure) => {
+		const ws = setup();
+		const base = ws.network("alice").transport;
+		let attempts = 0;
+		const client = ws.client("alice", {
+			transport: {
+				...base,
+				async snapshot() {
+					attempts++;
+					if (attempts === 1) throw failure;
+					return base.snapshot();
+				},
+			},
+		});
+		await waitForLive(client);
+		expect(attempts).toBe(2);
+		expect(client.getState().members.get("alice")?.name).toBe("Alice");
+	});
+
 	it("catches up on changes made while it was away", async () => {
 		const ws = setup();
 		const persistence = new MemoryPersistence();

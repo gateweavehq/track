@@ -48,7 +48,8 @@ export default {
 				},
 			});
 		}
-		if (request.method === "HEAD") return new Response(null, { status: 204 });
-		return Response.json(await stub.snapshot(member));
+		if (request.method === "HEAD")
+			return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+		return stub.snapshotResponse(member, 512);
 	},
 } satisfies ExportedHandler<Cloudflare.Env>;
