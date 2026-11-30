@@ -583,6 +583,16 @@ export function createAuth(config: AuthConfig) {
 							// consent page names where the grant will go, and consent is never skipped.
 							allowDynamicClientRegistration: true,
 							allowUnauthenticatedClientRegistration: true,
+							clientRegistrationDefaultScopes: [
+								"openid",
+								"profile",
+								"email",
+								"offline_access",
+								MCP_SCOPE,
+							],
+							clientRegistrationAllowedScopes: config.externalMcpResource
+								? [EXTERNAL_MCP_SCOPE]
+								: [],
 							// Some clients leave out application_type; infer it from the redirect URIs.
 							clientRegistrationDefaultApplicationType: "infer",
 						}),

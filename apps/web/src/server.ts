@@ -16,7 +16,7 @@ import {
 	isIntakeFormRequest,
 	refuseProductionTurnstileTestKeys,
 } from "./server/intake-form";
-import { handleMcpRequest, isMcpRequest } from "./server/mcp";
+import { handleMcpRequest, isMcpRequest, mcpProtectedMetadata } from "./server/mcp";
 import {
 	externalAuthorizationRefusal,
 	externalMcpMetadata,
@@ -64,6 +64,8 @@ async function route(request: Request, nonce: string): Promise<Response> {
 	if (isExternalMcpRequest(url)) return handleExternalMcpRequest(request);
 	const authorizationRefusal = await externalAuthorizationRefusal(request);
 	if (authorizationRefusal) return authorizationRefusal;
+	const operatorMetadata = mcpProtectedMetadata(request);
+	if (operatorMetadata) return operatorMetadata;
 	const externalMetadata = externalMcpMetadata(request);
 	if (externalMetadata) return externalMetadata;
 	// Uploads stream to R2 as they arrive, without TanStack Start reading the body first.

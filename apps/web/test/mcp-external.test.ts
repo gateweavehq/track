@@ -194,6 +194,10 @@ describe("the read-only external MCP façade", () => {
 			authorization_servers: [`${origin}/api/auth`],
 			scopes_supported: ["track:external-read"],
 		});
+		const operatorMetadata = await track.fetch(
+			`${origin}/.well-known/oauth-protected-resource/mcp`,
+		);
+		expect(await operatorMetadata.json()).toMatchObject({ scopes_supported: ["track"] });
 		const unauthenticated = await track.fetch(`${origin}/mcp/external`, {
 			method: "POST",
 			headers: {
@@ -354,6 +358,49 @@ describe("the read-only external MCP façade", () => {
 			expect(`${target.origin}${target.pathname}`).toBe(redirectUrl);
 			expect(target.searchParams.get("error")).toBe("invalid_scope");
 		}
+
+		const baseParameters = new URLSearchParams({
+			response_type: "code",
+			client_id: provider.client.client_id,
+			redirect_uri: redirectUrl,
+			scope: "openid offline_access track track:external-read",
+			resource: `${origin}/mcp`,
+			code_challenge: "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+			code_challenge_method: "S256",
+			state: "mixed-post",
+		});
+		const posted = await track.fetch(`${origin}/api/auth/oauth2/authorize`, {
+			method: "POST",
+			headers: {
+				cookie: owner.cookie,
+				"content-type": "application/x-www-form-urlencoded",
+			},
+			body: baseParameters,
+			redirect: "manual",
+		});
+		expect(posted.status).toBe(302);
+		expect(new URL(posted.headers.get("location") ?? "").searchParams.get("error")).toBe(
+			"invalid_scope",
+		);
+
+		const noScope = new URL(`${origin}/api/auth/oauth2/authorize`);
+		noScope.search = new URLSearchParams({
+			response_type: "code",
+			client_id: provider.client.client_id,
+			redirect_uri: redirectUrl,
+			resource: `${origin}/mcp/external`,
+			code_challenge: "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+			code_challenge_method: "S256",
+			state: "mixed-default",
+		}).toString();
+		const defaulted = await track.fetch(noScope, {
+			headers: { cookie: owner.cookie },
+			redirect: "manual",
+		});
+		expect(defaulted.status).toBe(302);
+		expect(new URL(defaulted.headers.get("location") ?? "").searchParams.get("error")).toBe(
+			"invalid_scope",
+		);
 
 		await client.close();
 	});

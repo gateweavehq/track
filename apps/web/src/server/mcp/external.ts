@@ -141,6 +141,19 @@ function protectExternal(resource: string) {
 	};
 }
 
+/** Authorization parameters whether Better Auth is called as a GET or as a form POST. */
+async function authorizationParameters(request: Request): Promise<URLSearchParams> {
+	const merged = new URLSearchParams(new URL(request.url).search);
+	if (request.method !== "POST") return merged;
+	const type = request.headers.get("content-type") ?? "";
+	if (!type.startsWith("application/x-www-form-urlencoded")) return merged;
+	const raw = await readText(request.clone() as Request, 64 * 1024, true);
+	if (!raw) return merged;
+	const body = new URLSearchParams(raw);
+	for (const [key, value] of body) merged.append(key, value);
+	return merged;
+}
+
 /** Refused tool names never reach a registered handler, so their abuse is audited here. */
 async function auditUnregisteredTools(
 	text: string,
@@ -170,7 +183,7 @@ async function auditUnregisteredTools(
 		const input =
 			typeof params.arguments === "object" && params.arguments !== null ? params.arguments : {};
 		const workspaceSlug = workspaceOf(input);
-		if (!(await allowExternalMcpCall(clientId, userId, pinned.slug))) continue;
+		if (!(await allowExternalMcpCall(clientId, userId, pinned.slug))) return;
 		audited += 1;
 		const now = Date.now();
 		await db
@@ -214,8 +227,9 @@ export async function externalAuthorizationRefusal(request: Request): Promise<Re
 	if (!externalMcpResource) return null;
 	const url = new URL(request.url);
 	if (url.pathname !== "/api/auth/oauth2/authorize") return null;
-	const scopes = new Set((url.searchParams.get("scope") ?? "").split(/\s+/).filter(Boolean));
-	const resources = url.searchParams.getAll("resource");
+	const parameters = await authorizationParameters(request);
+	const scopes = new Set((parameters.get("scope") ?? "").split(/\s+/).filter(Boolean));
+	const resources = parameters.getAll("resource");
 	const externalRequested = scopes.has(EXTERNAL_MCP_SCOPE);
 	const mixedScope = externalRequested && scopes.has(MCP_SCOPE);
 	const wrongResource =
@@ -225,8 +239,8 @@ export async function externalAuthorizationRefusal(request: Request): Promise<Re
 		externalMcpResource !== undefined &&
 		resources.includes(externalMcpResource);
 	if (!mixedScope && !wrongResource && !externalWithoutScope) return null;
-	const redirect = url.searchParams.get("redirect_uri");
-	const clientId = url.searchParams.get("client_id");
+	const redirect = parameters.get("redirect_uri");
+	const clientId = parameters.get("client_id");
 	const client = clientId
 		? await db
 				.select({ redirectUris: schema.oauthClient.redirectUris })
@@ -250,7 +264,7 @@ export async function externalAuthorizationRefusal(request: Request): Promise<Re
 		"error_description",
 		"External read access cannot be combined with other resources",
 	);
-	const state = url.searchParams.get("state");
+	const state = parameters.get("state");
 	if (state) target.searchParams.set("state", state);
 	return Response.redirect(target.href, 302);
 }
