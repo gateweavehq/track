@@ -23,4 +23,6 @@ function Toaster({ ...props }: ToasterProps) {
 	);
 }
 
-export { Toaster };
+const OFFLINE_ATTACHMENT_NOTICES = "offline-attachment-notices";
+
+export { OFFLINE_ATTACHMENT_NOTICES, Toaster };

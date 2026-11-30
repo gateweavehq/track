@@ -59,6 +59,7 @@ export function getAuth() {
 }
 
 function buildAuth() {
+	const metadataTransport = env.MCP_CIMD_TRANSPORT;
 	return createAuth({
 		db,
 		secret: env.BETTER_AUTH_SECRET,
@@ -66,6 +67,14 @@ function buildAuth() {
 		// A deployed Worker answers over HTTPS. Local dev has no certificate.
 		secureCookies: !baseURL && !import.meta.env.DEV,
 		mcpResource,
+		mcpClientMetadata: {
+			advertise: env.MCP_CIMD_ADVERTISE === "1",
+			clientIds: env.MCP_CIMD_CLIENT_IDS,
+			fetchResource:
+				typeof metadataTransport?.fetch === "function"
+					? (request) => metadataTransport.fetch(request)
+					: undefined,
+		},
 		github:
 			env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET
 				? { clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET }

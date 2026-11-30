@@ -2,6 +2,7 @@ import { Paperclip } from "lucide-react";
 import { type ClipboardEvent, type DragEvent, type RefObject, useRef } from "react";
 import { toast } from "sonner";
 import { Button } from "#/components/ui/button";
+import { OFFLINE_ATTACHMENT_NOTICES } from "#/components/ui/sonner";
 import { useWorkspace } from "#/components/workspace/context";
 import { refusedFile, takenFile } from "#/components/workspace/upload-outbox";
 import {
@@ -108,6 +109,7 @@ function startUploads(workspaceId: string, userId: string, files: readonly File[
 	if (!navigator.onLine) {
 		toast(`${what} will upload when you are back online`, {
 			description: "The link is in the text already.",
+			toasterId: OFFLINE_ATTACHMENT_NOTICES,
 		});
 		// The browser can be wrong about the connection. A first try that gets through all the
 		// same settles here, not in the outbox's drain, which reports only files that waited.

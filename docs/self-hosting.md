@@ -117,6 +117,23 @@ database answers with `pnpm wrangler d1 execute DB --remote --command "select 1"
 uses `gcp:europe-central2`. Static files are still served from near each visitor. See
 [Cloudflare's placement docs](https://developers.cloudflare.com/workers/configuration/placement/).
 
+### D1 read replicas and sign-in
+
+Track reads the primary D1 database through its direct binding. D1 routes reads to replicas only
+through the Sessions API. The D1 binding handles sign-in, membership and workspace discovery.
+The workspace's Durable Object serves issues and live synchronization. To open a socket, Track
+checks the sign-in session and membership before passing the member profile to the object. If
+distant sign-ins or workspace opens are slow, try the Worker placement described above.
+
+A D1 bookmark sets the oldest database version a query may read. Another request can revoke a
+sign-in session or remove a membership at a later version. Track uses the primary for access
+checks so those decisions use current permission data. See
+[Cloudflare's read replication guide](https://developers.cloudflare.com/d1/best-practices/read-replication/).
+
+Evaluate replica reads on a path that can safely display older data. Time the complete operation
+and its database and sync steps from near and far regions. D1's `served_by_primary` and
+`served_by_region` fields show whether the primary answered and which region served the query.
+
 ## Settings
 
 Everything except `BETTER_AUTH_SECRET` is optional. Set them in the Cloudflare dashboard
@@ -213,6 +230,24 @@ Agents connect to `/mcp` and sign in through OAuth. Their tokens are bound to on
 endpoint is only on once `BETTER_AUTH_URL` names it, for example `https://track.example.com`.
 Agents then connect to `https://track.example.com/mcp`.
 
+Track supports dynamic client registration. To pilot Client ID Metadata Documents alongside it,
+set the space-separated `MCP_CIMD_CLIENT_IDS` to the exact HTTPS document URLs you trust and bind
+`MCP_CIMD_TRANSPORT` to a private metadata service. The service must reject non-public DNS answers,
+pin the approved address for each connection, verify TLS for the requested host and refuse
+redirects. The [Better Auth Node transport](https://better-auth.com/docs/plugins/cimd#fetch-transport)
+provides that network boundary on Node. Track sends only GET requests for the configured document
+URLs. Use inline keys for clients that need a key set. Track's Worker leaves network requests for
+client metadata disabled until both settings are present.
+
+Set `MCP_CIMD_ADVERTISE` to `1` once the intended clients have been verified. Clients that select
+registration from discovery can then choose metadata documents. An installation that has approved
+only some clients should keep this off on a shared issuer until compatibility is verified.
+
+To roll back, remove `MCP_CIMD_CLIENT_IDS`. Discovery then stops advertising metadata documents,
+new metadata clients are refused, and the provider uses the last stored metadata for existing
+clients. DCR and saved grants continue to work. People can revoke assistant grants from their
+account settings.
+
 An agent that works on its own, such as one that triages new issues, gets a member of its own
 instead: an admin creates it under Settings, Agents, and gives its MCP client the key shown there,
 as `Authorization: Bearer <key>`. It needs nothing else to be set up.
@@ -296,7 +331,11 @@ account file requests into the team's intake. Forms take requests only once
 2. Set `TURNSTILE_SITE_KEY` to its site key and `TURNSTILE_SECRET_KEY` to its secret key, the
    second as a secret: `pnpm wrangler secret put TURNSTILE_SECRET_KEY`.
 
-Without both, admins can still turn a form on, but its link says the form is not open. Each
+Cloudflare's published test keys are for local development and Gateweave's staging only. Never
+put them on a production deployment: Track's deploy refuses any test key it can see in its own
+environment, Gateweave Cloud's Worker refuses to answer on one, and the post-deploy smoke test
+fails because the deployment serves nothing in that state. Do not turn Turnstile off instead;
+without both keys, admins can still turn a form on, but its link says the form is not open. Each
 client network can file 10 requests an hour and 30 a day across all forms.
 
 ### Intake email
