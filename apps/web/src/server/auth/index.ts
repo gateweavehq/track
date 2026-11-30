@@ -70,7 +70,10 @@ function buildAuth() {
 		mcpClientMetadata: {
 			advertise: env.MCP_CIMD_ADVERTISE === "1",
 			clientIds: env.MCP_CIMD_CLIENT_IDS,
-			fetchResource: metadataTransport ? (request) => metadataTransport.fetch(request) : undefined,
+			fetchResource:
+				typeof metadataTransport?.fetch === "function"
+					? (request) => metadataTransport.fetch(request)
+					: undefined,
 		},
 		github:
 			env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET
