@@ -40,6 +40,7 @@ import {
 import { cn } from "#/lib/utils";
 import { ArchiveIssueButton } from "./archive";
 import { AttachButton, useAttachFiles } from "./attach-files";
+import { CopyIssueLinkButton } from "./copy-issue-link-button";
 import { DateField } from "./date-field";
 import { IntakeNotice } from "./intake";
 import { IssueActivity } from "./issue-activity";
@@ -91,7 +92,6 @@ export function IssueDetail({ issue, team }: { issue: ActiveIssue; team: Team })
 				params: { workspace: slug, teamKey: team.key },
 			});
 	}
-
 	useReadOnView(issue.id);
 	useHotkeys({
 		s: () => setMenu("status"),
@@ -121,6 +121,7 @@ export function IssueDetail({ issue, team }: { issue: ActiveIssue; team: Team })
 				<ChevronRight className="size-4 text-muted-foreground" />
 				<span className="font-mono text-xs">{key}</span>
 				<div className="ml-auto" />
+				<CopyIssueLinkButton issueKey={key} />
 				<CopyBranchButton issueKey={key} title={issue.title} />
 				<SubscribeButton issueId={issue.id} />
 				{!issue.intake && (

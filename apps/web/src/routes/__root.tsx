@@ -4,7 +4,7 @@ import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { type ReactNode, useEffect } from "react";
 import { DemoOpening, useOpeningActive } from "#/components/demo-opening";
 import { Button } from "#/components/ui/button";
-import { Toaster } from "#/components/ui/sonner";
+import { OFFLINE_ATTACHMENT_NOTICES, Toaster } from "#/components/ui/sonner";
 import { Notice } from "#/components/workspace/notice";
 import { registerServiceWorker } from "#/lib/service-worker";
 import appCss from "../styles.css?url";
@@ -48,6 +48,13 @@ function RootDocument({ children }: { children: ReactNode }) {
 				</div>
 				<DemoOpening />
 				<Toaster />
+				{/* Keep the regular notification shortcut on the stack with actions. */}
+				<Toaster
+					id={OFFLINE_ATTACHMENT_NOTICES}
+					position="top-center"
+					hotkey={[]}
+					customAriaLabel="Offline attachment notices"
+				/>
 				{import.meta.env.DEV && (
 					<TanStackDevtools
 						config={{ position: "bottom-right" }}

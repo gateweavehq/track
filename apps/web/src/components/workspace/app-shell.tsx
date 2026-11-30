@@ -287,7 +287,7 @@ function Sidebar() {
 									activeOptions={{ exact: true }}
 									activeProps={{ className: activeNavLink }}
 								>
-									<span className="w-9 shrink-0 font-mono text-xs text-muted-foreground">
+									<span className="w-9 shrink-0 font-mono text-xs text-foreground/80">
 										{team.key}
 									</span>
 									<span className="truncate">{team.name}</span>

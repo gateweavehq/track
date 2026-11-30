@@ -41,6 +41,15 @@ test("a closed issue is archived out of lists, found in the team's archive, and 
 	await expect(page.getByText("show here when you are online")).toBeHidden();
 	await expect(syncBadge(page)).toHaveText("Live");
 
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	const copyLink = page.getByRole("button", { name: "Copy issue link" });
+	await expect(copyLink).toBeVisible();
+	await copyLink.click();
+	await expect(page.getByText("Issue link copied")).toBeVisible();
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+		new URL(`/${slug}/issue/ENG-1`, page.url()).href,
+	);
+
 	// Offline, it has only what the browser keeps, and says the rest is on the server.
 	await waitForServiceWorker(page);
 	await network.goOffline();

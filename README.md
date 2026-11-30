@@ -136,6 +136,11 @@ The seed prints the sample accounts to sign in with. You can also sign up with a
 password and create a workspace from scratch. To enable "Sign in with GitHub", uncomment and
 fill in `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` in `.dev.vars`.
 
+## Automate work
+
+Preview a built-in issue rule or file issues from external workflows with the
+[automation guide and n8n, Zapier and Make templates](docs/automation.md).
+
 ## Connect an AI agent
 
 Track is an [MCP](https://modelcontextprotocol.io) server. An agent connects to `/mcp`, sends you

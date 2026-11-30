@@ -64,6 +64,21 @@ been checked.
 - [Write a project's weekly update from the board](recipes/project-update.md)
 - [Triage a team's intake](recipes/triage-intake.md)
 
+## Prompts
+
+The server also answers `prompts/list` and `prompts/get` with three starting points:
+
+| Prompt                   | Input                                 | What it is for                                                |
+| ------------------------ | ------------------------------------- | ------------------------------------------------------------- |
+| `triage_inbox`           | `workspace`?                          | Confirm suggested intake decisions and replies before writing |
+| `what_changed_this_week` | `workspace`?, `since`? (`YYYY-MM-DD`) | Summarize recent issue and project movement with evidence     |
+| `plan_issue`             | `workspace`?, `issue`?                | Read one issue and turn it into a small implementation plan   |
+
+A prompt is static guidance for the connected agent: it names the Track tools to use and asks for
+missing workspace or issue context. It carries no workspace data, so a read-only client can list
+and read it. A read-only triage client can prepare recommendations. Applying decisions requires a
+connection with write access and explicit confirmation.
+
 ## Tools
 
 Every tool needs the `track` scope. In the table, a `?` marks an input the call may leave out,

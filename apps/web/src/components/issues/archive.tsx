@@ -45,6 +45,7 @@ import {
 	useTeamsById,
 } from "#/lib/queries";
 import { statusOf } from "#/lib/statuses";
+import { CopyIssueLinkButton } from "./copy-issue-link-button";
 import { ArchivedActivity } from "./issue-activity";
 import { LabelChips } from "./labels";
 import { PRIORITY_META, PriorityIcon, StatusIcon } from "./meta";
@@ -120,6 +121,8 @@ export function ArchivedIssueDetail({ issue, team }: { issue: ArchivedIssue; tea
 				</Link>
 				<ChevronRight className="size-4 text-muted-foreground" />
 				<span className="font-mono text-xs">{key}</span>
+				<div className="ml-auto" />
+				<CopyIssueLinkButton issueKey={key} />
 			</header>
 
 			<article className="mx-auto w-full max-w-3xl space-y-6 px-6 py-8 lg:px-12">

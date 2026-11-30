@@ -1186,6 +1186,14 @@ and a delta whose `from` is beyond its version plus one means it missed somethin
    everyone else's subscriptions and inbox. Archived issues are slim, without their comments,
    activity, proposals and pull requests (see [Archive](#archive)). It is served over HTTP so it can be compressed and
    fetched in parallel with the socket.
+   The object captures one oplog version and encodes the body in one synchronous transaction.
+   It consumes each ordered SQL cursor before returning any bytes. Later writes leave the
+   captured body intact, and the socket catches up from its version. Bodies up to 1 MiB stay
+   in memory. Larger bodies use chunks up to 64 KiB in transient object key-value storage,
+   outside the SQL tables copied by backup and jurisdiction moves. The object limits concurrent
+   captures and caps spills per member. Progress renews the idle deadline. EOF, cancellation,
+   a sealed move, or an object restart reclaims stored chunks. A full capture slot returns `503`
+   with `Retry-After`.
 2. The client opens the socket and sends `hello { protocol, clientId, since: snapshot.version }`.
 3. The server streams any ops after `since` as `delta` messages, then `ready { version }`. From
    then on the socket receives every new op live.

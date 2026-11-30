@@ -2,6 +2,41 @@ import { createHmac } from "node:crypto";
 import { expect, test } from "./fixtures";
 import { createIssue, issueRow, startWorkspace, unique } from "./helpers";
 
+test("copies an issue link to the clipboard", async ({ page }) => {
+	const { slug } = await startWorkspace(page);
+	await createIssue(page, unique("Copy issue link"));
+
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	await page.goto(`/${slug}/issue/ENG-1`);
+
+	await page.getByRole("button", { name: "Copy issue link" }).click();
+
+	await expect(page.getByText("Issue link copied")).toBeVisible();
+
+	const copiedUrl = await page.evaluate(() => navigator.clipboard.readText());
+	expect(copiedUrl).toBe(new URL(`/${slug}/issue/ENG-1`, page.url()).href);
+});
+
+test("shows an error when copying an issue link fails", async ({ page }) => {
+	const { slug } = await startWorkspace(page);
+	await createIssue(page, unique("Clipboard denied"));
+	await page.goto(`/${slug}/issue/ENG-1`);
+
+	await page.evaluate(() => {
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: {
+				writeText: async () => {
+					throw new Error("Clipboard access denied");
+				},
+			},
+		});
+	});
+
+	await page.getByRole("button", { name: "Copy issue link" }).click();
+
+	await expect(page.getByText("Could not copy the issue link")).toBeVisible();
+});
 test("a GitHub connection links pull requests to issues and moves them along", async ({
 	page,
 	request,
