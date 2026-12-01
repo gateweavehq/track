@@ -6,6 +6,45 @@ function rowOf(page: Page, title: string) {
 	return page.getByRole("row").filter({ hasText: title });
 }
 
+test("table keyboard shortcuts pick rows and ranges", async ({ page }) => {
+	const { slug } = await startWorkspace(page);
+	const titles = [
+		unique("First shortcut issue"),
+		unique("Second shortcut issue"),
+		unique("Third shortcut issue"),
+	];
+
+	for (const title of titles) await createIssue(page, title);
+
+	const [first, second, third] = titles as [string, string, string];
+
+	await page.goto(`/${slug}/team/ENG?view=table`);
+	await expect(rowOf(page, first)).toBeVisible();
+
+	const bar = page.getByRole("region", { name: "Selected issues" });
+
+	await rowOf(page, first).getByRole("link", { name: first }).focus();
+	await page.keyboard.press("x");
+	await expect(bar).toContainText("1 issue selected");
+
+	await page.keyboard.press("j");
+	await expect(rowOf(page, second).getByRole("link", { name: second })).toBeFocused();
+
+	await page.keyboard.press("Shift+x");
+	await expect(bar).toContainText("2 issues selected");
+
+	await page.keyboard.press("j");
+	await expect(rowOf(page, third).getByRole("link", { name: third })).toBeFocused();
+
+	await page.keyboard.press("Shift+x");
+	await expect(bar).toContainText("3 issues selected");
+
+	await page.keyboard.press("x");
+	await expect(bar).toContainText("2 issues selected");
+
+	await page.keyboard.press("Escape");
+	await expect(bar).toBeHidden();
+});
 test("the table edits issues in place, sorts them and remembers its columns", async ({ page }) => {
 	const { slug } = await startWorkspace(page);
 	const first = unique("Write the docs");
