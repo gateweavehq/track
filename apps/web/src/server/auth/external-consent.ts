@@ -95,7 +95,7 @@ function scopesOf(params: URLSearchParams): string[] {
 	return (params.get("scope") ?? "").split(/\s+/).filter(Boolean);
 }
 
-async function signedExternalWorkspace(
+export async function signedExternalWorkspace(
 	oauthQuery: unknown,
 	secret: string,
 ): Promise<{ params: URLSearchParams; workspaceId: string } | null> {

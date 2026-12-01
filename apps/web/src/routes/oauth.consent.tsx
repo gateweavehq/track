@@ -16,16 +16,26 @@ const consentSearch = z.looseObject({
 	redirect_uri: z.string().optional().catch(undefined),
 });
 
+function signedQuery(searchStr: string): string | null {
+	const query = searchStr.startsWith("?") ? searchStr.slice(1) : searchStr;
+	return query || null;
+}
+
 export const Route = createFileRoute("/oauth/consent")({
 	validateSearch: consentSearch,
 	loaderDeps: ({ search }) => ({
 		clientId: search.client_id,
-		workspaceId: typeof search.track_workspace === "string" ? search.track_workspace : null,
+		signature: typeof search.sig === "string" ? search.sig : null,
 	}),
-	loader: async ({ deps }) => {
+	loader: async ({ deps, location }) => {
 		const [request, legal] = await Promise.all([
 			deps.clientId
-				? getConsentRequest({ data: { clientId: deps.clientId, workspaceId: deps.workspaceId } })
+				? getConsentRequest({
+						data: {
+							clientId: deps.clientId,
+							oauthQuery: signedQuery(location.searchStr),
+						},
+					})
 				: null,
 			getLegalLinks(),
 		]);
@@ -68,7 +78,10 @@ function ConsentPage() {
 		setPending(true);
 		const { error } = await authClient.$fetch("/oauth2/consent", {
 			method: "POST",
-			body: { accept },
+			body: {
+				accept,
+				oauth_query: signedQuery(searchStr) ?? undefined,
+			},
 		});
 		// On success the auth client follows the redirect back to the app.
 		if (error) {

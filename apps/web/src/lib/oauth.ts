@@ -18,11 +18,11 @@ export const getConsentRequest = createServerFn({ method: "GET" })
 	.validator(
 		z.object({
 			clientId: z.string().min(1).max(256),
-			workspaceId: z.string().min(1).max(128).nullable(),
+			oauthQuery: z.string().min(1).max(16_384).nullable(),
 		}),
 	)
-	.handler(async ({ data: { clientId, workspaceId } }): Promise<ConsentRequest | null> => {
-		const { externalMcpResource, getAuth } = await import("#/server/auth");
+	.handler(async ({ data: { clientId, oauthQuery } }): Promise<ConsentRequest | null> => {
+		const { externalMcpResource, externalWorkspaceIdOf, getAuth } = await import("#/server/auth");
 		const auth = getAuth();
 		const headers = getRequestHeaders();
 		const session = await auth.api.getSession({ headers });
@@ -41,6 +41,7 @@ export const getConsentRequest = createServerFn({ method: "GET" })
 				headers,
 			});
 			const identifier = URL.parse(client.client_id);
+			const workspaceId = oauthQuery ? await externalWorkspaceIdOf(oauthQuery) : null;
 			let workspaceName: string | null = null;
 			if (workspaceId) {
 				const { db } = await import("#/server/auth");

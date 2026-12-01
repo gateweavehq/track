@@ -44,7 +44,10 @@ function WorkspacePage() {
 		setPending(true);
 		const choice = await authClient.$fetch("/oauth2/choose-external-workspace", {
 			method: "POST",
-			body: { workspaceId },
+			body: {
+				workspaceId,
+				oauth_query: searchStr.startsWith("?") ? searchStr.slice(1) : searchStr,
+			},
 		});
 		const oauthQuery = (choice.data as { oauthQuery?: string } | undefined)?.oauthQuery;
 		if (choice.error || !oauthQuery) {
@@ -59,7 +62,7 @@ function WorkspacePage() {
 		window.history.replaceState(null, "", `${window.location.pathname}?${oauthQuery}`);
 		const { error } = await authClient.$fetch("/oauth2/continue", {
 			method: "POST",
-			body: { postLogin: true },
+			body: { postLogin: true, oauth_query: oauthQuery },
 		});
 		if (error) {
 			setPending(false);
