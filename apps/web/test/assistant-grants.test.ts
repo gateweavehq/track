@@ -8,7 +8,10 @@ import {
 	StreamableHTTPClientTransport,
 	UnauthorizedError,
 } from "@modelcontextprotocol/client";
+import { drizzle } from "drizzle-orm/d1";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { listGrants } from "../src/server/auth/grants";
+import { schema } from "../src/server/db";
 import { startTrack } from "./track-worker";
 
 // Taking an AI assistant's access back, through the built Worker: the account page's server
@@ -525,11 +528,71 @@ describe("taking an assistant's access back", () => {
 		const operator = beforeTakeBack.find((grant) => grant.clientId === "operator-wide");
 		expect(operator?.operatorAccess).toBe(true);
 		expect(operator?.externalWorkspaces).toEqual([]);
+		const account = await track.fetch(`${origin}/settings/account`, { headers: { cookie } });
+		expect(account.status).toBe(200);
+		const html = (await account.text()).replaceAll("<!-- -->", "");
+		expect(html).toContain(
+			"External read-only access in Alpha Workspace (alpha-pinned), Beta Workspace (beta-pinned).",
+		);
+		expect(html).not.toContain("Hidden Workspace");
 
 		expect(await takeBack(cookie, "external-hidden")).toBe(true);
 		expect((await grantsOf(cookie)).some((grant) => grant.clientId === "external-hidden")).toBe(
 			false,
 		);
+	});
+
+	it("keeps pinned assistant grants within D1's parameter limit", async () => {
+		const email = `assistant-grants-${crypto.randomUUID()}@example.com`;
+		await signUp("Many workspaces", email);
+		const person = await track.db.prepare("SELECT id FROM user WHERE email = ?").bind(email).first<{
+			id: string;
+		}>();
+		if (!person) throw new Error("The test person was not stored");
+		const clientId = "many-workspaces";
+		const consent = track.db.prepare(
+			"INSERT INTO oauth_consent(id,client_id,user_id,reference_id,scopes,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+		);
+		await track.db.batch([
+			track.db
+				.prepare(
+					"INSERT INTO oauth_client(id,client_id,redirect_uris,name,token_endpoint_auth_method) VALUES(?,?,?,?,?)",
+				)
+				.bind(
+					`client-row-${clientId}`,
+					clientId,
+					JSON.stringify([redirectUrl]),
+					"Many workspaces",
+					"none",
+				),
+			consent.bind("many-operator", clientId, person.id, null, JSON.stringify(["track"]), 1, 1),
+			...Array.from({ length: 100 }, (_, index) =>
+				consent.bind(
+					`many-external-${index}`,
+					clientId,
+					person.id,
+					`workspace-${index}`,
+					JSON.stringify(["track:external-read"]),
+					2,
+					2,
+				),
+			),
+		]);
+		const db = drizzle(track.db, {
+			schema,
+			logger: {
+				logQuery(_query, params) {
+					expect(params.length).toBeLessThanOrEqual(100);
+				},
+			},
+		});
+		const [grant] = await listGrants(db, person.id);
+		expect(grant).toMatchObject({
+			clientId,
+			operatorAccess: true,
+			scopes: ["track", "track:external-read"],
+			externalWorkspaces: Array.from({ length: 100 }, () => null),
+		});
 	});
 
 	it("refuses a credential issued under an approval the person later replaced", async () => {

@@ -39,7 +39,7 @@ export function Assistants({ grants }: { grants: AssistantGrant[] }) {
 				<>
 					<p className="text-sm text-muted-foreground">
 						Operator assistants act as you in your workspaces. External read-only access is limited
-						to the workspace shown for it.
+						to the workspaces shown for it.
 					</p>
 					<ul className="divide-y rounded-lg border">
 						{grants.map((grant) => (
@@ -58,28 +58,29 @@ export function Assistants({ grants }: { grants: AssistantGrant[] }) {
 											Acts as you in every workspace you belong to.
 										</p>
 									)}
-									{[
-										...new Map(
-											grant.externalWorkspaces
-												.filter(Boolean)
-												.map((workspace) => [workspace?.slug, workspace]),
-										).values(),
-									].map((workspace) => (
-										<p key={workspace?.slug} className="text-muted-foreground">
-											Read-only access only to {workspace?.name} ({workspace?.slug}).
-										</p>
-									))}
 									{(() => {
-										const unresolved = grant.externalWorkspaces.filter(
-											(workspace) => !workspace,
-										).length;
-										if (!unresolved) return null;
+										const named = grant.externalWorkspaces.filter(
+											(workspace) => workspace !== null,
+										);
+										const labels = new Map(
+											named.map(({ name, slug }) => [slug, `${name} (${slug})`]),
+										);
+										const unresolved = grant.externalWorkspaces.length - named.length;
 										return (
-											<p className="text-muted-foreground">
-												Read-only access pinned to{" "}
-												{unresolved === 1 ? "one workspace" : `${unresolved} workspaces`}
-												{" that cannot be resolved now."}
-											</p>
+											<>
+												{labels.size > 0 && (
+													<p className="text-muted-foreground">
+														External read-only access in {[...labels.values()].sort().join(", ")}.
+													</p>
+												)}
+												{unresolved > 0 && (
+													<p className="text-muted-foreground">
+														Read-only access pinned to{" "}
+														{unresolved === 1 ? "one workspace" : `${unresolved} workspaces`}
+														{" that cannot be resolved now."}
+													</p>
+												)}
+											</>
 										);
 									})()}
 									<p className="text-muted-foreground">
