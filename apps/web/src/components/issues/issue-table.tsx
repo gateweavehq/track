@@ -201,14 +201,27 @@ export function IssueTable({
 	}
 	const next = () => step(1);
 	const previous = () => step(-1);
+
+	function checkFocused(range: boolean) {
+		const issueId = focusedId.current;
+		if (!issueId || !rows.some((issue) => issue.id === issueId)) return;
+
+		onCheck(issueId, range);
+	}
+
+	const extendToFocused = () => checkFocused(true);
+
 	const uncheckAll = () => {
 		if (checking) selection.clear();
 	};
+
 	useHotkeys({
 		j: next,
 		ArrowDown: next,
 		k: previous,
 		ArrowUp: previous,
+		x: () => checkFocused(false),
+		X: extendToFocused,
 		Escape: uncheckAll,
 	});
 	// Keys are monospaced, at most about half a rem a character, plus the cell's padding.
