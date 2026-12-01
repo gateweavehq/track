@@ -185,6 +185,12 @@ describe("external MCP consent workspace binding", () => {
 			where: eq(schema.oauthConsent.userId, userId),
 		});
 		expect(grant?.referenceId).toBe("w-shown");
+		const active = await db
+			.select({ activeOrganizationId: schema.session.activeOrganizationId })
+			.from(schema.session)
+			.where(eq(schema.session.userId, userId))
+			.get();
+		expect(active?.activeOrganizationId).toBe("w-other");
 	});
 
 	it("fails closed when the signed request does not name a workspace", async () => {
@@ -234,5 +240,59 @@ describe("external MCP consent workspace binding", () => {
 			oauth_query: consentQuery,
 		});
 		expect([400, 403]).toContain(response.status);
+	});
+
+	it("denies access without writing a grant or changing the active workspace", async () => {
+		const instance = auth();
+		const { userId, cookie } = await signIn(instance, "denies@example.com");
+		await workspace("w-denied", userId);
+		await workspace("w-active-denied", userId);
+		await client();
+		const chooser = await begin(instance, cookie);
+		const chosen = await request(instance, "/oauth2/choose-external-workspace", cookie, {
+			workspaceId: "w-denied",
+			oauth_query: chooser.search.slice(1),
+		});
+		const { oauthQuery } = (await chosen.json()) as { oauthQuery: string };
+		const continued = await request(instance, "/oauth2/continue", cookie, {
+			postLogin: true,
+			oauth_query: oauthQuery,
+		});
+		const consentQuery = new URL(await redirectTarget(continued)).search.slice(1);
+		await db
+			.insert(schema.user)
+			.values({ id: "u-denied-owner", name: "Rin", email: "rin-denied@example.com" });
+		await db.insert(schema.member).values({
+			id: "member-denied-owner",
+			organizationId: "w-denied",
+			userId: "u-denied-owner",
+			role: "owner",
+			createdAt: new Date(),
+		});
+		await db
+			.delete(schema.member)
+			.where(and(eq(schema.member.organizationId, "w-denied"), eq(schema.member.userId, userId)));
+		await db
+			.update(schema.session)
+			.set({ activeOrganizationId: "w-active-denied" })
+			.where(eq(schema.session.userId, userId));
+		const denied = await request(instance, "/oauth2/consent", cookie, {
+			accept: false,
+			oauth_query: consentQuery,
+		});
+		expect(denied.status).toBe(200);
+		const callback = new URL(await redirectTarget(denied));
+		expect(`${callback.origin}${callback.pathname}`).toBe(REDIRECT);
+		expect(callback.searchParams.get("error")).toBe("access_denied");
+		const grant = await db.query.oauthConsent.findFirst({
+			where: eq(schema.oauthConsent.userId, userId),
+		});
+		expect(grant).toBeUndefined();
+		const active = await db
+			.select({ activeOrganizationId: schema.session.activeOrganizationId })
+			.from(schema.session)
+			.where(eq(schema.session.userId, userId))
+			.get();
+		expect(active?.activeOrganizationId).toBe("w-active-denied");
 	});
 });
