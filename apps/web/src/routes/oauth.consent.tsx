@@ -18,10 +18,15 @@ const consentSearch = z.looseObject({
 
 export const Route = createFileRoute("/oauth/consent")({
 	validateSearch: consentSearch,
-	loaderDeps: ({ search }) => ({ clientId: search.client_id }),
+	loaderDeps: ({ search }) => ({
+		clientId: search.client_id,
+		workspaceId: typeof search.track_workspace === "string" ? search.track_workspace : null,
+	}),
 	loader: async ({ deps }) => {
 		const [request, legal] = await Promise.all([
-			deps.clientId ? getConsentRequest({ data: deps.clientId }) : null,
+			deps.clientId
+				? getConsentRequest({ data: { clientId: deps.clientId, workspaceId: deps.workspaceId } })
+				: null,
 			getLegalLinks(),
 		]);
 		return { request, legal };
@@ -83,6 +88,11 @@ function ConsentPage() {
 		resources[0] === request.externalResource;
 	return (
 		<Card title={`Allow ${clientName} to use Gateweave Track?`}>
+			{externalConsent && !workspaceName ? (
+				<p className="text-sm text-destructive">
+					This request no longer names a workspace you belong to. Start again from the app.
+				</p>
+			) : null}
 			<p className="text-sm text-muted-foreground">
 				{externalConsent ? (
 					<>
@@ -113,7 +123,11 @@ function ConsentPage() {
 				yourself.
 			</p>
 			<div className="space-y-2">
-				<Button className="w-full" onClick={() => decide(true)} disabled={pending}>
+				<Button
+					className="w-full"
+					onClick={() => decide(true)}
+					disabled={pending || (externalConsent && !workspaceName)}
+				>
 					Allow
 				</Button>
 				<Button variant="ghost" className="w-full" onClick={() => decide(false)} disabled={pending}>
