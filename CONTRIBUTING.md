@@ -8,8 +8,9 @@ pull request. Everyone taking part is expected to follow our [Code of Conduct](C
 Issues labelled [good first issue](https://github.com/gateweavehq/track/labels/good%20first%20issue)
 are small, and each says where to look and when it's done. Claim an issue before you start, so
 nobody does it twice. On an issue labelled
-[`together`](https://github.com/gateweavehq/track/labels/together), comment `/claim`, and `/release`
-to give it back. On any other issue, say that you're taking it. Ask in the issue if you get stuck.
+[`together`](https://github.com/gateweavehq/track/labels/together), write `/claim` as its own
+first line; `/release` gives it back. Commands on a pull request do not claim its issue. On any
+other issue, say that you're taking it. Ask in the issue if you get stuck.
 If you have something else in mind, open an issue first for anything large.
 [See the open ones](https://github.com/gateweavehq/track/issues?q=is%3Aopen+label%3A%22good+first+issue%22).
 
