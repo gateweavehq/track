@@ -231,6 +231,13 @@ Read [docs/architecture.md](docs/architecture.md) for how sync, auth and storage
 [docs/roadmap.md](docs/roadmap.md) for what comes next, and [CHANGELOG.md](CHANGELOG.md) for what
 each release changed.
 
+## Sponsors
+
+[![Gateweave sponsors](https://gateweave.com/sponsors.svg)](https://gateweave.com/sponsors)
+
+Support Gateweave through the [gateweavehq](https://github.com/sponsors/gateweavehq) or
+[xgame92](https://github.com/sponsors/xgame92) GitHub Sponsors profiles.
+
 ## Contributing
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and our
