@@ -61,12 +61,18 @@ export function toReplicaIssue(row: schema.IssueRow): Issue {
 	const issue = toIssue(row);
 	const priority = row.fieldStamps.priority?.version;
 	const estimate = row.fieldStamps.estimate?.version;
-	if (issue.archivedAt !== null || (priority === undefined && estimate === undefined)) return issue;
+	const title = row.fieldStamps.title?.version;
+	if (
+		issue.archivedAt !== null ||
+		(priority === undefined && estimate === undefined && title === undefined)
+	)
+		return issue;
 	return {
 		...issue,
 		undoFieldVersions: {
 			...(priority !== undefined && { priority }),
 			...(estimate !== undefined && { estimate }),
+			...(title !== undefined && { title }),
 		},
 	};
 }

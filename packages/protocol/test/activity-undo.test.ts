@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { mutationSchema, PROTOCOL_VERSION } from "../src";
 
 it("protocol 34 accepts only the activity and issue IDs for undo", () => {
-	expect(PROTOCOL_VERSION).toBe(34);
+	expect(PROTOCOL_VERSION).toBe(35);
 	const mutation = { name: "activity.undo", args: { activityId: "activity", issueId: "issue" } };
 	expect(mutationSchema.parse(mutation)).toEqual(mutation);
 	for (const extra of [

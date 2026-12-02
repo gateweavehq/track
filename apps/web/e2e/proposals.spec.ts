@@ -154,6 +154,44 @@ test("a person confirms an activity undo offline and it reaches the server befor
 	await expect(properties.getByRole("button", { name: "3 points" })).toBeVisible();
 });
 
+test("a person restores the previous title after a direct agent rename", async ({ page }) => {
+	const { slug } = await startWorkspace(page);
+	const priorTitle = unique("Review <draft> & notes");
+	const agentTitle = "Ready for review";
+	await createIssue(page, priorTitle);
+	await expect(syncBadge(page)).toHaveText("Live");
+
+	await page.goto(`/${slug}/settings/agents`);
+	await page.getByLabel("Agent name").fill("Triage");
+	await page.getByRole("button", { name: "Create agent" }).click();
+	const key = await page.getByLabel("Agent key").inputValue();
+
+	await page.goto(`/${slug}/issue/ENG-1`);
+	const title = page.getByRole("textbox", { name: "Title", exact: true });
+	await expect(title).toHaveValue(priorTitle);
+	await expect(syncBadge(page)).toHaveText("Live");
+	await callTool(new URL(page.url()).origin, key, "update_issue", {
+		workspace: slug,
+		key: "ENG-1",
+		title: agentTitle,
+	});
+	await expect(title).toHaveValue(agentTitle);
+
+	const activity = page.getByRole("region", { name: "Activity" });
+	const original = activity
+		.getByRole("listitem")
+		.filter({ hasText: `Triage renamed the issue to “${agentTitle}”` });
+	await original.getByRole("button", { name: "Undo title change", exact: true }).click();
+	const confirmation = page.getByRole("dialog", { name: "Revert title?" });
+	await expect(
+		confirmation.getByText(`Restore the title to “${priorTitle}”.`, { exact: true }),
+	).toBeVisible();
+	await confirmation.getByRole("button", { name: "Revert", exact: true }).click();
+	await expect(title).toHaveValue(priorTitle);
+	await expect(activity.getByText(`reverted the title to “${priorTitle}”`)).toBeVisible();
+	await expect(original.getByText("Reverted", { exact: true })).toBeVisible();
+});
+
 test("activity undo follows confirmed writes to each field", async ({ page }) => {
 	const { slug } = await startWorkspace(page);
 	await createIssue(page, unique("Needs triage"));

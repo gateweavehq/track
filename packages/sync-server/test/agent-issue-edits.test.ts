@@ -1,5 +1,6 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import {
+	type IssueUndoField,
 	MUTATION_ID_RETENTION_MS,
 	type MutationArgs,
 	type MutationInput,
@@ -312,13 +313,148 @@ it("rejects mixed agents and cross-issue targets", async () => {
 	).toMatchObject({ ok: false, reason: "not_found" });
 });
 
-async function target(workspace: Workspace, field: "priority" | "estimate") {
+async function target(workspace: Workspace, field: IssueUndoField) {
 	const activity = (await workspace.snapshot(owner)).activities
 		.filter((row) => row.change.type === field)
 		.at(-1);
 	if (!activity) throw new Error(`No ${field} activity`);
 	return activity;
 }
+
+it("restores a direct agent title edit as a person and keeps the original Activity", async () => {
+	const { workspace, update, ok } = await setup();
+	await workspace.syncMember(human);
+	expect(await update(agent, "rename", { title: "Renamed by Triage" })).toMatchObject({ ok: true });
+	const original = await target(workspace, "title");
+	const written = await stored(workspace, "rename");
+	const stamp = { version: written.issue?.version, clientId: "client-triage" };
+	expect(written.issue?.fieldStamps.title).toEqual(stamp);
+	expect(written.journal[0]?.edit).toEqual({
+		version: stamp.version,
+		title: { before: "Triage me", after: "Renamed by Triage", previousStamp: null },
+	});
+	expect(original).toMatchObject({
+		actorId: agent.id,
+		change: { type: "title", from: "Triage me", to: "Renamed by Triage" },
+		undoVersion: stamp.version,
+		undoUntil: expect.any(Number),
+	});
+	expect(whole((await workspace.snapshot(owner)).issues[0]).undoFieldVersions?.title).toBe(
+		stamp.version,
+	);
+	expect(await workspace.issues({ text: "Renamed", limit: 10 })).toHaveLength(1);
+
+	await ok(human, "undo-title", undo(original.id));
+	const restored = (await stored(workspace, "undo-title")).issue;
+	expect(restored?.title).toBe("Triage me");
+	expect(restored?.fieldStamps.title).toEqual({
+		version: restored?.version,
+		clientId: "client-human",
+	});
+	expect(await workspace.issues({ text: "Renamed", limit: 10 })).toEqual([]);
+	expect(await workspace.issues({ text: "Triage me", limit: 10 })).toHaveLength(1);
+	expect((await workspace.snapshot(owner)).activities).toEqual([
+		original,
+		expect.objectContaining({
+			actorId: human.id,
+			undoOfActivityId: original.id,
+			change: { type: "title", from: "Renamed by Triage", to: "Triage me" },
+		}),
+	]);
+});
+
+it.each([false, true])(
+	"undoes independent fields in a title chain batch (human rewrite: %s)",
+	async (rewrite) => {
+		const { workspace, update, ok } = await setup();
+		await workspace.syncMember(human);
+		expect(await update(agent, "first-title", { title: "First title", estimate: 5 })).toMatchObject(
+			{
+				ok: true,
+			},
+		);
+		const first = await target(workspace, "title");
+		const estimate = await target(workspace, "estimate");
+		const firstStamp = (await stored(workspace, "first-title")).issue?.fieldStamps.title;
+		expect(
+			await update(agent, "second-title", { title: "Second title", priority: 1 }),
+		).toMatchObject({
+			ok: true,
+		});
+		const second = await target(workspace, "title");
+		const priority = await target(workspace, "priority");
+		const written = await stored(workspace, "second-title");
+		const secondIssue = written.issue;
+		if (!secondIssue) throw new Error("Missing issue");
+		expect(written.journal.find((row) => row.mutationId === "second-title")?.edit.title).toEqual({
+			before: "First title",
+			after: "Second title",
+			previousStamp: firstStamp,
+		});
+		if (rewrite) {
+			await ok(human, "human-away", {
+				name: "issue.update",
+				args: { id: ISSUE_ID, baseVersion: secondIssue.version, patch: { title: "Human title" } },
+			});
+			const away = (await stored(workspace, "human-away")).issue;
+			if (!away) throw new Error("Missing issue");
+			await ok(human, "human-back", {
+				name: "issue.update",
+				args: {
+					id: ISSUE_ID,
+					baseVersion: away.version,
+					patch: { title: "Second title" },
+				},
+			});
+		}
+		const beforeUndo = (await stored(workspace, "second-title")).issue;
+		expect(beforeUndo?.title).toBe("Second title");
+		if (rewrite) {
+			expect(beforeUndo?.fieldStamps.title).toEqual({
+				version: beforeUndo?.version,
+				clientId: "client-human",
+			});
+		}
+		await ok(human, "undo-chain", batch(first.id, priority.id, second.id, estimate.id));
+		const issue = (await stored(workspace, "undo-chain")).issue;
+		expect(issue).toMatchObject({
+			title: rewrite ? "Second title" : "Triage me",
+			priority: 3,
+			estimate: null,
+		});
+		const undoStamp = { version: issue?.version, clientId: "client-human" };
+		expect(issue?.fieldStamps).toMatchObject({
+			title: rewrite ? beforeUndo?.fieldStamps.title : undoStamp,
+			priority: undoStamp,
+			estimate: undoStamp,
+		});
+		const history = (await workspace.snapshot(owner)).activities;
+		expect(history).toEqual(expect.arrayContaining([first, second, priority, estimate]));
+		expect(history.find((row) => row.change.type === "undoBatch")).toMatchObject({
+			actorId: human.id,
+			change: {
+				type: "undoBatch",
+				activityIds: rewrite
+					? [priority.id, estimate.id]
+					: [priority.id, estimate.id, second.id, first.id],
+				fields: {
+					title: rewrite ? "stale" : "restored",
+					priority: "restored",
+					estimate: "restored",
+				},
+			},
+		});
+		const inverse = history.find(
+			(row) =>
+				row.actorId === human.id && row.change.type === "title" && row.change.to === "Triage me",
+		);
+		if (rewrite) {
+			expect(inverse).toBeUndefined();
+		} else {
+			expect(inverse?.change).toEqual({ type: "title", from: "Second title", to: "Triage me" });
+		}
+	},
+);
 
 async function setup() {
 	const workspace = freshWorkspace();
@@ -488,13 +624,16 @@ it("keeps no journal for creation, human edits, no-ops, other fields or fully re
 	const { workspace, update } = await setup();
 	expect(await update(owner, "human", { priority: 2 })).toMatchObject({ ok: true });
 	expect(await update(agent, "noop", { estimate: null })).toMatchObject({ ok: true });
-	expect(await update(agent, "title", { title: "New title" })).toMatchObject({ ok: true });
+	expect(await update(agent, "title-noop", { title: "Triage me" })).toMatchObject({ ok: true });
+	expect(await update(agent, "description", { description: "New description" })).toMatchObject({
+		ok: true,
+	});
 	expect(await update(agent, "conflict", { priority: 1 })).toMatchObject({
 		ok: false,
 		reason: "conflict",
 	});
 	expect(await stored(workspace, "conflict")).toMatchObject({
-		issue: { priority: 2, estimate: null, title: "New title" },
+		issue: { priority: 2, estimate: null, title: "Triage me", description: "New description" },
 		applied: undefined,
 		journal: [],
 	});
@@ -770,9 +909,11 @@ it("undoes each direct field independently, preserves history and retries the sa
 		name: "issue.update",
 		args: { id: ISSUE_ID, baseVersion: edit.version, patch: { title: "Keep this rename" } },
 	});
-	expect(whole((await workspace.snapshot(owner)).issues[0]).undoFieldVersions).toEqual(
-		originalIssue.undoFieldVersions,
-	);
+	const renamed = whole((await workspace.snapshot(owner)).issues[0]);
+	expect(renamed.undoFieldVersions).toEqual({
+		...originalIssue.undoFieldVersions,
+		title: renamed.version,
+	});
 	const ack = await watcher.apply(undo(priority.id), "undo-priority");
 	expect(await watcher.apply(undo(priority.id), "undo-priority")).toEqual(ack);
 	expect(await watcher.mutate(undo(priority.id), "try-again")).toMatchObject({
@@ -942,11 +1083,18 @@ it.each(["deadline", "compaction"])("reports an expired target after %s", async 
 
 it("does not offer undo for a mixed patch or retrofit legacy activity with a matching journal", async () => {
 	const { workspace, update } = await setup();
-	expect(await update(agent, "mixed", { estimate: 5, title: "Also renamed" })).toMatchObject({
-		ok: true,
-	});
+	expect(
+		await update(agent, "mixed", {
+			priority: 1,
+			estimate: 5,
+			title: "Also renamed",
+			description: "Outside undo",
+		}),
+	).toMatchObject({ ok: true });
 	const legacy = await target(workspace, "estimate");
+	const legacyTitle = await target(workspace, "title");
 	expect(legacy.undoUntil).toBeUndefined();
+	expect(legacyTitle.undoUntil).toBeUndefined();
 	const before = await stored(workspace, "mixed");
 	expect(before.journal).toHaveLength(1);
 	const migration = migrations.journal.entries.find((entry) => entry.tag === "0045_activity_undo");
@@ -959,9 +1107,13 @@ it("does not offer undo for a mixed patch or retrofit legacy activity with a mat
 		await migrate(db, migrations);
 	});
 	expect(await target(workspace, "estimate")).toEqual(legacy);
+	expect(await target(workspace, "title")).toEqual(legacyTitle);
 	expect(await stored(workspace, "mixed")).toEqual(before);
 	expect(
 		await workspace.mutate(owner, "owner-client", "undo-legacy", undo(legacy.id)),
+	).toMatchObject({ ok: false, reason: "not_found" });
+	expect(
+		await workspace.mutate(owner, "owner-client", "undo-legacy-title", undo(legacyTitle.id)),
 	).toMatchObject({ ok: false, reason: "not_found" });
 });
 

@@ -181,7 +181,7 @@ export interface Issue {
 	/** Workspace version of the last write to this issue. Used as `baseVersion` for updates. */
 	version: number;
 	/** Confirmed field write versions for undo in the live replica. */
-	undoFieldVersions?: { priority?: number; estimate?: number };
+	undoFieldVersions?: Partial<Record<IssueUndoField, number>>;
 	createdAt: number;
 	updatedAt: number;
 	/**
@@ -379,6 +379,19 @@ export function relationOf(
 	}
 }
 
+export const ISSUE_UNDO_FIELDS = ["priority", "estimate", "title"] as const;
+export type IssueUndoField = (typeof ISSUE_UNDO_FIELDS)[number];
+
+export function isIssueUndoField(field: string): field is IssueUndoField {
+	return ISSUE_UNDO_FIELDS.some((candidate) => candidate === field);
+}
+
+export function isIssueUndoChange(
+	change: ActivityChange,
+): change is Extract<ActivityChange, { type: IssueUndoField }> {
+	return isIssueUndoField(change.type);
+}
+
 /**
  * What an activity entry records. Members and labels are referenced by id. Creation is not an
  * entry: an issue's `creatorId` and `createdAt` already say it.
@@ -387,10 +400,7 @@ export type ActivityChange =
 	| {
 			type: "undoBatch";
 			activityIds: string[];
-			fields: {
-				priority?: "restored" | "unchanged" | "expired" | "stale";
-				estimate?: "restored" | "unchanged" | "expired" | "stale";
-			};
+			fields: Partial<Record<IssueUndoField, "restored" | "unchanged" | "expired" | "stale">>;
 	  }
 	| { type: "signal"; from: SignalState; to: SignalState }
 	| { type: "title"; from: string; to: string }

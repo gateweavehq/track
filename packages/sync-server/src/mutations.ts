@@ -4,7 +4,11 @@ import {
 	cutText,
 	displayToStore,
 	GITHUB_ACTOR_ID,
+	ISSUE_UNDO_FIELDS,
+	type IssueUndoField,
 	isAdminRole,
+	isIssueUndoChange,
+	isIssueUndoField,
 	MAX_COMMENT_BODY_LENGTH,
 	MAX_LABELS_PER_ISSUE,
 	MAX_REQUESTER_QUOTE_LENGTH,
@@ -152,9 +156,7 @@ export function applyMutation(
 		case "issue.update": {
 			if (
 				actor.member.role === "agent" &&
-				Object.keys(mutation.args.patch).every(
-					(field) => field === "priority" || field === "estimate",
-				)
+				Object.keys(mutation.args.patch).every(isIssueUndoField)
 			) {
 				candidates = [];
 			}
@@ -183,7 +185,14 @@ export function applyMutation(
 						previousStamp: before.fieldStamps.estimate ?? null,
 					};
 				}
-				if (edit.priority || edit.estimate) {
+				if (before.title !== after.title) {
+					edit.title = {
+						before: before.title,
+						after: after.title,
+						previousStamp: before.fieldStamps.title ?? null,
+					};
+				}
+				if (ISSUE_UNDO_FIELDS.some((field) => edit[field])) {
 					agentIssueEdit = {
 						mutationId,
 						agentMemberId: actor.member.userId,
@@ -632,9 +641,7 @@ function updateIssue(
 			change,
 			proposedBy,
 			null,
-			issue.archivedAt === null && (change.type === "priority" || change.type === "estimate")
-				? history
-				: undefined,
+			issue.archivedAt === null && isIssueUndoChange(change) ? history : undefined,
 		);
 	}
 	if (restored) {
@@ -666,7 +673,7 @@ function undoActivity(
 	if (!activity || !directUndo(activity)) {
 		throw new MutationRejected("not_found", "This activity cannot be undone");
 	}
-	const field = activity.change.type as UndoField;
+	const field = activity.change.type;
 	const journal = undoJournal(db, issue.id, activity);
 	if (!journal || undoExpired(activity, journal, changes.now)) {
 		throw new MutationRejected("invalid", "The time to undo this edit has expired");
@@ -677,27 +684,19 @@ function undoActivity(
 	if (!undoStampMatches(issue, field, journal.edit.version, journal.clientId)) {
 		throw new MutationRejected("conflict", `The ${field} changed after this edit`);
 	}
-	const patch =
-		field === "priority"
-			? { priority: before as schema.IssueRow["priority"] }
-			: { estimate: before as number | null };
+	const patch = { [field]: before };
 	updateIssue(db, changes, actor, { id: issue.id, baseVersion: issue.version, patch }, null, {
 		undoOfActivityId: activity.id,
 	});
 }
 
-type UndoField = "priority" | "estimate";
-type UndoOutcome = "restored" | "unchanged" | "expired" | "stale";
-
-function directUndo(activity: schema.ActivityRow): activity is schema.ActivityRow & {
-	change: Extract<ActivityChange, { type: UndoField }>;
+type DirectUndoActivity = schema.ActivityRow & {
+	change: Extract<ActivityChange, { type: IssueUndoField }>;
 	undo: Extract<schema.ActivityUndo, { mutationId: string }>;
-} {
-	return (
-		!!activity.undo &&
-		"mutationId" in activity.undo &&
-		(activity.change.type === "priority" || activity.change.type === "estimate")
-	);
+};
+
+function directUndo(activity: schema.ActivityRow): activity is DirectUndoActivity {
+	return !!activity.undo && "mutationId" in activity.undo && isIssueUndoChange(activity.change);
 }
 
 function undoJournal(
@@ -738,7 +737,7 @@ function undoExpired(
 
 function undoStampMatches(
 	issue: schema.IssueRow,
-	field: UndoField,
+	field: IssueUndoField,
 	version: number,
 	clientId: string,
 ): boolean {
@@ -760,10 +759,7 @@ function undoBatch(
 			"Restore the issue from the archive before undoing an edit",
 		);
 	const selected: {
-		activity: schema.ActivityRow & {
-			change: Extract<ActivityChange, { type: UndoField }>;
-			undo: Extract<schema.ActivityUndo, { mutationId: string }>;
-		};
+		activity: DirectUndoActivity;
 		journal: NonNullable<ReturnType<typeof undoJournal>> | undefined;
 	}[] = [];
 	let agentId: string | undefined;
@@ -780,10 +776,10 @@ function undoBatch(
 		agentId = activity.actorId;
 		selected.push({ activity, journal: undoJournal(db, issue.id, activity) });
 	}
-	const fields: { priority?: UndoOutcome; estimate?: UndoOutcome } = {};
+	const fields: Extract<ActivityChange, { type: "undoBatch" }>["fields"] = {};
 	const restoredIds: string[] = [];
-	const patch: MutationArgs<"issue.update">["patch"] = {};
-	for (const field of ["priority", "estimate"] as const) {
+	let patch: IssuePatch = {};
+	for (const field of ISSUE_UNDO_FIELDS) {
 		const rows = selected.filter(({ activity }) => activity.change.type === field);
 		if (!rows.length) continue;
 		if (
@@ -827,15 +823,13 @@ function undoBatch(
 			fields[field] = "unchanged";
 			continue;
 		}
-		if (field === "priority") patch.priority = before as schema.IssueRow["priority"];
-		else patch.estimate = before as number | null;
+		patch = { ...patch, [field]: before };
 		fields[field] = "restored";
 		restoredIds.push(...rows.map(({ activity }) => activity.id));
 	}
 	if (!restoredIds.length) {
-		const undoFields = ["priority", "estimate"] as const;
-		const expired = undoFields.filter((field) => fields[field] === "expired");
-		const stale = undoFields.filter((field) => fields[field] === "stale");
+		const expired = ISSUE_UNDO_FIELDS.filter((field) => fields[field] === "expired");
+		const stale = ISSUE_UNDO_FIELDS.filter((field) => fields[field] === "stale");
 		const messages: string[] = [];
 		if (expired.length)
 			messages.push(`The time to undo the ${expired.join(" and ")} edits has expired`);
