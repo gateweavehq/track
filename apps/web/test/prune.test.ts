@@ -136,6 +136,33 @@ describe("the daily cron", () => {
 		expect(await has("external_mcp_audit", "live-external-audit")).toBe(true);
 	});
 
+	it("closes external MCP audit rows stuck in started, and leaves fresh ones running", async () => {
+		const insert = (rowId: string, outcome: string, createdAt: number) =>
+			track.db
+				.prepare(
+					"INSERT INTO external_mcp_audit (id, user_id, client_id, consent_id, workspace_slug, tool, input_hash, outcome, created_at, finished_at) VALUES (?1, 'someone', 'an-app', 'a-consent', 'prunable', 'search_issues', ?1, ?3, ?2, NULL)",
+				)
+				.bind(rowId, createdAt, outcome);
+		const now = Date.now();
+		await track.db.batch([
+			insert("stuck-external-audit", "started", now - 10 * 60 * 1000),
+			insert("running-external-audit", "started", now - 60 * 1000),
+		]);
+		await track.runScheduled();
+		const stuck = await track.db
+			.prepare("SELECT outcome, finished_at FROM external_mcp_audit WHERE id = ?")
+			.bind("stuck-external-audit")
+			.first<{ outcome: string; finished_at: number | null }>();
+		expect(stuck?.outcome).toBe("error");
+		expect(stuck?.finished_at).not.toBeNull();
+		const running = await track.db
+			.prepare("SELECT outcome, finished_at FROM external_mcp_audit WHERE id = ?")
+			.bind("running-external-audit")
+			.first<{ outcome: string; finished_at: number | null }>();
+		expect(running?.outcome).toBe("started");
+		expect(running?.finished_at).toBeNull();
+	});
+
 	it("leaves a person and their workspace alone", async () => {
 		await track.runScheduled();
 		expect(await has("user", "someone")).toBe(true);

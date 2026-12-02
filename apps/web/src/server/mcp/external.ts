@@ -123,10 +123,14 @@ function protectExternal(resource: string) {
 					challengeScopes: [EXTERNAL_MCP_SCOPE, "offline_access"],
 					jwks: () => getAuth().api.getJwks(),
 					dpopReplayStore: createDpopReplayStore(internalAdapter),
-					stillGranted: ({ sub, consent_id: consentId }) =>
-						typeof sub === "string" && typeof consentId === "string"
-							? hasConsent(db, sub, consentId, EXTERNAL_MCP_SCOPE)
-							: Promise.resolve(false),
+					stillGranted: async ({ sub, consent_id: consentId }) => {
+						if (typeof sub !== "string" || typeof consentId !== "string") return false;
+						if (!(await hasConsent(db, sub, consentId, EXTERNAL_MCP_SCOPE))) return false;
+						// A removed member's token dies here with a 401, so their client stops instead
+						// of retrying into refusals forever.
+						const pinned = await pinnedWorkspace(sub, consentId);
+						return pinned !== null && (await isWorkspaceMember(sub, pinned.workspaceId));
+					},
 				},
 				serve,
 			);
@@ -261,17 +265,34 @@ async function startAudit(input: ExternalAuditInput): Promise<string> {
 }
 
 async function finishAudit(id: string, outcome: AuditOutcome): Promise<void> {
+	// Only a row still in flight may finish: a terminal write never overwrites one that landed
+	// first, and never touches another call's row.
 	await db
 		.update(schema.externalMcpAudit)
 		.set({ outcome, finishedAt: Date.now() })
-		.where(eq(schema.externalMcpAudit.id, id))
+		.where(and(eq(schema.externalMcpAudit.id, id), eq(schema.externalMcpAudit.outcome, "started")))
 		.run();
 }
 
-/** A call refused before dispatch still shows the same started-to-outcome lifecycle. */
+/** A call refused before dispatch is audited in one row and one write: a crash between two
+ * writes would otherwise leave a refusal looking dispatched. */
 async function recordRefusedAudit(input: ExternalAuditInput): Promise<void> {
-	const id = await startAudit(input);
-	await finishAudit(id, "refused");
+	const now = Date.now();
+	await db
+		.insert(schema.externalMcpAudit)
+		.values({
+			id: uuidv7(),
+			userId: input.userId,
+			clientId: input.clientId,
+			consentId: input.consentId,
+			workspaceSlug: input.workspaceSlug,
+			tool: input.tool,
+			inputHash: await sha256(stableJson(input.input)),
+			outcome: "refused",
+			createdAt: now,
+			finishedAt: now,
+		})
+		.run();
 }
 
 /** The façade's narrower read surface: no workspace directory, and member emails pseudonymized. */
@@ -359,14 +380,17 @@ async function observeExternalTool(
 	}
 
 	const auditId = await startAudit(auditInput);
+	let result: CallToolResult;
 	try {
-		const result = await call();
-		await finishAudit(auditId, result.isError ? "error" : "success");
-		return result;
+		result = await call();
 	} catch (error) {
 		await finishAudit(auditId, "error");
 		throw error;
 	}
+	// Outside the tool call's try: if this write throws after D1 saved it, no catch may turn
+	// the saved success into an error.
+	await finishAudit(auditId, result.isError ? "error" : "success");
+	return result;
 }
 
 function workspaceOf(input: unknown): string | null {
