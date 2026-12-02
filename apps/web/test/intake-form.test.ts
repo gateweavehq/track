@@ -279,27 +279,36 @@ describe("request form", () => {
 		}
 	});
 
-	it("refuses to answer in production on any published Turnstile test key", async () => {
-		const testKeys: Record<string, string>[] = [
-			{ TURNSTILE_SECRET_KEY: turnstileTestKeys.alwaysPass.secretKey },
-			{ TURNSTILE_SECRET_KEY: turnstileTestKeys.alwaysFail.secretKey },
+	it.each([
+		["always-pass secret", { TURNSTILE_SECRET_KEY: turnstileTestKeys.alwaysPass.secretKey }],
+		["always-fail secret", { TURNSTILE_SECRET_KEY: turnstileTestKeys.alwaysFail.secretKey }],
+		[
+			"timeout-or-duplicate secret",
 			{ TURNSTILE_SECRET_KEY: turnstileTestKeys.timeoutOrDuplicate.secretKey },
-			{ TURNSTILE_SITE_KEY: turnstileTestKeys.interactive.siteKey },
+		],
+		["interactive site", { TURNSTILE_SITE_KEY: turnstileTestKeys.interactive.siteKey }],
+		[
+			"invisible always-pass site",
 			{ TURNSTILE_SITE_KEY: turnstileTestKeys.invisibleAlwaysPass.siteKey },
+		],
+		[
+			"invisible always-fail site",
 			{ TURNSTILE_SITE_KEY: turnstileTestKeys.invisibleAlwaysFail.siteKey },
+		],
+		[
+			"invisible always-pass site key as secret",
 			{ TURNSTILE_SECRET_KEY: turnstileTestKeys.invisibleAlwaysPass.siteKey },
-		];
-		for (const vars of testKeys) {
-			const production = await startTrack(origin, {
-				vars: { GATEWEAVE_ENVIRONMENT: "cloud", ...vars },
-			});
-			try {
-				const response = await production.fetch(`${origin}/login`);
-				expect(response.status).toBeGreaterThanOrEqual(500);
-				await response.text();
-			} finally {
-				await production.dispose();
-			}
+		],
+	])("refuses to answer in production on published Turnstile %s test key", async (_name, vars) => {
+		const production = await startTrack(origin, {
+			vars: { GATEWEAVE_ENVIRONMENT: "cloud", ...vars },
+		});
+		try {
+			const response = await production.fetch(`${origin}/login`);
+			expect(response.status).toBeGreaterThanOrEqual(500);
+			await response.text();
+		} finally {
+			await production.dispose();
 		}
 	});
 
