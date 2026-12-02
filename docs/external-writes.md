@@ -60,7 +60,7 @@ mutation API. The first and only initial class is `track.create_issue`.
 | `team`        | One existing team key in the approved workspace                                            |
 | `title`       | Unicode text, 1-300 characters, no control characters other than tab and newline           |
 | `description` | Markdown text, at most 20,000 characters, no control characters other than tab and newline |
-| `priority`    | Optional; one of Track's existing priority names, defaulting to `none`                      |
+| `priority`    | Optional; one of Track's existing priority names, defaulting to `none`                     |
 | `labels`      | Optional; at most 10 existing label names, duplicates removed in first-seen order          |
 | `intake`      | Optional boolean, materialized as `false` when omitted                                     |
 
