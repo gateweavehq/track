@@ -28,7 +28,7 @@
 		"@cloudflare/vitest-plugin": "catalog:",
 		"@gateweave/track-sync-server": "workspace:*",
 		"@testing-library/react": "catalog:",
-		"@types/react": "19.3.0",
+		"@types/react": "19.3.3",
 		"@types/react-dom": "19.3.0",
 		"fake-indexeddb": "6.2.8",
 		"happy-dom": "catalog:",
