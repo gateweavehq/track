@@ -44,7 +44,9 @@ export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
 }
 
 function keyBytes(text: string | undefined, name: string): Uint8Array<ArrayBuffer> | null {
-	if (!text) return null;
+	// Only an absent setting keeps sealing optional: a setting present but empty is as invalid
+	// as one that does not decode, so a mistake never passes for a deployment without keys.
+	if (text === undefined) return null;
 	let bytes: Uint8Array<ArrayBuffer>;
 	try {
 		bytes = fromBase64(text);
@@ -64,8 +66,9 @@ function keyBytes(text: string | undefined, name: string): Uint8Array<ArrayBuffe
 }
 
 function keyOf(text: string | undefined, name: string): Promise<SecretsKey> | null {
+	if (text === undefined) return null;
 	const bytes = keyBytes(text, name);
-	if (!text || !bytes) return null;
+	if (!bytes) return null;
 	let key = made.get(text);
 	if (!key) {
 		key = (async () => {
@@ -137,7 +140,17 @@ export async function webhookSealer(
 ): Promise<WebhookSealer | null> {
 	const keys = await keysOf(settings);
 	const current = keys.current;
-	if (!current) return null;
+	if (!current) {
+		// A previous key on its own is a rotation half done: deliveries under it could open,
+		// yet nothing new can seal, and silence would hide the mistake. Refuse it loudly.
+		if (settings.SECRETS_KEY_PREVIOUS !== undefined) {
+			throw new SecretsKeyError(
+				"SECRETS_KEY_PREVIOUS",
+				"SECRETS_KEY_PREVIOUS is set while SECRETS_KEY is unset",
+			);
+		}
+		return null;
+	}
 	if (!scope) throw new Error("Webhook secrets need a named workspace");
 	return {
 		currentId: current.id,
