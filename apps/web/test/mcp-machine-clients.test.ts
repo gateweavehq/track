@@ -159,7 +159,7 @@ describe("ID machine clients on MCP", () => {
 		expect(write.status).toBe(403);
 		expect(await write.text()).toContain("track:read");
 
-		const oversized = await track.fetch(`${origin}/mcp`, {
+		const oversized = await track.fetchLarge(`${origin}/mcp`, {
 			method: "POST",
 			headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
 			body: JSON.stringify({ note: "x".repeat(1024 * 1024) }),
