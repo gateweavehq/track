@@ -182,7 +182,7 @@ const authorizationCodeValue = z.object({
  * Repeats the audience rule before Better Auth consumes or rotates a grant. The access-token
  * claims extension is a second fence, but it never runs for a legacy grant with no audience.
  */
-async function refuseExternalGrantOutsideResource(
+async function refuseInvalidExternalGrant(
 	db: Database,
 	body: Record<string, unknown> | undefined,
 	externalResource: string | undefined,
@@ -191,6 +191,8 @@ async function refuseExternalGrantOutsideResource(
 	if (body.grant_type === "refresh_token" && typeof body.refresh_token === "string") {
 		const stored = await db
 			.select({
+				userId: schema.oauthRefreshToken.userId,
+				referenceId: schema.oauthRefreshToken.referenceId,
 				scopes: schema.oauthRefreshToken.scopes,
 				resources: schema.oauthRefreshToken.resources,
 			})
@@ -204,6 +206,28 @@ async function refuseExternalGrantOutsideResource(
 			optionalResourceList(body.resource) ?? storedResourceList(stored.resources) ?? [],
 			externalResource,
 		);
+		if (
+			storedScopes.includes(EXTERNAL_MCP_SCOPE) &&
+			typeof stored.referenceId === "string" &&
+			stored.referenceId
+		) {
+			const membership = await db
+				.select({ id: schema.member.id })
+				.from(schema.member)
+				.where(
+					and(
+						eq(schema.member.organizationId, stored.referenceId),
+						eq(schema.member.userId, stored.userId),
+					),
+				)
+				.get();
+			if (!membership) {
+				throw new APIError("BAD_REQUEST", {
+					error: "invalid_grant",
+					error_description: "external workspace access is no longer granted",
+				});
+			}
+		}
 		return;
 	}
 	if (body.grant_type !== "authorization_code" || typeof body.code !== "string") return;
@@ -426,7 +450,7 @@ export function createAuth(config: AuthConfig) {
 					if (replaced) replacedBy.set(ctx.request, replaced);
 				}
 				if (ctx.path === "/oauth2/token") {
-					await refuseExternalGrantOutsideResource(
+					await refuseInvalidExternalGrant(
 						config.db,
 						ctx.body as Record<string, unknown> | undefined,
 						config.externalMcpResource,

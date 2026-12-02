@@ -112,7 +112,11 @@ The external contract is deliberately small:
   canonical input, outcome and timestamps. It does not store the input or result payloads. Hidden
   tool names are audited before the MCP server rejects them, after the quota check. Refusal audits
   are limited to one per refusal kind per client, person and workspace a minute; repeated refusals
-  only consume the caller's request allowance. Bodies over 1 MiB are refused, and audit rows are deleted after thirty days.
+  only consume the caller's request allowance. Bodies over 1 MiB are refused; the daily prune
+  closes a row still `started` after five minutes as an error, and audit rows are deleted after
+  thirty days.
+- Membership in the pinned workspace is checked again before dispatch; after a person is removed,
+  calls are answered with `401` and refreshing the grant fails.
 - Taking the OAuth grant back deletes the consent and tokens, and the next external call is
   challenged as invalid even before the JWT would expire.
 

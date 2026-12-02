@@ -772,7 +772,8 @@ requires the narrower `track:external-read` scope. Better Auth's post-login step
 to `/oauth/workspace`; the chosen workspace id becomes the consent's reference id, so the consent,
 the access token claim and every refresh of it stay tied to that one workspace. The façade looks
 the reference up for the exact `consent_id` in the token and uses the same workspace pinning as an
-agent key. Membership is still checked on every call, so leaving the workspace ends access.
+agent key. Membership is still checked on every call; after a removal the grant check answers
+`401`, and the token endpoint refuses the refresh as invalid.
 
 An authorization request that omits `scope` receives the operator scope set, never the union a
 client stored while registering for both resources. The external resource's allowed scopes omit
@@ -787,8 +788,9 @@ their own schemas and pagination caps. A wrapping WorkspaceAccess pseudonymizes 
 addresses before the shared read tools format them. Each accepted call is pre-written to D1's
 `external_mcp_audit` table and then marked success, error or refused; the row carries actor,
 client, consent, the verified pinned workspace, a fixed tool category, canonical-input hash,
-outcome and timestamps, never payloads. Unregistered tools are only the fixed `hidden-tool`
-category, even when their requested input names another workspace. The durable rate limiter
+outcome and timestamps, never payloads. The daily prune closes a row still `started` after five
+minutes as an error before the thirty-day deletion. Unregistered tools are only the fixed
+`hidden-tool` category, even when their requested input names another workspace. The durable rate limiter
 applies per-client/person and per-client/workspace quotas. OAuth client,
 grant, key and sync internals remain authoritative in their existing tables; the façade adds no
 second source of truth.
