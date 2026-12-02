@@ -11,7 +11,7 @@ import {
 
 const syncUrl = inject("syncUrl");
 
-export type User = "alice" | "bob" | "mallory";
+export type User = "alice" | "bob" | "mallory" | "triage";
 
 /**
  * Wraps a user's real transport so a test can cut and restore their network. Sockets are dropped

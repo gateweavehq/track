@@ -5,6 +5,7 @@ export { WorkspaceDO } from "@gateweave/track-sync-server";
 const MEMBERS: Record<string, MemberProfile> = {
 	alice: { id: "alice", name: "Alice", email: "alice@example.com", image: null, role: "owner" },
 	bob: { id: "bob", name: "Bob", email: "bob@example.com", image: null, role: "member" },
+	triage: { id: "triage", name: "Triage", email: "triage@example.com", image: null, role: "agent" },
 };
 
 /** Users removed from a workspace, as `workspace/user`. Memory is enough for one test run. */

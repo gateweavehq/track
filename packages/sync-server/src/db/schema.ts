@@ -219,6 +219,8 @@ export const comments = sqliteTable(
 	(table) => [index("comments_issue_idx").on(table.issueId)],
 );
 
+export type ActivityUndo = { mutationId: string; until: number } | { undoOfActivityId: string };
+
 /**
  * Issue history. Entries are written by issue mutations, rewritten when a later change merges
  * into them, and deleted when a change undoes them. Insertion order (rowid) finds the latest.
@@ -234,6 +236,7 @@ export const activities = sqliteTable(
 		change: text("change", { mode: "json" }).$type<ActivityChange>().notNull(),
 		proposedBy: text("proposed_by"),
 		source: text("source", { mode: "json" }).$type<ActivitySource>(),
+		undo: text("undo", { mode: "json" }).$type<ActivityUndo>(),
 		createdAt: integer("created_at").notNull(),
 		updatedAt: integer("updated_at").notNull(),
 	},

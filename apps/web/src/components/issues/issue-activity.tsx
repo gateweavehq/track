@@ -9,7 +9,7 @@ import type {
 	WorkflowStatus,
 } from "@gateweave/track-protocol";
 import { uuidv7 } from "@gateweave/track-sync-client";
-import { useSyncClient } from "@gateweave/track-sync-client/react";
+import { useSyncClient, useSyncStatus } from "@gateweave/track-sync-client/react";
 import {
 	Archive,
 	ArchiveRestore,
@@ -30,7 +30,7 @@ import {
 	Tag,
 	UserRound,
 } from "lucide-react";
-import { type ReactNode, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Markdown } from "#/components/markdown";
 import { MemberAvatar } from "#/components/members/member-avatar";
 import { useMentions } from "#/components/mention-menu";
@@ -126,6 +126,12 @@ function ActivitySection({
 	readOnly?: boolean;
 }) {
 	const entries = useMemo(() => timeline(issue, activity, comments), [issue, activity, comments]);
+	const role = useMyRole();
+	const canUndo = !readOnly && issue.archivedAt === null && role !== "agent";
+	const reverted = useMemo(
+		() => new Set(activity.map((entry) => entry.undoOfActivityId)),
+		[activity],
+	);
 
 	return (
 		<section aria-labelledby="activity-heading" className="space-y-4 border-t pt-6">
@@ -144,8 +150,17 @@ function ActivitySection({
 								change={entry.kind === "created" ? null : entry.activity.change}
 								proposedBy={entry.kind === "created" ? null : entry.activity.proposedBy}
 								source={entry.kind === "created" ? null : entry.activity.source}
+								reversal={entry.kind === "activity" && !!entry.activity.undoOfActivityId}
 								at={entry.at}
-							/>
+							>
+								{canUndo && entry.kind === "activity" && entry.activity.undoUntil !== undefined && (
+									<UndoActivityAction
+										activity={entry.activity}
+										until={entry.activity.undoUntil}
+										reverted={reverted.has(entry.key)}
+									/>
+								)}
+							</HistoryItem>
 						)}
 					</li>
 				))}
@@ -162,7 +177,9 @@ function HistoryItem({
 	change,
 	proposedBy,
 	source,
+	reversal,
 	at,
+	children,
 }: {
 	/** The issue's team, whose statuses the entry names. */
 	teamId: string;
@@ -172,7 +189,9 @@ function HistoryItem({
 	proposedBy: string | null;
 	/** The pull request or commit on GitHub that made the change. */
 	source: ActivitySource | null;
+	reversal: boolean;
 	at: number;
+	children?: ReactNode;
 }) {
 	const members = useMembersById();
 	const rules = useRulesById();
@@ -208,7 +227,12 @@ function HistoryItem({
 		<div className="flex items-start gap-2 px-1 text-xs text-muted-foreground">
 			<span className="flex size-5 shrink-0 items-center justify-center">{icon}</span>
 			<p className="min-w-0 flex-1 leading-5">
-				<span className="font-medium text-foreground">{name(actorId)}</span> {text}
+				<span className="font-medium text-foreground">{name(actorId)}</span>{" "}
+				{reversal && change?.type === "priority"
+					? `reverted the priority to ${PRIORITY_META[change.to].label}`
+					: reversal && change?.type === "estimate"
+						? `reverted the estimate to ${estimateValue(change.to)}`
+						: text}
 				{proposedBy && <>, as {name(proposedBy)} proposed</>}
 				{source && (
 					<>
@@ -229,7 +253,76 @@ function HistoryItem({
 					{formatRelative(at)}
 				</time>
 			</p>
+			{children}
 		</div>
+	);
+}
+
+function estimateValue(value: number | null): string {
+	return value === null ? "No estimate" : estimateLabel(value);
+}
+
+function UndoActivityAction({
+	activity,
+	until,
+	reverted,
+}: {
+	activity: Activity;
+	until: number;
+	reverted: boolean;
+}) {
+	const { id, issueId, change } = activity;
+	const client = useSyncClient();
+	useSyncStatus();
+	const pending = client
+		.getPending()
+		.some(({ mutation }) => mutation.name === "activity.undo" && mutation.args.activityId === id);
+	const [confirming, setConfirming] = useState(false);
+	const [expired, setExpired] = useState(() => Date.now() >= until);
+	useEffect(() => {
+		if (reverted || expired) return;
+		const delay = () => Math.max(0, Math.min(until - Date.now(), 2_147_483_647));
+		function checkDeadline() {
+			if (Date.now() >= until) setExpired(true);
+			else timer = setTimeout(checkDeadline, delay());
+		}
+		let timer = setTimeout(checkDeadline, delay());
+		return () => clearTimeout(timer);
+	}, [expired, reverted, until]);
+
+	if (change.type !== "priority" && change.type !== "estimate") return null;
+	if (reverted) return <span className="leading-5">Reverted</span>;
+	if (pending) return <span className="leading-5">Revert queued</span>;
+	if (expired) return <span className="leading-5">Undo expired</span>;
+
+	const field = change.type;
+	const value =
+		field === "priority" ? PRIORITY_META[change.from].label : estimateValue(change.from);
+	return (
+		<>
+			<Button
+				size="sm"
+				variant="ghost"
+				className="h-5 px-2 text-xs"
+				aria-label={`Undo ${field} change`}
+				onClick={() => setConfirming(true)}
+			>
+				Undo
+			</Button>
+			{confirming && (
+				<ConfirmDialog
+					title={`Revert ${field}?`}
+					confirmLabel="Revert"
+					onClose={() => setConfirming(false)}
+					onConfirm={() => {
+						send(client, { name: "activity.undo", args: { activityId: id, issueId } });
+						setConfirming(false);
+					}}
+				>
+					{`Restore the ${field} to ${value}.`}
+				</ConfirmDialog>
+			)}
+		</>
 	);
 }
 

@@ -70,7 +70,11 @@ export const toCycle = (cycle: schema.CycleRow): Cycle => cycle;
 
 export const toComment = ({ deletedAt: _, ...comment }: schema.CommentRow): Comment => comment;
 
-export const toActivity = (activity: schema.ActivityRow): Activity => activity;
+export function toActivity({ undo, ...activity }: schema.ActivityRow): Activity {
+	if (undo === null) return activity;
+	if ("until" in undo) return { ...activity, undoUntil: undo.until };
+	return { ...activity, undoOfActivityId: undo.undoOfActivityId };
+}
 
 export const toProposal = ({
 	status: _,

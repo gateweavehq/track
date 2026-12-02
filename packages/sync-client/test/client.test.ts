@@ -122,6 +122,59 @@ describe("connecting", () => {
 });
 
 describe("mutations", () => {
+	it("replays an offline activity undo before the next edit, using the persisted mutation IDs", async () => {
+		const ws = setup();
+		const alice = await ws.live("alice");
+		const agent = await ws.live("triage");
+		const team = make.team();
+		const title = "An issue to triage";
+		await alice.mutate(team);
+		await alice.mutate(make.issue(team.args.id, title));
+		await waitForConvergence(alice, agent);
+		await agent.mutate(make.update(issueBy(agent, title), { priority: 2 }));
+		await waitForConvergence(alice, agent);
+
+		const network = ws.network("bob");
+		const key = `activity-undo-${ws.id}`;
+		const bob = await ws.live("bob", { network, persistence: openIdbPersistence(key) });
+		const activity = [...bob.getState().activities.values()].find((row) => row.undoUntil);
+		if (!activity) throw new Error("Missing undo target in the snapshot");
+		const issue = issueBy(bob, title);
+		network.offline();
+		await waitFor(() => bob.getStatus().connection === "offline");
+		void bob.mutate({
+			name: "activity.undo",
+			args: { issueId: issue.id, activityId: activity.id },
+		});
+		expect(issueBy(bob, title).priority).toBe(2);
+		void bob.mutate(make.update(issue, { priority: 1 }));
+		const pending = bob.getPending();
+		expect(pending).toHaveLength(2);
+		await bob.close();
+
+		const onReject = vi.fn();
+		const reopened = ws.client("bob", { network, persistence: openIdbPersistence(key), onReject });
+		await waitFor(() => reopened.getStatus().loaded);
+		expect(reopened.getPending()).toEqual(pending);
+		network.online();
+		await waitForLive(reopened);
+		await waitForConvergence(alice, reopened);
+		expect(onReject).not.toHaveBeenCalled();
+		expect(issueBy(alice, title).priority).toBe(1);
+		expect([...alice.getState().activities.values()]).toEqual([
+			activity,
+			expect.objectContaining({
+				actorId: "bob",
+				undoOfActivityId: activity.id,
+				change: { type: "priority", from: 2, to: 0 },
+			}),
+			expect.objectContaining({
+				actorId: "bob",
+				change: { type: "priority", from: 0, to: 1 },
+			}),
+		]);
+	});
+
 	it("applies optimistically, then confirms", async () => {
 		const ws = setup();
 		const alice = await ws.live("alice");

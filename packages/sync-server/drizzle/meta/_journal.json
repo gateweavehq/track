@@ -316,6 +316,13 @@
       "when": 1796226055276,
       "tag": "0044_agent_issue_edits",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1796229760236,
+      "tag": "0045_activity_undo",
+      "breakpoints": true
     }
   ]
 }

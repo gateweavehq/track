@@ -418,6 +418,10 @@ export interface Activity {
 	proposedBy: string | null;
 	/** The pull request or commit behind a change GitHub made. */
 	source: ActivitySource | null;
+	/** The deadline for asking the server to undo this direct agent edit. */
+	undoUntil?: number;
+	/** The original activity this entry reverts. */
+	undoOfActivityId?: string;
 	createdAt: number;
 	updatedAt: number;
 }

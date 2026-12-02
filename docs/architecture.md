@@ -1950,6 +1950,14 @@ removed. To keep the history readable:
 - The creation itself is not stored. The UI shows it from the issue's `creatorId` and
   `createdAt`, so issues older than activity still start their history correctly.
 
+A person can confirm undoing one priority or estimate entry from a direct agent patch limited
+to those fields. The original transaction offers undo only when it commits no rule or proposal
+effects and queues no outbound delivery. The outbox sends the activity and issue IDs. The
+workspace looks up the original value in its private journal and checks the current field's
+exact write stamp. The undo expires after 30 days and applies only to live, unarchived issues.
+The reversal follows the ordinary issue update path under the person's name. Both entries stay
+distinct in the history, and the replica waits for the server's result.
+
 Deleting an issue sends delete ops for its comments, activity and proposals ahead of the issue's
 own, so clients drop them together. Deleting a label records nothing, and entries about it read
 as "a deleted label".

@@ -7,11 +7,12 @@ import {
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import migrations from "../drizzle/migrations";
-import type { MemberProfile } from "../src";
+import { type MemberProfile, moveWorkspace } from "../src";
 import * as schema from "../src/db/schema";
-import { freshWorkspace, type Workspace } from "./client";
+import { DELIVERY_RETENTION_MS } from "../src/webhooks";
+import { freshWorkspace, TestClient, type Workspace, whole } from "./client";
 
 const owner: MemberProfile = {
 	id: "owner",
@@ -28,6 +29,19 @@ const agent: MemberProfile = {
 	role: "agent",
 };
 const ISSUE_ID = "issue-1";
+const human: MemberProfile = { ...owner, id: "human", role: "member" };
+
+function undo(activityId: string, issueId = ISSUE_ID) {
+	return { name: "activity.undo", args: { activityId, issueId } } satisfies MutationInput;
+}
+
+async function target(workspace: Workspace, field: "priority" | "estimate") {
+	const activity = (await workspace.snapshot(owner)).activities
+		.filter((row) => row.change.type === field)
+		.at(-1);
+	if (!activity) throw new Error(`No ${field} activity`);
+	return activity;
+}
 
 async function setup() {
 	const workspace = freshWorkspace();
@@ -120,6 +134,7 @@ it("records only the estimate when the priority conflicts", async () => {
 	const { workspace, update } = await setup();
 	expect(await update(owner, "human", { priority: 2 })).toMatchObject({ ok: true });
 	expect(await update(agent, "partial", { priority: 1, estimate: 5 })).toMatchObject({ ok: true });
+	expect((await target(workspace, "estimate")).undoUntil).toEqual(expect.any(Number));
 	const written = await stored(workspace, "partial");
 	expect(written.issue).toMatchObject({ priority: 2, estimate: 5 });
 	expect(written.journal).toEqual([
@@ -142,6 +157,11 @@ it("records only the estimate when priority becomes a proposal", async () => {
 		ok: true,
 		proposed: [{ change: { type: "priority", to: 1 } }],
 	});
+	const estimate = await target(workspace, "estimate");
+	expect(estimate.undoUntil).toBeUndefined();
+	expect(
+		await workspace.mutate(owner, "owner-client", "undo-proposed", undo(estimate.id)),
+	).toMatchObject({ ok: false, reason: "not_found" });
 	const [proposal] = await workspace.proposals(ISSUE_ID);
 	if (!proposal) throw new Error("Missing priority proposal");
 	const written = await stored(workspace, "partial");
@@ -174,6 +194,9 @@ it("keeps the original write when a rule edits the same field", async () => {
 		},
 	});
 	expect(await update(agent, "edit", { priority: 1, estimate: 5 })).toMatchObject({ ok: true });
+	const history = (await workspace.snapshot(owner)).activities;
+	expect(history.filter(({ change }) => change.type === "priority")).toHaveLength(2);
+	expect(history.every(({ undoUntil }) => undoUntil === undefined)).toBe(true);
 	const written = await stored(workspace, "edit");
 	const direct = written.issue?.fieldStamps.estimate;
 	const derived = written.issue?.fieldStamps.priority;
@@ -192,6 +215,27 @@ it("keeps the original write when a rule edits the same field", async () => {
 			},
 		},
 	]);
+});
+
+it("keeps an original with a committed rule firing outside undo even when the action is a no-op", async () => {
+	const { workspace, ok, update } = await setup();
+	await ok(owner, "create-rule", {
+		name: "rule.create",
+		args: {
+			id: "rule-1",
+			name: "Keep priority",
+			trigger: { kind: "issue.updated", fields: ["priority"] },
+			conditions: [],
+			actions: [{ kind: "setPriority", priority: 1 }],
+		},
+	});
+	expect(await update(agent, "edit", { priority: 1 })).toMatchObject({ ok: true });
+	const snapshot = await workspace.snapshot(owner);
+	expect(snapshot.ruleLogs).toEqual([expect.objectContaining({ kind: "fired" })]);
+	expect(snapshot.activities).toEqual([
+		expect.objectContaining({ actorId: agent.id, change: { type: "priority", from: 3, to: 1 } }),
+	]);
+	expect(snapshot.activities[0]?.undoUntil).toBeUndefined();
 });
 
 it("drops the journal with the retained mutation id", async () => {
@@ -225,6 +269,7 @@ it("rolls back the issue, mutation id and journal when the journal insert fails"
 	const { workspace, update, baseVersion } = await setup();
 	expect(await update(agent, "first", { priority: 2 })).toMatchObject({ ok: true });
 	const before = await stored(workspace, "edit");
+	const snapshotBefore = await workspace.snapshot(owner);
 	expect(before.applied).toBeUndefined();
 	expect(before.journal).toHaveLength(1);
 	await runInDurableObject(workspace, (_, state) => {
@@ -243,6 +288,7 @@ it("rolls back the issue, mutation id and journal when the journal insert fails"
 		).toThrow("test journal write failed");
 	});
 	expect(await stored(workspace, "edit")).toEqual(before);
+	expect(await workspace.snapshot(owner)).toEqual(snapshotBefore);
 	await runInDurableObject(workspace, (_, state) => {
 		state.storage.sql.exec("drop trigger stop_agent_edit");
 	});
@@ -260,6 +306,7 @@ it("migrates a workspace with existing issues and mutation ids", async () => {
 	await runInDurableObject(workspace, async (_, state) => {
 		const db = drizzle(state.storage, { schema });
 		db.run(sql`drop table agent_issue_edits`);
+		db.run(sql`alter table activities drop column undo`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${migration.when}`);
 		await migrate(db, migrations);
 	});
@@ -269,4 +316,303 @@ it("migrates a workspace with existing issues and mutation ids", async () => {
 	expect(await stored(workspace, "create-issue")).toEqual(before);
 	expect(await update(agent, "edit", { estimate: 5 })).toMatchObject({ ok: true });
 	expect((await stored(workspace, "edit")).journal).toHaveLength(1);
+});
+
+it("undoes each direct field independently, preserves history and retries the same mutation id", async () => {
+	const { workspace, ok } = await setup();
+	const watcher = await TestClient.live(workspace, human, "human-browser");
+	const edit = await ok(agent, "private-original-mutation", {
+		name: "issue.update",
+		args: { id: ISSUE_ID, baseVersion: 0, patch: { priority: 1, estimate: 5 } },
+	});
+	const priority = await target(workspace, "priority");
+	const estimate = await target(workspace, "estimate");
+	expect(priority.undoUntil).toEqual(expect.any(Number));
+	expect(estimate.undoUntil).toBe(priority.undoUntil);
+	const op = await watcher.op(
+		(op) =>
+			op.entity === "activity" &&
+			op.op === "put" &&
+			op.data.undoUntil !== undefined &&
+			op.id === estimate.id,
+	);
+	expect(op.version).toBe(edit.version);
+	expect(op).toMatchObject({ data: estimate });
+	expect(JSON.stringify(watcher.ops())).not.toContain("private-original-mutation");
+	expect(JSON.stringify(await workspace.snapshot(owner))).not.toContain(
+		"private-original-mutation",
+	);
+
+	await ok(owner, "rename", {
+		name: "issue.update",
+		args: { id: ISSUE_ID, baseVersion: edit.version, patch: { title: "Keep this rename" } },
+	});
+	const ack = await watcher.apply(undo(priority.id), "undo-priority");
+	expect(await watcher.apply(undo(priority.id), "undo-priority")).toEqual(ack);
+	expect(await watcher.mutate(undo(priority.id), "try-again")).toMatchObject({
+		type: "reject",
+		reason: "conflict",
+	});
+	await ok(owner, "second-issue", {
+		name: "issue.create",
+		args: { id: "other-issue", teamId: "team-1", title: "Other issue", sortOrder: "b0" },
+	});
+	expect(await watcher.mutate(undo(estimate.id, "other-issue"))).toMatchObject({
+		type: "reject",
+		reason: "not_found",
+	});
+	expect(
+		await workspace.mutate(agent, "agent-client", "attempt-undo", undo(estimate.id)),
+	).toMatchObject({ ok: false, reason: "forbidden" });
+	await watcher.apply(undo(estimate.id));
+	const result = await workspace.snapshot(owner);
+	expect(whole(result.issues.find(({ id }) => id === ISSUE_ID))).toMatchObject({
+		priority: 3,
+		estimate: null,
+		title: "Keep this rename",
+	});
+	expect(result.activities).toEqual([
+		priority,
+		estimate,
+		expect.objectContaining({
+			change: { type: "title", from: "Triage me", to: "Keep this rename" },
+		}),
+		expect.objectContaining({
+			actorId: human.id,
+			undoOfActivityId: priority.id,
+			change: { type: "priority", from: 1, to: 3 },
+		}),
+		expect.objectContaining({
+			actorId: human.id,
+			undoOfActivityId: estimate.id,
+			change: { type: "estimate", from: 5, to: null },
+		}),
+	]);
+	const reversal = result.activities.at(-1);
+	if (!reversal) throw new Error("Missing reversal");
+	await watcher.apply({
+		name: "issue.update",
+		args: { id: ISSUE_ID, baseVersion: result.version, patch: { estimate: 5 } },
+	});
+	expect((await workspace.snapshot(owner)).activities).toEqual([
+		...result.activities,
+		expect.objectContaining({ change: { type: "estimate", from: null, to: 5 } }),
+	]);
+	expect(await watcher.mutate(undo(reversal.id))).toMatchObject({
+		type: "reject",
+		reason: "not_found",
+	});
+	watcher.close();
+});
+
+it.each(["same", "different"])(
+	"rejects an older edit after a %s client changes the field back",
+	async (client) => {
+		const { workspace, update } = await setup();
+		expect(await update(agent, "first", { priority: 1 })).toMatchObject({ ok: true });
+		const first = await target(workspace, "priority");
+		const writer = client === "same" ? agent : owner;
+		for (const priority of [2, 1] as const) {
+			const before = await workspace.snapshot(owner);
+			expect(
+				await workspace.mutate(writer, `client-${writer.id}`, `to-${priority}`, {
+					name: "issue.update",
+					args: { id: ISSUE_ID, baseVersion: before.version, patch: { priority } },
+				}),
+			).toMatchObject({ ok: true });
+		}
+		const beforeUndo = await workspace.snapshot(owner);
+		expect(beforeUndo.activities[0]).toEqual(first);
+		expect(whole(beforeUndo.issues[0]).priority).toBe(1);
+		expect(
+			await workspace.mutate(owner, "owner-client", "stale-undo", undo(first.id)),
+		).toMatchObject({
+			ok: false,
+			reason: "conflict",
+			message: "The priority changed after this edit",
+		});
+		expect(await workspace.snapshot(owner)).toEqual(beforeUndo);
+		if (client === "same") {
+			expect(beforeUndo.activities.map(({ change }) => change)).toEqual([
+				{ type: "priority", from: 3, to: 1 },
+				{ type: "priority", from: 1, to: 2 },
+				{ type: "priority", from: 2, to: 1 },
+			]);
+		}
+	},
+);
+
+it("restores an estimate cleared by an agent and retains both entries through archive and restore", async () => {
+	const { workspace, ok } = await setup();
+	await ok(owner, "set-estimate", {
+		name: "issue.update",
+		args: { id: ISSUE_ID, baseVersion: 0, patch: { estimate: 0, status: "done" } },
+	});
+	const { version } = await workspace.snapshot(owner);
+	await ok(agent, "clear", {
+		name: "issue.update",
+		args: { id: ISSUE_ID, baseVersion: version, patch: { estimate: null } },
+	});
+	const cleared = await target(workspace, "estimate");
+	expect(cleared.change).toEqual({ type: "estimate", from: 0, to: null });
+	const archive = (archived: boolean, id: string) =>
+		ok(owner, id, { name: "issue.archive", args: { id: ISSUE_ID, archived } });
+	await archive(true, "archive");
+	expect(
+		await workspace.mutate(owner, "owner-client", "archived-undo", undo(cleared.id)),
+	).toMatchObject({ ok: false, reason: "invalid", message: expect.stringContaining("archive") });
+	expect(await workspace.archivedIssuesPage(owner, { teamId: null })).toMatchObject({
+		ok: true,
+		value: { activities: expect.arrayContaining([cleared]) },
+	});
+	await archive(false, "restore");
+	await ok(owner, "undo-clear", undo(cleared.id));
+	const snapshot = await workspace.snapshot(owner);
+	expect(whole(snapshot.issues[0]).estimate).toBe(0);
+	const reversal = await target(workspace, "estimate");
+	expect(reversal.undoOfActivityId).toBe(cleared.id);
+	await archive(true, "archive-again");
+	expect(await workspace.archivedIssuesPage(owner, { teamId: null })).toMatchObject({
+		ok: true,
+		value: { activities: expect.arrayContaining([cleared, reversal]) },
+	});
+	await archive(false, "restore-again");
+	await ok(owner, "delete", { name: "issue.delete", args: { id: ISSUE_ID } });
+	expect(
+		await workspace.mutate(owner, "owner-client", "deleted-undo", undo(cleared.id)),
+	).toMatchObject({ ok: false, reason: "not_found", message: "Issue not found" });
+});
+
+it.each(["deadline", "compaction"])("reports an expired target after %s", async (expiry) => {
+	const { workspace, update } = await setup();
+	expect(await update(agent, "old", { estimate: 5 })).toMatchObject({ ok: true });
+	const activity = await target(workspace, "estimate");
+	await runInDurableObject(workspace, (_, state) => {
+		const db = drizzle(state.storage, { schema });
+		if (expiry === "deadline") {
+			db.update(schema.activities)
+				.set({ undo: { mutationId: "old", until: Date.now() - 1 } })
+				.where(eq(schema.activities.id, activity.id))
+				.run();
+		} else {
+			db.delete(schema.appliedMutations).where(eq(schema.appliedMutations.id, "old")).run();
+		}
+	});
+	const before = await workspace.snapshot(owner);
+	expect(
+		await workspace.mutate(owner, "owner-client", "expired-undo", undo(activity.id)),
+	).toMatchObject({
+		ok: false,
+		reason: "invalid",
+		message: "The time to undo this edit has expired",
+	});
+	expect(await workspace.snapshot(owner)).toEqual(before);
+});
+
+it("does not offer undo for a mixed patch or retrofit legacy activity with a matching journal", async () => {
+	const { workspace, update } = await setup();
+	expect(await update(agent, "mixed", { estimate: 5, title: "Also renamed" })).toMatchObject({
+		ok: true,
+	});
+	const legacy = await target(workspace, "estimate");
+	expect(legacy.undoUntil).toBeUndefined();
+	const before = await stored(workspace, "mixed");
+	expect(before.journal).toHaveLength(1);
+	const migration = migrations.journal.entries.find((entry) => entry.tag === "0045_activity_undo");
+	if (!migration) throw new Error("Missing undo migration");
+	await runInDurableObject(workspace, async (_, state) => {
+		const db = drizzle(state.storage, { schema });
+		db.run(sql`alter table activities drop column undo`);
+		db.run(sql`delete from __drizzle_migrations where created_at >= ${migration.when}`);
+		await migrate(db, migrations);
+	});
+	expect(await target(workspace, "estimate")).toEqual(legacy);
+	expect(await stored(workspace, "mixed")).toEqual(before);
+	expect(
+		await workspace.mutate(owner, "owner-client", "undo-legacy", undo(legacy.id)),
+	).toMatchObject({ ok: false, reason: "not_found" });
+});
+
+it("never offers undo for an edit that queued a webhook, even after pruning the delivery", async () => {
+	const { workspace, ok, update } = await setup();
+	expect(await update(agent, "before-hook", { priority: 1 })).toMatchObject({ ok: true });
+	const priority = await target(workspace, "priority");
+	expect(priority.undoUntil).toEqual(expect.any(Number));
+	const fetch = vi
+		.spyOn(globalThis, "fetch")
+		.mockResolvedValue(new Response(null, { status: 204 }));
+	try {
+		const hook = await workspace.createWebhook(
+			owner,
+			{ id: "test", slug: "test", origin: "https://track.test" },
+			{
+				url: "https://hooks.test/undo",
+				teamId: null,
+				agentId: null,
+				events: ["issue.updated"],
+			},
+		);
+		expect(hook.ok).toBe(true);
+		expect(await update(agent, "delivered", { estimate: 5 })).toMatchObject({ ok: true });
+		const edit = await stored(workspace, "delivered");
+		await runInDurableObject(workspace, (_, state) => {
+			const db = drizzle(state.storage, { schema });
+			const [delivery] = db.select().from(schema.webhookDeliveries).all();
+			expect(delivery).toBeDefined();
+			expect(JSON.parse(delivery?.payload ?? "{}")).toMatchObject({
+				data: { version: edit.applied?.version },
+			});
+			db.update(schema.webhookDeliveries)
+				.set({ status: "delivered", updatedAt: Date.now() - DELIVERY_RETENTION_MS - 1 })
+				.run();
+			return state.storage.setAlarm(Date.now());
+		});
+		expect(await runDurableObjectAlarm(workspace)).toBe(true);
+		expect(await workspace.webhooks(owner)).toMatchObject({ ok: true, value: { deliveries: [] } });
+		const activity = await target(workspace, "estimate");
+		expect(activity.undoUntil).toBeUndefined();
+		expect(
+			await workspace.mutate(owner, "owner-client", "undo-delivered", undo(activity.id)),
+		).toMatchObject({ ok: false, reason: "not_found" });
+		const reversed = await ok(owner, "undo-before-hook", undo(priority.id));
+		await runInDurableObject(workspace, (_, state) => {
+			const db = drizzle(state.storage, { schema });
+			const [delivery] = db.select().from(schema.webhookDeliveries).all();
+			expect(JSON.parse(delivery?.payload ?? "{}")).toMatchObject({
+				type: "issue.updated",
+				data: {
+					version: reversed.version,
+					actor: { id: owner.id, type: "person" },
+					issue: { priority: 3 },
+					updatedFrom: { priority: 1 },
+				},
+			});
+		});
+	} finally {
+		fetch.mockRestore();
+	}
+});
+
+it("keeps eligibility and reversal history through a workspace move", async () => {
+	const { workspace, ok, update } = await setup();
+	expect(await update(agent, "edit", { estimate: 3, priority: 1 })).toMatchObject({ ok: true });
+	const estimate = await target(workspace, "estimate");
+	const priority = await target(workspace, "priority");
+	await ok(owner, "undo-estimate", undo(estimate.id));
+	const before = await workspace.snapshot(owner);
+	const destination = freshWorkspace();
+	await moveWorkspace(workspace, destination, {
+		label: "eu",
+		record: async () => {},
+		pageChars: 2000,
+		retryMs: 1,
+	});
+	expect(await destination.snapshot(owner)).toEqual(before);
+	expect(
+		await destination.mutate(owner, "client-owner", "undo-priority", undo(priority.id)),
+	).toMatchObject({ ok: true });
+	expect(whole((await destination.snapshot(owner)).issues[0])).toMatchObject({
+		estimate: null,
+		priority: 3,
+	});
 });
