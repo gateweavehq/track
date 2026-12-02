@@ -180,6 +180,8 @@ export interface Issue {
 	sortOrder: string;
 	/** Workspace version of the last write to this issue. Used as `baseVersion` for updates. */
 	version: number;
+	/** Confirmed field write versions for undo in the live replica. */
+	undoFieldVersions?: { priority?: number; estimate?: number };
 	createdAt: number;
 	updatedAt: number;
 	/**
@@ -420,6 +422,8 @@ export interface Activity {
 	source: ActivitySource | null;
 	/** The deadline for asking the server to undo this direct agent edit. */
 	undoUntil?: number;
+	/** The version that wrote the field, for comparison in the live replica. */
+	undoVersion?: number;
 	/** The original activity this entry reverts. */
 	undoOfActivityId?: string;
 	createdAt: number;

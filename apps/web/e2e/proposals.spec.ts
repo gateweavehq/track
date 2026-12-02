@@ -151,3 +151,52 @@ test("a person confirms an activity undo offline and it reaches the server befor
 	await expect(original.getByText("Reverted", { exact: true })).toBeVisible();
 	await expect(properties.getByRole("button", { name: "3 points" })).toBeVisible();
 });
+
+test("activity undo follows confirmed writes to each field", async ({ page }) => {
+	const { slug } = await startWorkspace(page);
+	await createIssue(page, unique("Needs triage"));
+	await expect(syncBadge(page)).toHaveText("Live");
+
+	await page.goto(`/${slug}/settings/agents`);
+	await page.getByLabel("Agent name").fill("Triage");
+	await page.getByRole("button", { name: "Create agent" }).click();
+	const key = await page.getByLabel("Agent key").inputValue();
+	const origin = new URL(page.url()).origin;
+	const update = (patch: Record<string, unknown>) =>
+		callTool(origin, key, "update_issue", { workspace: slug, key: "ENG-1", ...patch });
+	await update({ priority: "high", estimate: 5 });
+
+	await page.goto(`/${slug}/issue/ENG-1`);
+	const activity = page.getByRole("region", { name: "Activity" });
+	const original = activity
+		.getByRole("listitem")
+		.filter({ hasText: "Triage set the priority to High" });
+	const undo = original.getByRole("button", { name: "Undo priority change" });
+	const undoEstimate = activity.getByRole("button", { name: "Undo estimate change" });
+	await expect(undo).toBeVisible();
+	await update({ priority: "high" });
+	await update({ title: "Renamed while triaging" });
+	await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue("Renamed while triaging");
+	await expect(undo).toBeVisible();
+	await expect(undoEstimate).toBeVisible();
+
+	await update({ priority: "medium" });
+	await expect(original.getByText("Undo unavailable. The priority changed.")).toBeVisible();
+	await expect(undo).toHaveCount(0);
+	await update({ priority: "high" });
+	await expect(
+		page.getByRole("complementary", { name: "Properties" }).getByRole("button", {
+			name: "High",
+			exact: true,
+		}),
+	).toBeVisible();
+	await expect(original.getByText("Undo unavailable. The priority changed.")).toBeVisible();
+	await expect(undoEstimate).toBeVisible();
+	await undoEstimate.click();
+	await page
+		.getByRole("dialog", { name: "Revert estimate?" })
+		.getByRole("button", { name: "Revert", exact: true })
+		.click();
+	await expect(activity.getByText("reverted the estimate to No estimate")).toBeVisible();
+	await expect(original.getByText("Undo unavailable. The priority changed.")).toBeVisible();
+});

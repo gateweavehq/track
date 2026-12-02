@@ -187,7 +187,7 @@ export function applyOptimistic(draft: Draft, pending: PendingMutation, userId: 
 			return;
 		}
 		case "activity.undo":
-			// Only the server has the original value and can verify its exact field stamp.
+			// Only the server can verify the original value and exact field stamp.
 			return;
 		case "issue.archive": {
 			const { id, archived } = mutation.args;

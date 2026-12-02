@@ -1951,12 +1951,15 @@ removed. To keep the history readable:
   `createdAt`, so issues older than activity still start their history correctly.
 
 A person can confirm undoing one priority or estimate entry from a direct agent patch limited
-to those fields. The original transaction offers undo only when it commits no rule or proposal
-effects and queues no outbound delivery. The outbox sends the activity and issue IDs. The
-workspace looks up the original value in its private journal and checks the current field's
-exact write stamp. The undo expires after 30 days and applies only to live, unarchived issues.
-The reversal follows the ordinary issue update path under the person's name. Both entries stay
-distinct in the history, and the replica waits for the server's result.
+to those fields. Before recording an eligible original as its own entry, the server checks
+whether a rule would answer the update or a webhook would queue it. Other direct edits keep
+the usual history merging. The replica compares the original write's version with the last
+confirmed write version of that field, so a later write to the same field makes Undo unavailable.
+The client sends the activity and issue IDs. The workspace looks up the original value in its
+private journal and checks the current field's exact version and client id. The undo expires
+after 30 days and applies only to live, unarchived issues. The reversal follows the ordinary
+issue update path under the person's name. Both entries stay distinct in the history, and the
+replica waits for the server's result.
 
 Deleting an issue sends delete ops for its comments, activity and proposals ahead of the issue's
 own, so clients drop them together. Deleting a label records nothing, and entries about it read

@@ -63,15 +63,15 @@ import { indexComment, indexIssue, indexTeamIssues, unindexIssue } from "./searc
 import {
 	activeMember,
 	type Db,
-	toActivity,
 	toComment,
 	toCycle,
-	toIssue,
 	toLabel,
 	toMember,
 	toProject,
 	toProjectUpdate,
 	toRelation,
+	toReplicaActivity,
+	toReplicaIssue,
 	toRule,
 	toTeam,
 	toView,
@@ -87,7 +87,7 @@ import {
 	updateStatus,
 } from "./statuses";
 import { createTemplate, deleteTemplate, dropTemplateLabel, updateTemplate } from "./templates";
-import { type ChangeEvent, queueDeliveries } from "./webhooks";
+import { type ChangeEvent, queueDeliveries, queuesIssueUpdate } from "./webhooks";
 
 export interface Actor {
 	member: schema.MemberRow;
@@ -316,10 +316,14 @@ export function applyMutation(
 	// queued none can gain the final activity ops that make its entries undoable.
 	const queued = queueDeliveries(db, actor.member, changes.events, changes.nextVersion - 1, now);
 	if (directOnly && agentIssueEdit && !email && queued === 0 && candidates) {
-		const undo = { mutationId, until: now + MUTATION_ID_RETENTION_MS };
+		const undo = {
+			mutationId,
+			until: now + MUTATION_ID_RETENTION_MS,
+			version: agentIssueEdit.edit.version,
+		};
 		for (const row of candidates) {
 			db.update(schema.activities).set({ undo }).where(eq(schema.activities.id, row.id)).run();
-			changes.put("activity", toActivity({ ...row, undo }));
+			changes.put("activity", toReplicaActivity({ ...row, undo }));
 		}
 	}
 	const result = changes.result();
@@ -498,7 +502,7 @@ function createIssue(db: Db, changes: ChangeSet, actor: Actor, args: MutationArg
 	};
 	db.insert(schema.issues).values(row).run();
 	indexIssue(db, row.id);
-	changes.put("issue", toIssue(row));
+	changes.put("issue", toReplicaIssue(row));
 	changes.events.push({ type: "issue.created", issue: row });
 	for (const change of held) propose(db, changes, row, actor.member.userId, change);
 }
@@ -541,6 +545,7 @@ function updateIssue(
 		const change = proposedChange(field, value);
 		if (change && proposesChange(db, actor.member, change, issue.teamId)) {
 			propose(db, changes, issue, actor.member.userId, change);
+			if (history && "candidates" in history) history = undefined;
 		} else {
 			patch[field] = value;
 		}
@@ -587,9 +592,19 @@ function updateIssue(
 		.returning()
 		.get();
 	if (row) {
-		changes.put("issue", toIssue(row));
+		changes.put("issue", toReplicaIssue(row));
 		syncArchive(db, changes, issue, row);
-		changes.events.push({ type: "issue.updated", issue: row, previous: issue });
+		const event = { type: "issue.updated", issue: row, previous: issue } as const;
+		changes.events.push(event);
+		if (
+			history &&
+			"candidates" in history &&
+			(issue.archivedAt !== null ||
+				ruleHearsIssueUpdate(db, event) ||
+				queuesIssueUpdate(db, actor.member, event))
+		) {
+			history = undefined;
+		}
 	}
 	if (accepted.title !== undefined || accepted.description !== undefined) {
 		indexIssue(db, issue.id);
@@ -712,7 +727,7 @@ function archiveIssue(
 		.returning()
 		.get();
 	if (row) {
-		changes.put("issue", toIssue(row));
+		changes.put("issue", toReplicaIssue(row));
 		syncArchive(db, changes, issue, row);
 		changes.events.push({ type: "issue.updated", issue: row, previous: issue });
 	}
@@ -814,7 +829,7 @@ function leaveIntake(
 		.returning()
 		.get();
 	if (row) {
-		changes.put("issue", toIssue(row));
+		changes.put("issue", toReplicaIssue(row));
 		changes.events.push({ type: "issue.updated", issue: row, previous: issue });
 	}
 	const actorId = actor.member.userId;
@@ -917,7 +932,7 @@ function deleteIssue(db: Db, changes: ChangeSet, args: MutationArgs<"issue.delet
 			.returning()
 			.get();
 		if (row) {
-			changes.put("issue", toIssue(row));
+			changes.put("issue", toReplicaIssue(row));
 			changes.events.push({ type: "issue.updated", issue: row, previous: child });
 		}
 	}
@@ -1017,7 +1032,7 @@ function writeIssueLabels(db: Db, changes: ChangeSet, issue: schema.IssueRow, la
 		.returning()
 		.get();
 	if (row) {
-		changes.put("issue", toIssue(row));
+		changes.put("issue", toReplicaIssue(row));
 		changes.events.push({ type: "issue.updated", issue: row, previous: issue });
 	}
 }
@@ -1159,7 +1174,7 @@ function deleteProject(
 			.returning()
 			.get();
 		if (row) {
-			changes.put("issue", toIssue(row));
+			changes.put("issue", toReplicaIssue(row));
 			changes.events.push({ type: "issue.updated", issue: row, previous: issue });
 		}
 	}
@@ -1793,6 +1808,17 @@ function assertAssignable(db: Db, assigneeId: string | null) {
 // log, capped at the newest entries.
 
 const RULE_HOUR_MS = 60 * 60 * 1000;
+
+/** A matching trigger commits a log even when its conditions or actions do nothing. */
+function ruleHearsIssueUpdate(
+	db: Db,
+	event: Extract<ChangeEvent, { type: "issue.updated" }>,
+): boolean {
+	const changed = changedTriggerFields(event.issue, event.previous);
+	return allRules(db).some(
+		(rule) => rule.enabled && triggerMatches(rule.trigger, event.type, changed),
+	);
+}
 
 function fireRules(db: Db, changes: ChangeSet, actor: Actor): void {
 	if (changes.events.length === 0) return;

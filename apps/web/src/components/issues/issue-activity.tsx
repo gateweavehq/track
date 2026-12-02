@@ -157,6 +157,7 @@ function ActivitySection({
 									<UndoActivityAction
 										activity={entry.activity}
 										until={entry.activity.undoUntil}
+										fieldVersions={issue.undoFieldVersions}
 										reverted={reverted.has(entry.key)}
 									/>
 								)}
@@ -265,10 +266,12 @@ function estimateValue(value: number | null): string {
 function UndoActivityAction({
 	activity,
 	until,
+	fieldVersions,
 	reverted,
 }: {
 	activity: Activity;
 	until: number;
+	fieldVersions: Issue["undoFieldVersions"];
 	reverted: boolean;
 }) {
 	const { id, issueId, change } = activity;
@@ -296,6 +299,12 @@ function UndoActivityAction({
 	if (expired) return <span className="leading-5">Undo expired</span>;
 
 	const field = change.type;
+	if (activity.undoVersion === undefined || fieldVersions?.[field] === undefined) {
+		return <span className="leading-5">Undo unavailable</span>;
+	}
+	if (fieldVersions[field] !== activity.undoVersion) {
+		return <span className="leading-5">Undo unavailable. The {field} changed.</span>;
+	}
 	const value =
 		field === "priority" ? PRIORITY_META[change.from].label : estimateValue(change.from);
 	return (

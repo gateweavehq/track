@@ -14,7 +14,7 @@ import { syncArchive } from "./archive";
 import * as schema from "./db/schema";
 import type { ChangeSet } from "./log";
 import { MutationRejected } from "./rejected";
-import { type Db, toIssue, toStatus } from "./state";
+import { type Db, toReplicaIssue, toStatus } from "./state";
 
 /** A team's statuses, removed ones included, in its order. */
 export function teamStatuses(db: Db, teamId: string): schema.StatusRow[] {
@@ -177,7 +177,7 @@ function declineRequests(
 			.returning()
 			.get();
 		if (!row) continue;
-		changes.put("issue", toIssue(row));
+		changes.put("issue", toReplicaIssue(row));
 		changes.events.push({ type: "issue.updated", issue: row, previous: issue, quiet: true });
 		recordActivity(db, changes, issue, actorId, { type: "intake", accepted: false });
 	}
@@ -209,7 +209,7 @@ function restoreArchived(db: Db, changes: ChangeSet, teamId: string, key: string
 			.returning()
 			.get();
 		if (!row) continue;
-		changes.put("issue", toIssue(row));
+		changes.put("issue", toReplicaIssue(row));
 		syncArchive(db, changes, issue, row);
 		changes.events.push({ type: "issue.updated", issue: row, previous: issue, quiet: true });
 	}
@@ -280,7 +280,7 @@ export function deleteStatus(
 			.returning()
 			.get();
 		if (!moved) continue;
-		changes.put("issue", toIssue(moved));
+		changes.put("issue", toReplicaIssue(moved));
 		syncArchive(db, changes, issue, moved);
 		changes.events.push({ type: "issue.updated", issue: moved, previous: issue, quiet: true });
 		recordActivity(db, changes, issue, actorId, {

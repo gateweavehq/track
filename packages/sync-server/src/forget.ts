@@ -10,11 +10,11 @@ import {
 	isForgotten,
 	toComment,
 	toInboxItem,
-	toIssue,
 	toMember,
 	toProject,
 	toProjectUpdate,
 	toProposal,
+	toReplicaIssue,
 	toTemplate,
 } from "./state";
 
@@ -89,7 +89,7 @@ function renameInRows(db: Db, changes: ChangeSet, person: Person): void {
 			.set({ description, version })
 			.where(eq(schema.issues.id, issue.id))
 			.run();
-		changes.put("issue", toIssue({ ...issue, description, version }));
+		changes.put("issue", toReplicaIssue({ ...issue, description, version }));
 		indexIssue(db, issue.id);
 		searchChanged = true;
 	}

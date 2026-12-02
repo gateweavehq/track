@@ -238,6 +238,44 @@ it("keeps an original with a committed rule firing outside undo even when the ac
 	expect(snapshot.activities[0]?.undoUntil).toBeUndefined();
 });
 
+it("coalesces direct edits when a matching rule only logs skipped conditions", async () => {
+	const { workspace, ok, update } = await setup();
+	await ok(owner, "create-rule", {
+		name: "rule.create",
+		args: {
+			id: "rule-1",
+			name: "Urgent priority",
+			trigger: { kind: "issue.updated", fields: ["priority"] },
+			conditions: [{ kind: "priority", is: 2 }],
+			actions: [{ kind: "setPriority", priority: 1 }],
+		},
+	});
+	const watcher = await TestClient.live(workspace, human, "human-browser");
+	const before = (await workspace.snapshot(owner)).version;
+	expect(await update(agent, "out", { priority: 1 })).toMatchObject({
+		ok: true,
+		version: before + 3,
+	});
+	const original = await target(workspace, "priority");
+	expect(original.undoUntil).toBeUndefined();
+	expect(await update(agent, "back", { priority: 3 })).toMatchObject({
+		ok: true,
+		version: before + 6,
+	});
+	const deletion = await watcher.op((op) => op.entity === "activity" && op.op === "delete");
+	expect(deletion).toMatchObject({ id: original.id, version: before + 5 });
+	const snapshot = await workspace.snapshot(owner);
+	expect(snapshot.activities).toEqual([]);
+	expect(snapshot.ruleLogs).toEqual([
+		expect.objectContaining({ kind: "skipped", detail: "conditions" }),
+		expect.objectContaining({ kind: "skipped", detail: "conditions" }),
+	]);
+	expect(await update(agent, "unmatched", { estimate: 5 })).toMatchObject({ ok: true });
+	expect((await target(workspace, "estimate")).undoUntil).toEqual(expect.any(Number));
+	expect((await workspace.snapshot(owner)).ruleLogs).toEqual(snapshot.ruleLogs);
+	watcher.close();
+});
+
 it("drops the journal with the retained mutation id", async () => {
 	const { workspace, update } = await setup();
 	expect(await update(agent, "expire", { priority: 1 })).toMatchObject({ ok: true });
@@ -329,6 +367,13 @@ it("undoes each direct field independently, preserves history and retries the sa
 	const estimate = await target(workspace, "estimate");
 	expect(priority.undoUntil).toEqual(expect.any(Number));
 	expect(estimate.undoUntil).toBe(priority.undoUntil);
+	const originalIssue = whole((await workspace.snapshot(owner)).issues[0]);
+	expect(priority.undoVersion).toBe(originalIssue.version);
+	expect(estimate.undoVersion).toBe(originalIssue.version);
+	expect(originalIssue.undoFieldVersions).toEqual({
+		priority: priority.undoVersion,
+		estimate: estimate.undoVersion,
+	});
 	const op = await watcher.op(
 		(op) =>
 			op.entity === "activity" &&
@@ -339,6 +384,7 @@ it("undoes each direct field independently, preserves history and retries the sa
 	expect(op.version).toBe(edit.version);
 	expect(op).toMatchObject({ data: estimate });
 	expect(JSON.stringify(watcher.ops())).not.toContain("private-original-mutation");
+	expect(JSON.stringify(watcher.ops())).not.toContain("client-triage");
 	expect(JSON.stringify(await workspace.snapshot(owner))).not.toContain(
 		"private-original-mutation",
 	);
@@ -347,6 +393,9 @@ it("undoes each direct field independently, preserves history and retries the sa
 		name: "issue.update",
 		args: { id: ISSUE_ID, baseVersion: edit.version, patch: { title: "Keep this rename" } },
 	});
+	expect(whole((await workspace.snapshot(owner)).issues[0]).undoFieldVersions).toEqual(
+		originalIssue.undoFieldVersions,
+	);
 	const ack = await watcher.apply(undo(priority.id), "undo-priority");
 	expect(await watcher.apply(undo(priority.id), "undo-priority")).toEqual(ack);
 	expect(await watcher.mutate(undo(priority.id), "try-again")).toMatchObject({
@@ -423,7 +472,9 @@ it.each(["same", "different"])(
 		}
 		const beforeUndo = await workspace.snapshot(owner);
 		expect(beforeUndo.activities[0]).toEqual(first);
-		expect(whole(beforeUndo.issues[0]).priority).toBe(1);
+		const issue = whole(beforeUndo.issues[0]);
+		expect(issue.priority).toBe(1);
+		expect(issue.undoFieldVersions?.priority).toBeGreaterThan(first.undoVersion ?? Infinity);
 		expect(
 			await workspace.mutate(owner, "owner-client", "stale-undo", undo(first.id)),
 		).toMatchObject({
@@ -455,6 +506,8 @@ it("restores an estimate cleared by an agent and retains both entries through ar
 	});
 	const cleared = await target(workspace, "estimate");
 	expect(cleared.change).toEqual({ type: "estimate", from: 0, to: null });
+	const { undoVersion, ...archivedOriginal } = cleared;
+	expect(undoVersion).toEqual(expect.any(Number));
 	const archive = (archived: boolean, id: string) =>
 		ok(owner, id, { name: "issue.archive", args: { id: ISSUE_ID, archived } });
 	await archive(true, "archive");
@@ -463,9 +516,10 @@ it("restores an estimate cleared by an agent and retains both entries through ar
 	).toMatchObject({ ok: false, reason: "invalid", message: expect.stringContaining("archive") });
 	expect(await workspace.archivedIssuesPage(owner, { teamId: null })).toMatchObject({
 		ok: true,
-		value: { activities: expect.arrayContaining([cleared]) },
+		value: { activities: expect.arrayContaining([archivedOriginal]) },
 	});
 	await archive(false, "restore");
+	expect(await target(workspace, "estimate")).toEqual(cleared);
 	await ok(owner, "undo-clear", undo(cleared.id));
 	const snapshot = await workspace.snapshot(owner);
 	expect(whole(snapshot.issues[0]).estimate).toBe(0);
@@ -474,7 +528,7 @@ it("restores an estimate cleared by an agent and retains both entries through ar
 	await archive(true, "archive-again");
 	expect(await workspace.archivedIssuesPage(owner, { teamId: null })).toMatchObject({
 		ok: true,
-		value: { activities: expect.arrayContaining([cleared, reversal]) },
+		value: { activities: expect.arrayContaining([archivedOriginal, reversal]) },
 	});
 	await archive(false, "restore-again");
 	await ok(owner, "delete", { name: "issue.delete", args: { id: ISSUE_ID } });
@@ -588,6 +642,91 @@ it("never offers undo for an edit that queued a webhook, even after pruning the 
 				},
 			});
 		});
+	} finally {
+		fetch.mockRestore();
+	}
+});
+
+it("coalesces direct edits that queue webhooks and preserves their payload versions", async () => {
+	const { workspace, ok, baseVersion } = await setup();
+	const fetch = vi
+		.spyOn(globalThis, "fetch")
+		.mockResolvedValue(new Response(null, { status: 204 }));
+	const link = { id: "test", slug: "test", origin: "https://track.test" };
+	const url = "https://hooks.test/updates";
+	try {
+		await ok(owner, "other-team", {
+			name: "team.create",
+			args: { id: "team-2", key: "OPS", name: "Operations" },
+		});
+		for (const input of [
+			{ teamId: "team-2", agentId: null, events: ["issue.updated"] },
+			{ teamId: null, agentId: null, events: ["issue.created"] },
+			{ teamId: null, agentId: agent.id, events: ["issue.updated"] },
+		] as const) {
+			expect(
+				await workspace.createWebhook(owner, link, { url, ...input, events: [...input.events] }),
+			).toMatchObject({
+				ok: true,
+			});
+		}
+		await ok(agent, "eligible", {
+			name: "issue.update",
+			args: { id: ISSUE_ID, baseVersion, patch: { estimate: 5 } },
+		});
+		const eligible = await target(workspace, "estimate");
+		expect(eligible.undoUntil).toEqual(expect.any(Number));
+		const hook = await workspace.createWebhook(owner, link, {
+			url,
+			teamId: "team-1",
+			agentId: null,
+			events: ["issue.updated"],
+		});
+		expect(hook.ok).toBe(true);
+		const update = (member: MemberProfile, id: string, priority: 1 | 3, baseVersion: number) =>
+			ok(member, id, {
+				name: "issue.update",
+				args: { id: ISSUE_ID, baseVersion, patch: { priority } },
+			});
+		const before = (await workspace.snapshot(owner)).version;
+		const first = await update(agent, "out", 1, before);
+		const original = await target(workspace, "priority");
+		expect(original.undoUntil).toBeUndefined();
+		expect(
+			await workspace.mutate(owner, "owner-client", "undo-ineligible", undo(original.id)),
+		).toMatchObject({ ok: false, reason: "not_found" });
+		const second = await update(agent, "back", 3, first.version);
+		expect((await workspace.snapshot(owner)).activities).toEqual([eligible]);
+		const deliveries = await runInDurableObject(workspace, (_, state) => {
+			const db = drizzle(state.storage, { schema });
+			return db
+				.select()
+				.from(schema.webhookDeliveries)
+				.orderBy(sql`rowid`)
+				.all()
+				.map(({ payload }) => JSON.parse(payload));
+		});
+		expect(deliveries).toEqual(
+			[
+				[3, 1],
+				[1, 3],
+			].map(([from, to], index) =>
+				expect.objectContaining({
+					type: "issue.updated",
+					data: expect.objectContaining({
+						version: before + 2 * (index + 1),
+						actor: { id: agent.id, name: agent.name, type: "agent" },
+						issue: expect.objectContaining({ priority: to }),
+						updatedFrom: { priority: from },
+					}),
+				}),
+			),
+		);
+		expect([first.version, second.version]).toEqual([before + 2, before + 4]);
+		const humanFirst = await update(owner, "human-out", 1, second.version);
+		expect((await target(workspace, "priority")).undoUntil).toBeUndefined();
+		await update(owner, "human-back", 3, humanFirst.version);
+		expect((await workspace.snapshot(owner)).activities).toEqual([eligible]);
 	} finally {
 		fetch.mockRestore();
 	}
