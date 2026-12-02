@@ -5,6 +5,7 @@
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 export const CLEANUP_ENVIRONMENTS = {
@@ -129,6 +130,7 @@ export function revokeStatements(rows) {
 	});
 }
 
+const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const requireFromWeb = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const wranglerEntry = join(
 	dirname(requireFromWeb.resolve("wrangler/package.json")),
@@ -136,8 +138,13 @@ const wranglerEntry = join(
 	"wrangler.js",
 );
 
+export { repoRoot };
+
 export function wrangler(args, spawn = spawnSync) {
-	const result = spawn(process.execPath, [wranglerEntry, ...args], { encoding: "utf8" });
+	const result = spawn(process.execPath, [wranglerEntry, ...args], {
+		encoding: "utf8",
+		cwd: repoRoot,
+	});
 	if (result.status !== 0) {
 		throw new Error(result.stderr || result.stdout || result.error?.message || "wrangler failed");
 	}

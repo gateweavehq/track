@@ -6,6 +6,7 @@ import {
 	jsonStrings,
 	main,
 	parseCleanupArgs,
+	repoRoot,
 	resourcelessExternalRows,
 	revokeStatements,
 	wrangler,
@@ -131,6 +132,20 @@ test("external grant cleanup requires the matching confirmation before executing
 	});
 	assert.equal(plan.execute, true);
 	assert.equal(writes.length, 2);
+});
+
+test("external grant cleanup starts wrangler shell-free from the repo root", () => {
+	let call;
+	wrangler(["d1", "execute"], (executable, args, options) => {
+		call = { executable, args, options };
+		return { status: 0, stdout: "[]" };
+	});
+	assert.equal(call.executable, process.execPath);
+	assert.match(call.args[0], /wrangler.*bin.*wrangler\.js$/);
+	assert.deepEqual(call.args.slice(1), ["d1", "execute"]);
+	assert.equal(call.options.shell, undefined);
+	assert.equal(call.options.cwd, repoRoot);
+	assert.equal(call.options.encoding, "utf8");
 });
 
 test("external grant cleanup reports a spawn failure with a non-empty message", () => {
