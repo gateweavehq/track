@@ -11,11 +11,30 @@ import { READ_ATTEMPTS, retryingReads } from "./retry-reads";
 // read of a session with the error below, and a signed-in person's page was a 500 that said
 // "Failed to get session". The database here is a real one, with the failure put in front of it.
 
+const sessionEmail = "session-reader@example.com";
 let real: D1Database;
 let dispose: () => Promise<void>;
+let cookie: string;
+
+function authFor(d1: D1Database) {
+	return createAuth({
+		db: createDb(d1),
+		secret: "a-test-secret-that-is-long-enough-for-better-auth",
+		baseURL: "https://track.test",
+	});
+}
 
 beforeAll(async () => {
 	({ d1: real, dispose } = await migratedD1("retry-reads-test"));
+	// The session tests only read, so one fresh session keeps sign-up out of their test budgets.
+	const { headers } = await authFor(real).api.signUpEmail({
+		body: { name: "Session Reader", email: sessionEmail, password: "a-long-test-password" },
+		returnHeaders: true,
+	});
+	cookie = headers
+		.getSetCookie()
+		.map((line) => line.split(";")[0])
+		.join("; ");
 });
 
 afterAll(async () => {
@@ -34,45 +53,26 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-async function signedUp(d1: D1Database, email: string) {
-	const auth = createAuth({
-		db: createDb(d1),
-		secret: "a-test-secret-that-is-long-enough-for-better-auth",
-		baseURL: "https://track.test",
-	});
-	const { headers } = await auth.api.signUpEmail({
-		body: { name: "Rio", email, password: "a-long-test-password" },
-		returnHeaders: true,
-	});
-	const cookie = headers
-		.getSetCookie()
-		.map((line) => line.split(";")[0])
-		.join("; ");
-	return { auth, cookie };
-}
-
 /** Everything `console.warn` was given, as one text. */
 const logged = () =>
 	warned.mock.calls.map((call: unknown[]) => call.map(String).join(" ")).join("\n");
 
 it("answers a session read that failed once", async () => {
 	const { database, state } = faulty(real);
-	const { auth, cookie } = await signedUp(database, "rio@example.com");
+	const auth = authFor(database);
 
-	state.sent.length = 0;
 	state.failures = 1;
 	const found = await auth.api.getSession({ headers: new Headers({ cookie }) });
 
-	expect(found?.user.email).toBe("rio@example.com");
+	expect(found?.user.email).toBe(sessionEmail);
 	expect(state.sent).toHaveLength(2);
 	expect(warned).toHaveBeenCalledTimes(1);
 });
 
 it("gives up on a read that keeps failing, and answers the next one", async () => {
 	const { database, state } = faulty(real);
-	const { auth, cookie } = await signedUp(database, "sol@example.com");
+	const auth = authFor(database);
 
-	state.sent.length = 0;
 	state.failures = READ_ATTEMPTS;
 	await expect(auth.api.getSession({ headers: new Headers({ cookie }) })).rejects.toThrow(
 		"Failed to get session",
@@ -80,7 +80,7 @@ it("gives up on a read that keeps failing, and answers the next one", async () =
 	expect(state.sent).toHaveLength(READ_ATTEMPTS);
 
 	const found = await auth.api.getSession({ headers: new Headers({ cookie }) });
-	expect(found?.user.email).toBe("sol@example.com");
+	expect(found?.user.email).toBe(sessionEmail);
 });
 
 describe("which failures are sent again", () => {
@@ -360,12 +360,11 @@ describe("a read that works", () => {
 
 	it("is one statement for a session and its person, through Better Auth", async () => {
 		const { database, state } = faulty(real);
-		const { auth, cookie } = await signedUp(database, "uma@example.com");
+		const auth = authFor(database);
 
-		state.sent.length = 0;
 		const found = await auth.api.getSession({ headers: new Headers({ cookie }) });
 
-		expect(found?.user.email).toBe("uma@example.com");
+		expect(found?.user.email).toBe(sessionEmail);
 		expect(state.sent).toHaveLength(1);
 	});
 });
