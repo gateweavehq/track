@@ -276,31 +276,34 @@ test("a reset submit with no token left keeps the form usable", async ({ page })
 	expect(posts).toHaveLength(0);
 });
 
-test("the reset form submits the fragment the browser shows at submission time", async ({
-	page,
-}) => {
-	const posts: unknown[] = [];
-	await page.route("**/api/auth/reset-password", async (route) => {
-		posts.push(route.request().postDataJSON());
-		await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+for (const update of ["hashchange", "replaceState"] as const) {
+	test(`the reset form uses the current fragment on ${update} submission`, async ({ page }) => {
+		const posts: unknown[] = [];
+		await page.route("**/api/auth/reset-password", async (route) => {
+			posts.push(route.request().postDataJSON());
+			await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+		});
+
+		await page.goto("/reset-password#older-fragment-token");
+		await waitForHydration(page);
+		await page.getByLabel("New password", { exact: true }).fill("a-new-password");
+		await page.getByLabel("Repeat it").fill("a-new-password");
+
+		// Both submissions happen before React catches up. replaceState also skips hashchange.
+		await page.evaluate((update) => {
+			if (update === "replaceState") {
+				window.history.replaceState(window.history.state, "", "#submitted-fragment-token");
+			} else {
+				window.location.hash = "submitted-fragment-token";
+			}
+			(document.querySelector("form") as HTMLFormElement | null)?.requestSubmit();
+		}, update);
+
+		await expect.poll(() => posts.length).toBe(1);
+		expect(posts[0]).toMatchObject({ token: "submitted-fragment-token" });
+		await expect(page.getByRole("heading", { name: "Password changed" })).toBeVisible();
 	});
-
-	await page.goto("/reset-password#older-fragment-token");
-	await waitForHydration(page);
-	await page.getByLabel("New password", { exact: true }).fill("a-new-password");
-	await page.getByLabel("Repeat it").fill("a-new-password");
-
-	// The fragment moves on and the form is sent in the same task: neither the hashchange
-	// listener nor React has run yet, so only a live read can name the new link.
-	await page.evaluate(() => {
-		window.location.hash = "submitted-fragment-token";
-		(document.querySelector("form") as HTMLFormElement | null)?.requestSubmit();
-	});
-
-	await expect.poll(() => posts.length).toBe(1);
-	expect(posts[0]).toMatchObject({ token: "submitted-fragment-token" });
-	await expect(page.getByRole("heading", { name: "Password changed" })).toBeVisible();
-});
+}
 
 test("a reset success for a replaced token does not complete the new link", async ({ page }) => {
 	const posts: unknown[] = [];

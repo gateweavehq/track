@@ -21,11 +21,6 @@ type ResetOutcome =
 	| { status: "pending" | "done" | "expired" }
 	| { status: "error"; message: string };
 
-function currentToken() {
-	const { hash, search } = window.location;
-	return hash.slice(1) || resetSearch.parse(defaultParseSearch(search)).token;
-}
-
 export const Route = createFileRoute("/reset-password")({
 	validateSearch: resetSearch,
 	// The token is in this page's URL, so it must not travel on as a referrer.
@@ -54,9 +49,12 @@ function ResetPasswordPage() {
 
 	async function onSubmit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
-		// The URL can move on before React or the fragment listener has caught up.
-		const submittedToken = currentToken();
+		// History can change the fragment without notifying the listener.
+		const { hash, search } = window.location;
+		const fragment = hash.slice(1) || null;
+		const submittedToken = fragment ?? resetSearch.parse(defaultParseSearch(search)).token;
 		if (!submittedToken) return;
+		setPassedOn(fragment);
 		const form = new FormData(event.currentTarget);
 		const password = String(form.get("password"));
 		if (password !== String(form.get("confirm"))) {
