@@ -219,6 +219,10 @@ export const comments = sqliteTable(
 	(table) => [index("comments_issue_idx").on(table.issueId)],
 );
 
+export type ActivityUndo =
+	| { mutationId: string; until: number; version?: number }
+	| { undoOfActivityId: string };
+
 /**
  * Issue history. Entries are written by issue mutations, rewritten when a later change merges
  * into them, and deleted when a change undoes them. Insertion order (rowid) finds the latest.
@@ -234,6 +238,7 @@ export const activities = sqliteTable(
 		change: text("change", { mode: "json" }).$type<ActivityChange>().notNull(),
 		proposedBy: text("proposed_by"),
 		source: text("source", { mode: "json" }).$type<ActivitySource>(),
+		undo: text("undo", { mode: "json" }).$type<ActivityUndo>(),
 		createdAt: integer("created_at").notNull(),
 		updatedAt: integer("updated_at").notNull(),
 	},
@@ -468,6 +473,23 @@ export const appliedMutations = sqliteTable(
 	},
 	(table) => [index("applied_mutations_at_idx").on(table.at)],
 );
+
+interface AgentIssueEdit {
+	/** The direct issue write's version. Its client id is in applied_mutations. */
+	version: number;
+	priority?: { before: IssuePriority; after: IssuePriority };
+	estimate?: { before: number | null; after: number | null };
+}
+
+/** Direct edits by an agent member, retained for as long as the mutation id. */
+export const agentIssueEdits = sqliteTable("agent_issue_edits", {
+	mutationId: text("mutation_id")
+		.primaryKey()
+		.references(() => appliedMutations.id, { onDelete: "cascade" }),
+	agentMemberId: text("agent_member_id").notNull(),
+	issueId: text("issue_id").notNull(),
+	edit: text("edit", { mode: "json" }).$type<AgentIssueEdit>().notNull(),
+});
 
 export const meta = sqliteTable("meta", {
 	key: text("key").primaryKey(),

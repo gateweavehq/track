@@ -17,7 +17,7 @@ import { notify } from "./inbox";
 import { ChangeSet, type WriteResult } from "./log";
 import { MutationRejected } from "./rejected";
 import { movesReminders } from "./reminders";
-import { type Db, toIssue, toPullRequest } from "./state";
+import { type Db, toPullRequest, toReplicaIssue } from "./state";
 import { teamStatuses } from "./statuses";
 import { queueDeliveries } from "./webhooks";
 
@@ -470,7 +470,7 @@ class GitHubEvents {
 			.returning()
 			.get();
 		if (!row) return;
-		this.changes.put("issue", toIssue(row));
+		this.changes.put("issue", toReplicaIssue(row));
 		this.changes.events.push({ type: "issue.updated", issue: row, previous: issue });
 		const change = { type: "status", from: issue.status, to: target.key } as const;
 		recordActivity(this.db, this.changes, issue, GITHUB_ACTOR_ID, change, null, source);

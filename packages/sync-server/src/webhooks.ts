@@ -105,6 +105,38 @@ export function readLink(db: Db): WorkspaceLink | undefined {
 	return row ? workspaceLink.parse(JSON.parse(row.value)) : undefined;
 }
 
+function activeWebhooks(db: Db) {
+	return db.select().from(schema.webhooks).where(eq(schema.webhooks.active, true)).all();
+}
+
+function hearsEvent(
+	webhook: typeof schema.webhooks.$inferSelect,
+	eventType: ChangeEvent["type"],
+	teamIds: readonly string[],
+	actor: schema.MemberRow | WebhookActor | null,
+): boolean {
+	return (
+		webhook.events.includes(eventType) &&
+		(webhook.teamId === null || teamIds.includes(webhook.teamId)) &&
+		// An agent's own changes would set it off again.
+		!(actor && "userId" in actor && webhook.agentId === actor.userId)
+	);
+}
+
+/** Checks a direct update before its history is written, without building a delivery. */
+export function queuesIssueUpdate(
+	db: Db,
+	actor: schema.MemberRow,
+	event: Extract<ChangeEvent, { type: "issue.updated" }>,
+): boolean {
+	const teamIds = [event.issue.teamId];
+	return (
+		activeWebhooks(db).some((webhook) => hearsEvent(webhook, event.type, teamIds, actor)) &&
+		readLink(db) !== undefined &&
+		issueUpdatedFrom(event) !== undefined
+	);
+}
+
 /**
  * Queues a delivery of each event to each active webhook that wants it. Returns how many. The
  * actor is the member who made the change, or who made it on the server's side: Track itself when
@@ -118,7 +150,7 @@ export function queueDeliveries(
 	now: number,
 ): number {
 	if (events.length === 0) return 0;
-	const webhooks = db.select().from(schema.webhooks).where(eq(schema.webhooks.active, true)).all();
+	const webhooks = activeWebhooks(db);
 	// Webhooks are made through a gateway, which records the link first.
 	const link = readLink(db);
 	if (webhooks.length === 0 || !link) return 0;
@@ -129,10 +161,7 @@ export function queueDeliveries(
 		const built = payloads.build(event);
 		if (!built) continue;
 		for (const webhook of webhooks) {
-			if (!webhook.events.includes(event.type)) continue;
-			if (webhook.teamId !== null && !built.teamIds.includes(webhook.teamId)) continue;
-			// An agent's own changes would set it off again.
-			if (actor && "userId" in actor && webhook.agentId === actor.userId) continue;
+			if (!hearsEvent(webhook, event.type, built.teamIds, actor)) continue;
 			insertDelivery(db, webhook.id, event.type, built.body, now);
 			queued += 1;
 		}
@@ -213,9 +242,8 @@ class Payloads {
 				data: { ...change, relatedIssue: this.#webhookIssue(related), relation: event.relation },
 			};
 		} else if (event.type === "issue.updated") {
-			const from = updatedFrom(toIssue(event.previous), toIssue(event.issue));
-			// Only the manual order changed, which is not worth telling anyone.
-			if (Object.keys(from).length === 0) return undefined;
+			const from = issueUpdatedFrom(event);
+			if (!from) return undefined;
 			payload = {
 				type: event.type,
 				timestamp: this.#timestamp,
@@ -359,7 +387,11 @@ class Payloads {
 /** Fields that change with every write, or only reorder the list, are not changes to report. */
 const UNREPORTED: ReadonlySet<keyof Issue> = new Set(["version", "updatedAt", "sortOrder"]);
 
-function updatedFrom(previous: Issue, issue: Issue): Partial<Issue> {
+function issueUpdatedFrom(
+	event: Extract<ChangeEvent, { type: "issue.updated" }>,
+): Partial<Issue> | undefined {
+	const previous = toIssue(event.previous);
+	const issue = toIssue(event.issue);
 	const from: Record<string, unknown> = {};
 	for (const field of Object.keys(issue) as (keyof Issue)[]) {
 		if (UNREPORTED.has(field)) continue;
@@ -367,7 +399,8 @@ function updatedFrom(previous: Issue, issue: Issue): Partial<Issue> {
 			from[field] = previous[field];
 		}
 	}
-	return from as Partial<Issue>;
+	// An update to the manual order alone is not worth telling anyone.
+	return Object.keys(from).length ? (from as Partial<Issue>) : undefined;
 }
 
 // Management, by admins through a gateway. Each runs inside a transaction.

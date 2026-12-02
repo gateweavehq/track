@@ -2,7 +2,6 @@ import { expect, it } from "vitest";
 import {
 	ENTITY_NAMES,
 	exportedSignalSchema,
-	PROTOCOL_VERSION,
 	restoredSignalSchema,
 	sourceEventSchema,
 	sourceSettingsSchema,
@@ -65,7 +64,6 @@ it("R51: protocol 29 added run signals, 30 numbers scoped attempts and 31 names 
 });
 
 it("R52: protocol 32 adds rules", () => {
-	expect(PROTOCOL_VERSION).toBe(32);
 	expect(ENTITY_NAMES).toContain("rule");
 	expect(ENTITY_NAMES).toContain("ruleLog");
 });

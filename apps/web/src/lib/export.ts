@@ -367,18 +367,18 @@ export function workspaceToJson(
 			projects: slice.projects,
 			projectUpdates: slice.projectUpdates,
 			cycles: slice.cycles,
-			issues: slice.issues.map((issue) => ({
+			issues: slice.issues.map(({ undoFieldVersions: _, ...issue }) => ({
 				...issue,
 				key: issueKey(slice.teamsById.get(issue.teamId), issue),
 			})),
 			// Whole, from the server. Never left out without a word: `notes` says so when they are.
-			archivedIssues: slice.archived.map((issue) => ({
+			archivedIssues: slice.archived.map(({ undoFieldVersions: _, ...issue }) => ({
 				...issue,
 				key: issueKey(slice.teamsById.get(issue.teamId), issue),
 			})),
 			notes: slice.archivedLeftOut > 0 ? [archivedLeftOutNote(slice.archivedLeftOut)] : [],
 			comments: slice.comments,
-			activities: slice.activities,
+			activities: slice.activities.map(({ undoVersion: _, ...activity }) => activity),
 			relations: slice.relations,
 		},
 		null,

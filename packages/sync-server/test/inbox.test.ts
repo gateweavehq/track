@@ -587,8 +587,10 @@ describe("workspaces from before the inbox", () => {
 			db.run(sql`drop table work_run_requests`);
 			db.run(sql`drop table signals`);
 			db.run(sql`drop table sources`);
+			db.run(sql`drop table agent_issue_edits`);
 			db.run(sql`drop table rule_logs`);
 			db.run(sql`drop table rules`);
+			db.run(sql`alter table activities drop column undo`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${inbox.when}`);
 			await migrate(db, migrations);
 		});

@@ -111,23 +111,27 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 	if (!entry) throw new Error("Missing sources migration");
 	await runInDurableObject(workspace, async (_, state) => {
 		const db = drizzle(state.storage, { schema });
+		const tables = () =>
+			db.all<{ name: string; sql: string }>(
+				sql`select name, sql from sqlite_master where type='table' order by name`,
+			);
+		const activityTable = tables().find(({ name }) => name === "activities");
 		db.run(sql`drop table panel_seats`);
 		db.run(sql`drop table panels`);
 		db.run(sql`drop table work_run_attempts`);
 		db.run(sql`drop table work_run_requests`);
 		db.run(sql`drop table signals`);
 		db.run(sql`drop table sources`);
+		db.run(sql`drop table agent_issue_edits`);
 		db.run(sql`drop table rule_logs`);
 		db.run(sql`drop table rules`);
+		db.run(sql`alter table activities drop column undo`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
-		const tables = () =>
-			db.all<{ name: string; sql: string }>(
-				sql`select name, sql from sqlite_master where type='table' order by name`,
-			);
-		const previous = tables();
+		const previous = tables().filter(({ name }) => name !== "activities");
 		await migrate(db, migrations);
 		const current = tables();
 		const added = [
+			"agent_issue_edits",
 			"panel_seats",
 			"panels",
 			"rule_logs",
@@ -137,7 +141,10 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 			"work_run_attempts",
 			"work_run_requests",
 		];
-		expect(current.filter(({ name }) => !added.includes(name))).toEqual(previous);
+		expect(current.filter(({ name }) => name !== "activities" && !added.includes(name))).toEqual(
+			previous,
+		);
+		expect(current.find(({ name }) => name === "activities")).toEqual(activityTable);
 		expect(
 			current
 				.filter(({ name }) => added.includes(name))
@@ -205,8 +212,10 @@ it("WEB-86: attempts claimed before numbering get their number, and other runs k
 		db.run(sql`alter table signals drop column assign_stamp`);
 		db.run(sql`drop table panel_seats`);
 		db.run(sql`drop table panels`);
+		db.run(sql`drop table agent_issue_edits`);
 		db.run(sql`drop table rule_logs`);
 		db.run(sql`drop table rules`);
+		db.run(sql`alter table activities drop column undo`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
 		await migrate(db, migrations);
 	});
@@ -279,8 +288,10 @@ it("WEB-84: attempts claimed before 0039 get their registration's repository, ot
 		db.run(sql`alter table signals drop column assign_stamp`);
 		db.run(sql`drop table panel_seats`);
 		db.run(sql`drop table panels`);
+		db.run(sql`drop table agent_issue_edits`);
 		db.run(sql`drop table rule_logs`);
 		db.run(sql`drop table rules`);
+		db.run(sql`alter table activities drop column undo`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
 		await migrate(db, migrations);
 	});

@@ -9,7 +9,7 @@ import { recordActivity } from "./activity";
 import { syncArchive } from "./archive";
 import * as schema from "./db/schema";
 import { ChangeSet, type WriteResult } from "./log";
-import { type Db, toIssue } from "./state";
+import { type Db, toReplicaIssue } from "./state";
 import { teamStatuses } from "./statuses";
 import { queueDeliveries } from "./webhooks";
 
@@ -114,7 +114,7 @@ function closeUntouched(
 			.returning()
 			.get();
 		if (!row) continue;
-		changes.put("issue", toIssue(row));
+		changes.put("issue", toReplicaIssue(row));
 		// The team's rule rather than anyone's change to the issue: webhooks hear of it, inboxes not.
 		changes.events.push({ type: "issue.updated", issue: row, previous: issue, quiet: true });
 		recordActivity(db, changes, issue, SYSTEM_ACTOR_ID, {
@@ -148,7 +148,7 @@ function archiveUntouched(
 			.returning()
 			.get();
 		if (!row) continue;
-		changes.put("issue", toIssue(row));
+		changes.put("issue", toReplicaIssue(row));
 		syncArchive(db, changes, issue, row);
 		changes.events.push({ type: "issue.updated", issue: row, previous: issue, quiet: true });
 		recordActivity(db, changes, issue, SYSTEM_ACTOR_ID, { type: "archived", archived: true });

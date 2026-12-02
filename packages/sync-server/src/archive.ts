@@ -18,7 +18,15 @@ import {
 } from "drizzle-orm";
 import * as schema from "./db/schema";
 import { type ChangeSet, onlyArchived } from "./log";
-import { type Db, toActivity, toComment, toIssue, toProposal, toPullRequest } from "./state";
+import {
+	type Db,
+	toActivity,
+	toComment,
+	toIssue,
+	toProposal,
+	toPullRequest,
+	toReplicaActivity,
+} from "./state";
 
 /**
  * Keeps replicas in step when an issue is archived or restored. Replicas hold an archived issue
@@ -50,7 +58,7 @@ export function syncArchive(
 		return;
 	}
 	for (const comment of comments) changes.put("comment", toComment(comment));
-	for (const activity of activities) changes.put("activity", toActivity(activity));
+	for (const activity of activities) changes.put("activity", toReplicaActivity(activity));
 	for (const proposal of proposals) changes.put("proposal", toProposal(proposal));
 	for (const pullRequest of pullRequests) changes.put("pullRequest", toPullRequest(pullRequest));
 }
