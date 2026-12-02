@@ -101,8 +101,18 @@ function ensureBucket() {
 }
 
 // Only the selected Wrangler environment's vars are uploaded by this deploy. Process env is not
-// allowed to mask them, nor to spoof the environment/test-mode markers.
+// allowed to mask them, nor to spoof the environment markers.
 assertNoConfiguredTestKeys(readDeployConfig(root).vars ?? {});
+// The mode the Worker reads decides whether Turnstile's test keys may pass, and anything but an
+// explicit local or staging mode is production to it. A cloud deploy whose variable is missing
+// or mistyped fails closed at runtime either way, but then the deployment answers as production
+// while its operator believes otherwise — stop it here instead.
+if (
+	process.env.CLOUDFLARE_ENV === "cloud" &&
+	readDeployConfig(root).vars?.GATEWEAVE_ENVIRONMENT !== "cloud"
+) {
+	throw new Error('The cloud deploy must set GATEWEAVE_ENVIRONMENT to "cloud" in wrangler.jsonc');
+}
 run("vite", "vite", ["build"]);
 ensureBucket();
 const exists = databaseExists();

@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, defaultParseSearch, Link } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { z } from "zod";
 import { AuthPage } from "#/components/auth-page";
@@ -17,6 +17,10 @@ const resetSearch = z.object({
 	error: z.string().optional().catch(undefined),
 });
 
+type ResetOutcome =
+	| { status: "pending" | "done" | "expired" }
+	| { status: "error"; message: string };
+
 export const Route = createFileRoute("/reset-password")({
 	validateSearch: resetSearch,
 	// The token is in this page's URL, so it must not travel on as a referrer.
@@ -31,21 +35,13 @@ function ResetPasswordPage() {
 	// Only the browser can read the fragment, so until this has run there is nothing to say.
 	const [passedOn, setPassedOn] = useState<string | null | undefined>(undefined);
 	const token = passedOn ?? emailed;
-	const [expired, setExpired] = useState(false);
-	const [done, setDone] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-	const [pending, setPending] = useState(false);
+	// Each link keeps its own result for the life of this page, including on back navigation.
+	const [outcomes, setOutcomes] = useState(() => new Map<string, ResetOutcome>());
+	const shown = token ? outcomes.get(token) : undefined;
 	useDocumentTitle("Choose a new password");
 
 	useEffect(() => {
-		const readFragment = () => {
-			setPassedOn(window.location.hash.slice(1) || null);
-			// A replacement link in the same tab must not inherit the last link's outcome.
-			setExpired(false);
-			setError(null);
-			setDone(false);
-			setPending(false);
-		};
+		const readFragment = () => setPassedOn(window.location.hash.slice(1) || null);
 		readFragment();
 		window.addEventListener("hashchange", readFragment);
 		return () => window.removeEventListener("hashchange", readFragment);
@@ -53,31 +49,41 @@ function ResetPasswordPage() {
 
 	async function onSubmit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
+		// History can change the fragment without notifying the listener.
+		const { hash, search } = window.location;
+		const fragment = hash.slice(1) || null;
+		const submittedToken = fragment ?? resetSearch.parse(defaultParseSearch(search)).token;
+		if (!submittedToken) return;
+		setPassedOn(fragment);
 		const form = new FormData(event.currentTarget);
 		const password = String(form.get("password"));
 		if (password !== String(form.get("confirm"))) {
-			setError("The passwords do not match");
+			setOutcomes((current) =>
+				new Map(current).set(submittedToken, {
+					status: "error",
+					message: "The passwords do not match",
+				}),
+			);
 			return;
 		}
-		// The fragment can move on before React re-renders, and even before its listener has
-		// run; what the browser shows now is the only token worth submitting. Read it before
-		// anything that locks the form, so a missing one leaves the form usable.
-		const submittedToken = window.location.hash.slice(1) || emailed;
-		if (!submittedToken) return;
-		setPending(true);
-		setError(null);
+		const attempt: ResetOutcome = { status: "pending" };
+		setOutcomes((current) => new Map(current).set(submittedToken, attempt));
 		const result = await authClient.resetPassword({ newPassword: password, token: submittedToken });
-		if ((window.location.hash.slice(1) || emailed) !== submittedToken) return;
-		setPending(false);
+		let next: ResetOutcome = { status: "done" };
 		if (result.error) {
-			if (result.error.code === "INVALID_TOKEN") setExpired(true);
-			else setError(result.error.message ?? "Something went wrong");
-			return;
+			next =
+				result.error.code === "INVALID_TOKEN"
+					? { status: "expired" }
+					: { status: "error", message: result.error.message ?? "Something went wrong" };
 		}
-		setDone(true);
+		setOutcomes((current) =>
+			current.get(submittedToken) === attempt
+				? new Map(current).set(submittedToken, next)
+				: current,
+		);
 	}
 
-	if (done) {
+	if (shown?.status === "done") {
 		return (
 			<AuthPage
 				legal={legal}
@@ -99,7 +105,7 @@ function ResetPasswordPage() {
 		);
 	}
 
-	if (!token || linkError || expired) {
+	if (!token || linkError || shown?.status === "expired") {
 		return (
 			<AuthPage
 				legal={legal}
@@ -139,12 +145,12 @@ function ResetPasswordPage() {
 						required
 					/>
 				</div>
-				{error && (
+				{shown?.status === "error" && (
 					<p role="alert" className="text-sm text-destructive">
-						{error}
+						{shown.message}
 					</p>
 				)}
-				<LiveButton type="submit" className="w-full" disabled={pending}>
+				<LiveButton type="submit" className="w-full" disabled={shown?.status === "pending"}>
 					Change password
 				</LiveButton>
 			</form>

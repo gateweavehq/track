@@ -201,7 +201,7 @@ describe("request form", () => {
 		const local = await setUpTrack({
 			TURNSTILE_SITE_KEY: turnstileTestKeys.alwaysPass.siteKey,
 			TURNSTILE_SECRET_KEY: turnstileTestKeys.alwaysPass.secretKey,
-			TURNSTILE_TEST_MODE: "1",
+			GATEWEAVE_ENVIRONMENT: "local",
 		});
 		try {
 			const key = await turnOnFor(local.instance, local.workspace, local.owner);
@@ -216,25 +216,30 @@ describe("request form", () => {
 		}
 	});
 
-	it("keeps rejecting the always-pass pair outside an explicit test environment", async () => {
-		const production = await setUpTrack({
-			TURNSTILE_SITE_KEY: turnstileTestKeys.alwaysPass.siteKey,
-			TURNSTILE_SECRET_KEY: turnstileTestKeys.alwaysPass.secretKey,
-		});
-		try {
-			const key = await turnOnFor(production.instance, production.workspace, production.owner);
-			for (const token of ["browser-test-token", ""]) {
-				const response = await submitTo(production.instance, production.workspace, key, {
-					title: "No dummy challenges",
-					"cf-turnstile-response": token,
-				});
-				expect(response.status).toBe(403);
+	// An unset mode is production: a deployment that never named its environment fails closed
+	// rather than let the always-pass pair through.
+	it.each([
+		["unset", {}],
+		["an unknown", { GATEWEAVE_ENVIRONMENT: "cluod" }],
+	])(
+		"treats %s mode as production and refuses to answer on the always-pass pair",
+		async (_name, mode) => {
+			const production = await startTrack(origin, {
+				vars: {
+					...mode,
+					TURNSTILE_SITE_KEY: turnstileTestKeys.alwaysPass.siteKey,
+					TURNSTILE_SECRET_KEY: turnstileTestKeys.alwaysPass.secretKey,
+				},
+			});
+			try {
+				const response = await production.fetch(`${origin}/login`);
+				expect(response.status).toBeGreaterThanOrEqual(500);
 				await response.text();
+			} finally {
+				await production.dispose();
 			}
-		} finally {
-			await production.instance.dispose();
-		}
-	});
+		},
+	);
 
 	it("returns 404 for an enabled team form while the server has no Turnstile keys", async () => {
 		const withoutKeys = await setUpTrack({ TURNSTILE_SITE_KEY: "", TURNSTILE_SECRET_KEY: "" });
@@ -261,6 +266,7 @@ describe("request form", () => {
 		const local = await setUpTrack({
 			TURNSTILE_SITE_KEY: siteKey,
 			TURNSTILE_SECRET_KEY: secretKey,
+			GATEWEAVE_ENVIRONMENT: "local",
 		});
 		try {
 			const key = await turnOnFor(local.instance, local.workspace, local.owner);
@@ -329,21 +335,20 @@ describe("request form", () => {
 		}
 	});
 
-	it("ignores a test-mode marker in production", async () => {
-		const production = await startTrack(origin, {
+	it("answers locally on the always-pass pair when the mode is explicitly local", async () => {
+		const local = await startTrack(origin, {
 			vars: {
-				GATEWEAVE_ENVIRONMENT: "cloud",
-				TURNSTILE_TEST_MODE: "1",
+				GATEWEAVE_ENVIRONMENT: "local",
 				TURNSTILE_SITE_KEY: turnstileTestKeys.alwaysPass.siteKey,
 				TURNSTILE_SECRET_KEY: turnstileTestKeys.alwaysPass.secretKey,
 			},
 		});
 		try {
-			const response = await production.fetch(`${origin}/login`);
-			expect(response.status).toBeGreaterThanOrEqual(500);
+			const response = await local.fetch(`${origin}/login`);
+			expect(response.status).toBe(200);
 			await response.text();
 		} finally {
-			await production.dispose();
+			await local.dispose();
 		}
 	});
 
