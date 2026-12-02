@@ -397,6 +397,40 @@ test("sign-out clears invitation handoffs except for the invite page's account s
 	}
 });
 
+test("opening an invitation twice keeps the second sign-up on the first flow", async ({
+	page,
+	browser,
+}) => {
+	const workspace = await startWorkspace(page);
+	const guest = newPerson("reopened-guest");
+	await page.goto(`/${workspace.slug}/settings/members`);
+	await page.getByLabel("Email address").fill(guest.email);
+	await page.getByRole("button", { name: "Create invite link" }).click();
+	const link = await page.getByLabel("Invite link").inputValue();
+
+	const guestContext = await newBrowserContext(browser);
+	try {
+		const guestPage = await guestContext.newPage();
+		await guestPage.goto(link);
+		await expect(guestPage.getByRole("heading", { name: `Join ${workspace.name}` })).toBeVisible();
+		await guestPage.goto(link);
+		await expect(guestPage.getByRole("heading", { name: `Join ${workspace.name}` })).toBeVisible();
+		const signUpLink = await guestPage
+			.getByRole("link", { name: "Create an account" })
+			.getAttribute("href");
+		if (!signUpLink) throw new Error("The invitation has no sign-up link");
+
+		await guestPage.goto(signUpLink);
+		await waitForHydration(guestPage);
+		await guestPage.getByLabel("Name").fill(guest.name);
+		await guestPage.getByLabel("Password").fill(guest.password);
+		await guestPage.getByRole("button", { name: "Create account" }).click();
+		await expect(guestPage.getByRole("button", { name: `Join ${workspace.name}` })).toBeVisible();
+	} finally {
+		await guestContext.close();
+	}
+});
+
 test("interleaved invitation sign-ups return to their own invitation", async ({
 	page,
 	browser,

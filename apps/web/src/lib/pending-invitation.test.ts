@@ -91,7 +91,7 @@ describe("pending invitation storage", () => {
 	it("keeps the flow already in flight when the same invitation opens again", () => {
 		stubStorage();
 		rememberPendingInvitation("invitation-1", "flow-1", 1_000);
-		rememberPendingInvitation("invitation-1", "flow-2", 2_000);
+		expect(rememberPendingInvitation("invitation-1", "flow-2", 2_000)).toBe("flow-1");
 
 		expect(readPendingInvitationForFlow("flow-1", 2_001)).toEqual({
 			invitationId: "invitation-1",
@@ -120,6 +120,7 @@ describe("pending invitation storage", () => {
 				invitations: {
 					"bad/id": { expiresAt: 9_000, updatedAt: 3_000, flow: "bad-flow" },
 					"missing-fields": { updatedAt: 4_000, flow: "bad-flow" },
+					"string-expiry": { expiresAt: "9000", updatedAt: 5_000, flow: "bad-flow" },
 					"valid-invitation": { expiresAt: 9_000, updatedAt: 2_000, flow: "valid-flow" },
 				},
 			}),

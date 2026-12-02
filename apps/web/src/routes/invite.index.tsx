@@ -90,8 +90,9 @@ function FragmentInvitePage() {
 				}
 				if (link.fromHash) {
 					const nextFlow = newInvitationFlow();
-					handoffFailed = !rememberPendingInvitation(link.fromHash, nextFlow);
-					flow = handoffFailed ? undefined : nextFlow;
+					const rememberedFlow = rememberPendingInvitation(link.fromHash, nextFlow);
+					handoffFailed = rememberedFlow === false;
+					flow = rememberedFlow === false ? undefined : rememberedFlow;
 					// The handoff is in storage now when the browser allows it; leave no bearer token in
 					// history or a copied address either way.
 					window.history.replaceState(null, "", window.location.pathname);

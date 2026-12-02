@@ -115,15 +115,21 @@ export function newInvitationFlow(): string {
 /**
  * Keeps one browser handoff per invitation while sign-in, a social provider or email verification
  * leaves this page. localStorage, not sessionStorage, because an email link often opens a new tab.
+ * Returns the flow return links must use, or false when storage is unavailable.
  */
-export function rememberPendingInvitation(id: string, flow: string, now = Date.now()): boolean {
+export function rememberPendingInvitation(
+	id: string,
+	flow: string,
+	now = Date.now(),
+): string | false {
 	const store = storage();
 	if (!store) return false;
 	try {
 		const entries = readEntries(store, now);
-		entries[id] = { expiresAt: now + LIFETIME_MS, updatedAt: now, flow: entries[id]?.flow ?? flow };
+		const keptFlow = entries[id]?.flow ?? flow;
+		entries[id] = { expiresAt: now + LIFETIME_MS, updatedAt: now, flow: keptFlow };
 		writeEntries(store, entries);
-		return true;
+		return keptFlow;
 	} catch {
 		return false;
 	}

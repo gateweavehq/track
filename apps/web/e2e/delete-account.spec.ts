@@ -25,16 +25,11 @@ test("someone deletes their account, and their name goes from what the team sees
 		const posted = page.getByRole("article").filter({ hasText: "Over to you" });
 		await expect(posted.getByText(`@${guest.name}`, { exact: true })).toBeVisible();
 
-		// A wrong password leaves everything as it was.
+		// A wrong password leaves everything as it was, including the invitation handoff.
 		await guestPage.goto(`/${slug}`);
 		await guestPage.getByRole("button", { name: workspace.name }).first().click();
 		await guestPage.getByRole("menuitem", { name: "Your account" }).click();
 		await expect(guestPage.getByRole("heading", { name: "Your account" })).toBeVisible();
-		await guestPage.getByRole("button", { name: "Delete account" }).click();
-		await guestPage.getByLabel("Your password").fill("not-the-password");
-		await guestPage.getByRole("button", { name: "Delete my account" }).click();
-		await expect(guestPage.getByRole("alert")).toHaveText("That password is not right.");
-
 		await guestPage.evaluate(() => {
 			window.localStorage.setItem(
 				"gateweave.track.pendingInvitation",
@@ -49,6 +44,16 @@ test("someone deletes their account, and their name goes from what the team sees
 				}),
 			);
 		});
+		await guestPage.getByRole("button", { name: "Delete account" }).click();
+		await guestPage.getByLabel("Your password").fill("not-the-password");
+		await guestPage.getByRole("button", { name: "Delete my account" }).click();
+		await expect(guestPage.getByRole("alert")).toHaveText("That password is not right.");
+		expect(
+			await guestPage.evaluate(() =>
+				window.localStorage.getItem("gateweave.track.pendingInvitation"),
+			),
+		).toContain("pending-invitation");
+
 		await guestPage.getByLabel("Your password").fill(guest.password);
 		await guestPage.getByRole("button", { name: "Delete my account" }).click();
 		await expect(guestPage.getByRole("heading", { name: "Your account is deleted" })).toBeVisible();
