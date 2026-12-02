@@ -235,6 +235,8 @@ test("a person confirms a selected agent edit chain offline and sees its batch r
 	await expect(dialog.getByText(/incomplete or stale chain/)).toBeVisible();
 	await dialog.getByRole("button", { name: "Undo selected" }).click();
 	await expect(activity.getByText("Batch undo queued")).toBeVisible();
+	await expect(activity.getByText("Revert queued", { exact: true })).toHaveCount(2);
+	await expect(activity.getByRole("button", { name: "Undo priority change" })).toHaveCount(0);
 	await expect(syncBadge(page)).toContainText("1 unsynced");
 	await expect(activity.getByText("Reverted", { exact: true })).toHaveCount(0);
 	await network.goOnline();

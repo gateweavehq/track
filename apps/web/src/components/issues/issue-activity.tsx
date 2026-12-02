@@ -150,14 +150,42 @@ function ActivitySection({
 		ids: string[];
 	} | null>(null);
 	const [confirmBatch, setConfirmBatch] = useState(false);
+	const [, refreshDeadlines] = useState(0);
+	const queuedIds = new Set<string>();
+	let batchPending = false;
+	for (const { mutation } of client.getPending()) {
+		if (mutation.name === "activity.undo" && mutation.args.issueId === issue.id) {
+			queuedIds.add(mutation.args.activityId);
+		}
+		if (mutation.name === "activity.undoBatch" && mutation.args.issueId === issue.id) {
+			batchPending = true;
+			for (const id of mutation.args.activityIds) queuedIds.add(id);
+		}
+	}
 	const now = Date.now();
 	const candidates = activity.filter(
 		(row) =>
+			canUndo &&
 			row.undoUntil !== undefined &&
 			row.undoUntil > now &&
 			(row.change.type === "priority" || row.change.type === "estimate") &&
-			!reverted.has(row.id),
+			!reverted.has(row.id) &&
+			!queuedIds.has(row.id),
 	);
+	const nextDeadline = candidates.reduce(
+		(deadline, row) => Math.min(deadline, row.undoUntil ?? Infinity),
+		Infinity,
+	);
+	useEffect(() => {
+		if (!Number.isFinite(nextDeadline)) return;
+		const delay = () => Math.max(0, Math.min(nextDeadline - Date.now(), 2_147_483_647));
+		function checkDeadline() {
+			if (Date.now() >= nextDeadline) refreshDeadlines((tick) => tick + 1);
+			else timer = setTimeout(checkDeadline, delay());
+		}
+		let timer = setTimeout(checkDeadline, delay());
+		return () => clearTimeout(timer);
+	}, [nextDeadline]);
 	const candidateCounts = new Map<string, number>();
 	for (const { actorId } of candidates) {
 		candidateCounts.set(actorId, (candidateCounts.get(actorId) ?? 0) + 1);
@@ -166,12 +194,6 @@ function ActivitySection({
 		candidates.filter((row) => (candidateCounts.get(row.actorId) ?? 0) >= 2).map((row) => row.id),
 	);
 	const selectedIds = selected?.ids.filter((id) => candidateIds.has(id)) ?? [];
-	const batchPending = client
-		.getPending()
-		.some(
-			({ mutation }) =>
-				mutation.name === "activity.undoBatch" && mutation.args.issueId === issue.id,
-		);
 	const toggle = (entry: Activity) =>
 		setSelection((current) => {
 			const ids =
@@ -272,9 +294,10 @@ function ActivitySection({
 										)}
 										<UndoActivityAction
 											activity={entry.activity}
-											until={entry.activity.undoUntil}
 											fieldVersions={issue.undoFieldVersions}
 											reverted={reverted.has(entry.key)}
+											pending={queuedIds.has(entry.key)}
+											expired={now >= entry.activity.undoUntil}
 										/>
 									</>
 								)}
@@ -382,33 +405,20 @@ function estimateValue(value: number | null): string {
 
 function UndoActivityAction({
 	activity,
-	until,
 	fieldVersions,
 	reverted,
+	pending,
+	expired,
 }: {
 	activity: Activity;
-	until: number;
 	fieldVersions: Issue["undoFieldVersions"];
 	reverted: boolean;
+	pending: boolean;
+	expired: boolean;
 }) {
 	const { id, issueId, change } = activity;
 	const client = useSyncClient();
-	useSyncStatus();
-	const pending = client
-		.getPending()
-		.some(({ mutation }) => mutation.name === "activity.undo" && mutation.args.activityId === id);
 	const [confirming, setConfirming] = useState(false);
-	const [expired, setExpired] = useState(() => Date.now() >= until);
-	useEffect(() => {
-		if (reverted || expired) return;
-		const delay = () => Math.max(0, Math.min(until - Date.now(), 2_147_483_647));
-		function checkDeadline() {
-			if (Date.now() >= until) setExpired(true);
-			else timer = setTimeout(checkDeadline, delay());
-		}
-		let timer = setTimeout(checkDeadline, delay());
-		return () => clearTimeout(timer);
-	}, [expired, reverted, until]);
 
 	if (change.type !== "priority" && change.type !== "estimate") return null;
 	if (reverted) return <span className="leading-5">Reverted</span>;
