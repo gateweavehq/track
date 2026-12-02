@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MemberProfile, WebhookResult, WorkspaceLink } from "../src";
 import { advanceCycles } from "../src/cycles";
 import * as schema from "../src/db/schema";
-import { sealedKeyId } from "../src/webhook-secrets";
+import { fromBase64, sealedKeyId, toBase64, webhookSealer } from "../src/webhook-secrets";
 import { RETRY_DELAYS_MS } from "../src/webhooks";
 import { freshWorkspace, type Workspace } from "./client";
 import { webhookSecretSettings } from "./worker";
@@ -1576,6 +1576,35 @@ async function restart(workspace: Workspace): Promise<Workspace> {
 	return fresh;
 }
 
+async function craftSealedSecret(
+	keyScope: string,
+	aadScope: string,
+	keyId: string,
+	plaintext: string,
+): Promise<string> {
+	const bytes = fromBase64(KEY_A);
+	const hkdf = await crypto.subtle.importKey("raw", bytes, "HKDF", false, ["deriveKey"]);
+	const key = await crypto.subtle.deriveKey(
+		{
+			name: "HKDF",
+			hash: "SHA-256",
+			salt: new TextEncoder().encode("gateweave-track/webhook-secrets/v1"),
+			info: new TextEncoder().encode(keyScope),
+		},
+		hkdf,
+		{ name: "AES-GCM", length: 256 },
+		false,
+		["encrypt"],
+	);
+	const iv = crypto.getRandomValues(new Uint8Array(12));
+	const data = await crypto.subtle.encrypt(
+		{ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(aadScope) },
+		key,
+		new TextEncoder().encode(plaintext),
+	);
+	return `v1.${keyId}.${toBase64(iv)}.${toBase64(new Uint8Array(data))}`;
+}
+
 async function storedSecret(workspace: Workspace, webhookId: string) {
 	return runInDurableObject(
 		workspace,
@@ -1685,6 +1714,102 @@ describe("sealing signing secrets", () => {
 			"webhook: signing secret could not be opened",
 			expect.objectContaining({ deliveryId: delivery?.id }),
 		);
+	});
+
+	it("binds seals to their workspace and never reuses an IV", async () => {
+		const settings = { SECRETS_KEY: KEY_A };
+		const first = await webhookSealer(settings, "w-one");
+		const other = await webhookSealer(settings, "w-other");
+		if (!first || !other) throw new Error("missing test sealer");
+		const sealed = await first.seal("whsec_test-secret");
+		const sealedAgain = await first.seal("whsec_test-secret");
+		expect(sealedAgain).not.toBe(sealed);
+		await expect(first.open(sealed)).resolves.toBe("whsec_test-secret");
+		await expect(other.open(sealed)).rejects.toThrow("could not be opened");
+		const exact = await craftSealedSecret("w-one", "w-one", first.currentId, "whsec_test-secret");
+		await expect(first.open(exact)).resolves.toBe("whsec_test-secret");
+		const noAad = await craftSealedSecret("w-one", "", first.currentId, "whsec_test-secret");
+		await expect(first.open(noAad)).rejects.toThrow("could not be opened");
+		const noScope = await craftSealedSecret("", "w-one", first.currentId, "whsec_test-secret");
+		await expect(first.open(noScope)).rejects.toThrow("could not be opened");
+	});
+
+	it("refuses an invalid SECRETS_KEY instead of falling back to plaintext", async () => {
+		await expect(webhookSealer({ SECRETS_KEY: "not base64!" }, "w-one")).rejects.toThrow(
+			"SECRETS_KEY must be base64",
+		);
+		await expect(webhookSealer({ SECRETS_KEY: "YQ==" }, "w-one")).rejects.toThrow(
+			"at least 32 bytes",
+		);
+	});
+
+	it("keeps reads and writes available with an invalid sealing key", async () => {
+		for (const [setting, settings] of [
+			["SECRETS_KEY", { SECRETS_KEY: "YQ==" }],
+			["SECRETS_KEY_PREVIOUS", { SECRETS_KEY: KEY_A, SECRETS_KEY_PREVIOUS: "YQ==" }],
+		] as const) {
+			clearSecretKeys();
+			Object.assign(webhookSecretSettings, settings);
+			const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+			const workspace = freshWorkspace();
+			expect(workspace.snapshot(owner)).toBeTruthy();
+			await mutate(workspace, owner, {
+				name: "team.create",
+				args: { id: `team-${setting}`, key: "ENG", name: "Engineering" },
+			});
+			expect(
+				await workspace.createWebhook(owner, link, {
+					url: HOOK_URL,
+					events: ["issue.created"],
+					teamId: null,
+					agentId: null,
+				}),
+			).toMatchObject({ ok: false, reason: "invalid", message: `${setting} is invalid` });
+			expect(errors).toHaveBeenCalledWith(
+				"webhook secrets: sealing key invalid; webhook operations unavailable",
+				{ setting },
+			);
+			vi.restoreAllMocks();
+		}
+	});
+
+	it("leaves deliveries pending when the sealing key is invalid", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		receiver();
+		const workspace = await workspaceWithTeams();
+		await createHook(workspace);
+		webhookSecretSettings.SECRETS_KEY = "YQ==";
+		const broken = await restart(workspace);
+		expect(broken.snapshot(owner)).toBeTruthy();
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		await createIssue(broken, owner, "issue-invalid-key");
+		await runDurableObjectAlarm(broken);
+		await vi.waitFor(async () => {
+			const [delivery] = await deliveries(broken);
+			if (!delivery) throw new Error("delivery missing");
+			expect(delivery.status).toBe("pending");
+		});
+		const [delivery] = await deliveries(broken);
+		expect(delivery?.error).toBeNull();
+		expect(errors).toHaveBeenCalledWith(
+			"webhook: deliveries left pending; signing secrets unavailable",
+			{ reason: "SECRETS_KEY is invalid" },
+		);
+	});
+
+	it("refuses to seal for an unnamed workspace object", async () => {
+		await expect(webhookSealer({ SECRETS_KEY: KEY_A }, undefined)).rejects.toThrow(
+			"named workspace",
+		);
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const unnamed = env.WORKSPACE.get(env.WORKSPACE.newUniqueId());
+		expect(unnamed.snapshot(owner)).toBeTruthy();
+		await mutate(unnamed, owner, {
+			name: "team.create",
+			args: { id: "team-unnamed", key: "ENG", name: "Engineering" },
+		});
+		await expect(createHook(unnamed)).rejects.toThrow("named workspace");
 	});
 
 	it("keeps plaintext behavior unchanged without SECRETS_KEY", async () => {
