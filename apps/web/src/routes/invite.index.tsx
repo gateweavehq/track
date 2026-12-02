@@ -12,13 +12,17 @@ import {
 	clearPendingInvitation,
 	invitationForPage,
 	readPendingInvitation,
+	readPendingInvitationForFlow,
 	rememberPendingInvitation,
 } from "#/lib/pending-invitation";
 import { getLegalLinks } from "#/lib/session";
 
 export const Route = createFileRoute("/invite/")({
 	// A verification link that failed sends the browser back here with an error code.
-	validateSearch: z.object({ error: z.string().optional().catch(undefined) }),
+	validateSearch: z.object({
+		error: z.string().optional().catch(undefined),
+		flow: z.string().max(128).optional().catch(undefined),
+	}),
 	loader: () => getLegalLinks(),
 	component: FragmentInvitePage,
 });
@@ -27,12 +31,13 @@ type State =
 	| { status: "loading" }
 	| { status: "missing" }
 	| { status: "malformed" }
-	| { status: "network-error"; invitationId: string; handoffFailed: boolean }
+	| { status: "network-error"; invitationId: string; handoffFailed: boolean; flow?: string }
 	| {
 			status: "ready";
 			invitationId: string;
 			preview: InvitationPreviewResult;
 			handoffFailed: boolean;
+			flow?: string;
 	  };
 
 /**
@@ -41,10 +46,14 @@ type State =
  */
 function FragmentInvitePage() {
 	const legal = Route.useLoaderData();
-	const { error } = Route.useSearch();
+	const { error, flow: returnedFlow } = Route.useSearch();
 	const [state, setState] = useState<State>({ status: "loading" });
 	const [retryCount, setRetryCount] = useState(0);
-	const retryInvitation = useRef<{ invitationId: string; handoffFailed: boolean } | null>(null);
+	const retryInvitation = useRef<{
+		invitationId: string;
+		handoffFailed: boolean;
+		flow?: string;
+	} | null>(null);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -57,15 +66,19 @@ function FragmentInvitePage() {
 			retryInvitation.current = null;
 			let invitationId: string;
 			let handoffFailed = false;
+			let flow: string | undefined;
 			if (retry) {
 				// A retry must use the invitation already in memory: the fragment is deliberately gone
 				// and a browser that refused storage has no fallback left.
 				invitationId = retry.invitationId;
 				handoffFailed = retry.handoffFailed;
+				flow = retry.flow;
 			} else {
-				const link = invitationForPage(window.location.hash, readPendingInvitation());
+				const stored = returnedFlow
+					? readPendingInvitationForFlow(returnedFlow)
+					: readPendingInvitation();
+				const link = invitationForPage(window.location.hash, stored?.invitationId);
 				if (link.kind === "malformed") {
-					clearPendingInvitation();
 					window.history.replaceState(null, "", window.location.pathname + window.location.search);
 					setState({ status: "malformed" });
 					return;
@@ -75,22 +88,24 @@ function FragmentInvitePage() {
 					return;
 				}
 				if (link.fromHash) {
-					handoffFailed = !rememberPendingInvitation(link.fromHash);
+					flow = rememberPendingInvitation(link.fromHash);
+					handoffFailed = !flow;
 					// The handoff is in storage now when the browser allows it; leave no bearer token in
 					// history or a copied address either way.
 					window.history.replaceState(null, "", window.location.pathname + window.location.search);
 				}
 				invitationId = link.invitationId;
+				if (!link.fromHash) flow = stored?.flow;
 			}
 			previewInvitation({ data: invitationId })
 				.then((preview) => {
 					if (cancelled || current !== attempt) return;
-					if (!preview.invitation) clearPendingInvitation();
-					setState({ status: "ready", invitationId, preview, handoffFailed });
+					if (!preview.invitation) clearPendingInvitation(invitationId);
+					setState({ status: "ready", invitationId, preview, handoffFailed, flow });
 				})
 				.catch(() => {
 					if (cancelled || current !== attempt) return;
-					setState({ status: "network-error", invitationId, handoffFailed });
+					setState({ status: "network-error", invitationId, handoffFailed, flow });
 				});
 		};
 		openInvitation();
@@ -99,7 +114,7 @@ function FragmentInvitePage() {
 			cancelled = true;
 			window.removeEventListener("hashchange", openInvitation);
 		};
-	}, [retryCount]);
+	}, [retryCount, returnedFlow]);
 
 	if (state.status === "loading") {
 		return (
@@ -121,6 +136,7 @@ function FragmentInvitePage() {
 						retryInvitation.current = {
 							invitationId: state.invitationId,
 							handoffFailed: state.handoffFailed,
+							flow: state.flow,
 						};
 						setRetryCount((count) => count + 1);
 					}}
@@ -162,9 +178,9 @@ function FragmentInvitePage() {
 			preview={state.preview}
 			legal={legal}
 			linkError={error}
-			returnTo="/invite"
+			returnTo={state.flow ? `/invite?flow=${encodeURIComponent(state.flow)}` : "/invite"}
 			handoffFailed={state.handoffFailed}
-			onFinished={clearPendingInvitation}
+			onFinished={() => clearPendingInvitation(state.invitationId)}
 		/>
 	);
 }

@@ -40,6 +40,7 @@ import { Kbd } from "#/components/ui/kbd";
 import { authClient } from "#/lib/auth-client";
 import { MOD_LABEL } from "#/lib/hotkeys";
 import { legalEntries } from "#/lib/legal";
+import { clearPendingInvitations } from "#/lib/pending-invitation";
 import { keepPushOn } from "#/lib/push-device";
 import {
 	useMembersById,
@@ -359,6 +360,7 @@ function WorkspaceMenu() {
 		// Close the replica first so its storage can be deleted.
 		await client.close();
 		await authClient.signOut();
+		clearPendingInvitations();
 		// Workspace replicas are cached per user; leave nothing behind on a shared device.
 		await forgetEverything();
 		await navigate({ to: "/login" });
