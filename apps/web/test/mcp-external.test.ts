@@ -476,7 +476,7 @@ describe("the read-only external MCP façade", () => {
 			method: "tools/list",
 			padding: "x".repeat(1024 * 1024),
 		});
-		const large = await track.fetch(`${origin}/mcp/external`, {
+		const large = await track.fetchLarge(`${origin}/mcp/external`, {
 			method: "POST",
 			headers: {
 				authorization: `Bearer ${token}`,

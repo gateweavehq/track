@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { z } from "zod";
 import { AuthPage } from "#/components/auth-page";
 import { LiveButton } from "#/components/live-button";
@@ -31,8 +31,6 @@ function ResetPasswordPage() {
 	// Only the browser can read the fragment, so until this has run there is nothing to say.
 	const [passedOn, setPassedOn] = useState<string | null | undefined>(undefined);
 	const token = passedOn ?? emailed;
-	// The answer can arrive after the fragment changed; this closure still names its own token.
-	const currentToken = useRef(emailed);
 	const [expired, setExpired] = useState(false);
 	const [done, setDone] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -41,9 +39,7 @@ function ResetPasswordPage() {
 
 	useEffect(() => {
 		const readFragment = () => {
-			const fragment = window.location.hash.slice(1) || null;
-			currentToken.current = fragment ?? emailed;
-			setPassedOn(fragment);
+			setPassedOn(window.location.hash.slice(1) || null);
 			// A replacement link in the same tab must not inherit the last link's outcome.
 			setExpired(false);
 			setError(null);
@@ -53,22 +49,25 @@ function ResetPasswordPage() {
 		readFragment();
 		window.addEventListener("hashchange", readFragment);
 		return () => window.removeEventListener("hashchange", readFragment);
-	}, [emailed]);
+	}, []);
 
 	async function onSubmit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
-		if (!token) return;
 		const form = new FormData(event.currentTarget);
 		const password = String(form.get("password"));
 		if (password !== String(form.get("confirm"))) {
 			setError("The passwords do not match");
 			return;
 		}
+		// The fragment can move on before React re-renders, and even before its listener has
+		// run; what the browser shows now is the only token worth submitting. Read it before
+		// anything that locks the form, so a missing one leaves the form usable.
+		const submittedToken = window.location.hash.slice(1) || emailed;
+		if (!submittedToken) return;
 		setPending(true);
 		setError(null);
-		const submittedToken = token;
 		const result = await authClient.resetPassword({ newPassword: password, token: submittedToken });
-		if (currentToken.current !== submittedToken) return;
+		if ((window.location.hash.slice(1) || emailed) !== submittedToken) return;
 		setPending(false);
 		if (result.error) {
 			if (result.error.code === "INVALID_TOKEN") setExpired(true);

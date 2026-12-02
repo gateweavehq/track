@@ -10,6 +10,7 @@ import { Label } from "#/components/ui/label";
 import { authClient } from "#/lib/auth-client";
 import { authFailure } from "#/lib/auth-failure";
 import { getAssistantGrants } from "#/lib/oauth";
+import { clearPendingInvitations } from "#/lib/pending-invitation";
 import { forgetEverything } from "#/lib/replica";
 import { getAccount } from "#/lib/session";
 import { useDocumentTitle } from "#/lib/title";
@@ -89,7 +90,8 @@ function AccountPage() {
 					{ownsServer && <ServerSettings />}
 					<SignOutEverywhere
 						onSignedOut={async () => {
-							// Workspace replicas are cached per user; leave nothing behind on a shared device.
+							// Leave neither workspace replicas nor invitation handoffs on this browser.
+							clearPendingInvitations();
 							await forgetEverything();
 							setSignedOut(true);
 						}}
@@ -98,7 +100,8 @@ function AccountPage() {
 						email={account.email}
 						hasPassword={account.hasPassword}
 						onDeleted={async () => {
-							// Workspace replicas are cached per user, and this one no longer exists.
+							// The account is gone; leave neither workspace replicas nor invitation handoffs.
+							clearPendingInvitations();
 							await forgetEverything();
 							setDeleted(true);
 						}}
