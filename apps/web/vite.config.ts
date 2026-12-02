@@ -26,7 +26,7 @@ export default defineConfig(({ command }) => ({
 			persistState: process.env.TRACK_STATE_DIR ? { path: process.env.TRACK_STATE_DIR } : true,
 			config: (config) => {
 				// The end-to-end build (e2e/build.mjs) pins the address the tests use, which is what
-				// turns /mcp on, so the tests can play an agent. It also points at their stand-in for an
+				// turns /mcp and its external façade on, so the tests can play an agent. It also points at their stand-in for an
 				// OpenID Connect provider (e2e/provider.mjs), and turns push on with a key of its own.
 				const e2e = process.env.TRACK_E2E
 					? {
@@ -37,6 +37,7 @@ export default defineConfig(({ command }) => ({
 							vars: {
 								...config.vars,
 								BETTER_AUTH_URL: E2E_ORIGIN,
+								EXTERNAL_MCP: "1",
 								OIDC_ISSUER: E2E_PROVIDER,
 								OIDC_CLIENT_ID: "track-e2e",
 								OIDC_CLIENT_SECRET: "track-e2e-secret",
