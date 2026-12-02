@@ -14,24 +14,33 @@ export const LOCAL =
  */
 export async function migratedD1(
 	name: string,
-	{ migrate = true, before }: { migrate?: boolean; before?: string } = {},
+	{
+		migrate = true,
+		before,
+		extraDatabases = [],
+	}: { migrate?: boolean; before?: string; extraDatabases?: string[] } = {},
 ) {
 	const mf = new Miniflare(
 		convertV4MiniflareOptions({
 			modules: true,
 			script: "export default { fetch: () => new Response() };",
-			d1Databases: { DB: name },
+			d1Databases: {
+				DB: name,
+				...Object.fromEntries(extraDatabases.map((binding) => [binding, `${name}-${binding}`])),
+			},
 		}),
 	);
-	const d1 = (await mf.getD1Database("DB")) as unknown as D1Database;
-	if (!migrate) return { d1, dispose: () => mf.dispose() };
+	const database = async (binding: string) =>
+		(await mf.getD1Database(binding)) as unknown as D1Database;
+	const d1 = await database("DB");
+	if (!migrate) return { d1, database, dispose: () => mf.dispose() };
 	for (const file of readdirSync(migrations)
 		.filter((each) => each.endsWith(".sql"))
 		.sort()) {
 		if (file === before) break;
 		await applyD1Migration(d1, file);
 	}
-	return { d1, dispose: () => mf.dispose() };
+	return { d1, database, dispose: () => mf.dispose() };
 }
 
 const migrations = resolve(import.meta.dirname, "../../../migrations");

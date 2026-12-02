@@ -1,10 +1,8 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
 import { and, eq } from "drizzle-orm";
-import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { signedOAuthQuery } from "../../lib/oauth-query";
 import { createDb, type Database, schema } from "../db";
+import { migratedD1 } from "../db/faulty-d1";
 import { createAuth, externalWorkspaceReference } from "./config";
 import {
 	bindWorkspaceToSignedQuery,
@@ -19,33 +17,17 @@ const EXTERNAL = `${BASE}/mcp/external`;
 const CLIENT = "https://client.test/metadata.json";
 const REDIRECT = "https://client.test/callback";
 
-let mf: Miniflare;
+let dispose: () => Promise<void>;
 let db: Database;
 
 beforeAll(async () => {
-	mf = new Miniflare(
-		convertV4MiniflareOptions({
-			modules: true,
-			script: "export default { fetch: () => new Response() };",
-			d1Databases: { DB: "external-consent-test" },
-		}),
-	);
-	const d1 = await mf.getD1Database("DB");
-	const migrations = resolve(import.meta.dirname, "../../../migrations");
-	for (const file of readdirSync(migrations)
-		.filter((name) => name.endsWith(".sql"))
-		.sort()) {
-		const statements = readFileSync(join(migrations, file), "utf8")
-			.split("--> statement-breakpoint")
-			.map((statement) => statement.trim())
-			.filter(Boolean);
-		await d1.batch(statements.map((statement) => d1.prepare(statement)));
-	}
-	db = createDb(d1 as unknown as D1Database);
+	let d1: D1Database;
+	({ d1, dispose } = await migratedD1("external-consent-test"));
+	db = createDb(d1);
 });
 
 afterAll(async () => {
-	await mf?.dispose();
+	await dispose?.();
 });
 
 function auth() {
