@@ -19,6 +19,9 @@ beforeAll(async () => {
 	({ d1: real, dispose } = await migratedD1("session-of-test"));
 	// As the Worker tests do, so that a test can make people at will.
 	await real.prepare("UPDATE deployment SET sign_up = 'open' WHERE id = 1").run();
+});
+
+beforeAll(async () => {
 	invitationFixture = await invitationReadFixture();
 });
 
@@ -165,7 +168,7 @@ async function workspaceWithInvitation(owner: Person, member: Person, slug: stri
 	};
 }
 
-/** Better Auth refreshes sessions after a day, so these fresh read-only fixtures stay unchanged. */
+/** These fresh sessions stay below Better Auth's refresh age throughout the read tests. */
 async function invitationReadFixture() {
 	const owner = await signedUp("invitation-owner@guards.test");
 	const member = await signedUp("invitation-member@guards.test");
@@ -274,12 +277,14 @@ describe("when the session cannot be read at all", () => {
 	it("a hook answers 500 before the endpoint can answer", async () => {
 		const member = invitationReader(invitationFixture.member);
 		const { list, invitationId } = invitationFixture;
+		const availableFailures = 100;
 		member.state.only = SESSION_READ;
-		member.state.failures = 100;
+		member.state.failures = availableFailures;
 
 		const answer = await send(member, list, { cookie: member.cookie });
 
 		expect(answer.status).toBe(500);
+		expect(member.state.failures).toBeLessThan(availableFailures);
 		expect(answer.text).not.toContain(invitationId);
 	});
 });
@@ -292,7 +297,6 @@ describe("when the database answers", () => {
 		const member = invitationReader(invitationFixture.member);
 		const stranger = invitationReader(invitationFixture.outsider);
 		const { list, invitationId } = invitationFixture;
-		member.state.sent.length = 0;
 
 		const refused = await send(member, list, { cookie: member.cookie });
 
@@ -301,7 +305,6 @@ describe("when the database answers", () => {
 		// The session is read once, as it was.
 		expect(sessionReads(member)).toHaveLength(1);
 
-		owner.state.sent.length = 0;
 		const listed = await send(owner, list, { cookie: owner.cookie });
 		expect(listed.status).toBe(200);
 		expect(listed.text).toContain(invitationId);
