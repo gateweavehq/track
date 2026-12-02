@@ -384,6 +384,14 @@ export function relationOf(
  * entry: an issue's `creatorId` and `createdAt` already say it.
  */
 export type ActivityChange =
+	| {
+			type: "undoBatch";
+			activityIds: string[];
+			fields: {
+				priority?: "restored" | "unchanged" | "expired" | "stale";
+				estimate?: "restored" | "unchanged" | "expired" | "stale";
+			};
+	  }
 	| { type: "signal"; from: SignalState; to: SignalState }
 	| { type: "title"; from: string; to: string }
 	| { type: "description" }

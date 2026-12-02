@@ -70,6 +70,8 @@ export function mergeActivity(
 
 	const previous = latest.change;
 	switch (change.type) {
+		case "undoBatch":
+			return append;
 		case "comment":
 			return previous.type === "comment" && previous.commentId === change.commentId
 				? { kind: "skip" }
@@ -124,7 +126,10 @@ function retarget(change: Extract<ActivityChange, { from: unknown; to: unknown }
 	return change.from === change.to ? { kind: "remove" } : { kind: "replace", change };
 }
 
-export type ActivityRecording = { candidates: schema.ActivityRow[] } | { undoOfActivityId: string };
+export type ActivityRecording =
+	| { candidates: schema.ActivityRow[] }
+	| { undoOfActivityId: string }
+	| { standalone: true };
 
 /**
  * Adds a change to an issue's history. Runs inside the mutation's transaction. `proposedBy` is

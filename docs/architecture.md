@@ -1961,6 +1961,19 @@ after 30 days and applies only to live, unarchived issues. The reversal follows 
 issue update path under the person's name. Both entries stay distinct in the history, and the
 replica waits for the server's result.
 
+A person can select 2–20 direct agent priority or estimate entries on one issue, from one
+agent, for `activity.undoBatch`. This selection does not claim to represent an agent run. The
+object reads the private journal for every selected entry. For each field separately it orders
+edits by journal version, requires the latest exact version and client stamp on the issue, and
+requires every newer edit's stored predecessor stamp to identify the next selected edit. A
+missing predecessor cannot establish a link. Expired or stale chains fail per field, so a safe
+other field can still be restored. The earliest selected before-value is applied through the
+ordinary human issue update path, which keeps validation, rules and webhooks. A value already
+present does not change the issue or mark its originals reverted. A durable batch history entry
+names only the original entries actually restored and reports each selected field's outcome;
+ordinary inverse history remains separate. The client queues the request offline and waits for
+the server to confirm the result, without predicting a restored value.
+
 Deleting an issue sends delete ops for its comments, activity and proposals ahead of the issue's
 own, so clients drop them together. Deleting a label records nothing, and entries about it read
 as "a deleted label".

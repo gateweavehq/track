@@ -199,3 +199,46 @@ test("activity undo follows confirmed writes to each field", async ({ page }) =>
 	await expect(activity.getByText("reverted the estimate to No estimate")).toBeVisible();
 	await expect(original.getByText("Undo unavailable. The priority changed.")).toBeVisible();
 });
+
+test("a person confirms a selected agent edit chain offline and sees its batch result", async ({
+	page,
+	network,
+}) => {
+	const { slug } = await startWorkspace(page);
+	await createIssue(page, unique("Needs triage"));
+	await expect(syncBadge(page)).toHaveText("Live");
+	await page.goto(`/${slug}/settings/agents`);
+	await page.getByLabel("Agent name").fill("Triage");
+	await page.getByRole("button", { name: "Create agent" }).click();
+	const key = await page.getByLabel("Agent key").inputValue();
+	const origin = new URL(page.url()).origin;
+	await callTool(origin, key, "update_issue", { workspace: slug, key: "ENG-1", priority: "high" });
+	await callTool(origin, key, "update_issue", {
+		workspace: slug,
+		key: "ENG-1",
+		priority: "medium",
+	});
+	await page.goto(`/${slug}/issue/ENG-1`);
+	const activity = page.getByRole("region", { name: "Activity" });
+	await expect(activity.getByRole("button", { name: "Select agent edits" })).toBeVisible();
+	await waitForServiceWorker(page);
+	await network.goOffline();
+	await expect(syncBadge(page)).toContainText("Offline");
+	await activity.getByRole("button", { name: "Select agent edits" }).click();
+	const choices = activity.getByRole("checkbox", { name: "Select priority edit" });
+	await expect(choices).toHaveCount(2);
+	await choices.nth(0).click();
+	await choices.nth(1).click();
+	await expect(activity.getByText("2 selected (2–20)")).toBeVisible();
+	await activity.getByRole("button", { name: "Undo selected" }).click();
+	const dialog = page.getByRole("dialog", { name: "Undo 2 agent edits?" });
+	await expect(dialog.getByText(/incomplete or stale chain/)).toBeVisible();
+	await dialog.getByRole("button", { name: "Undo selected" }).click();
+	await expect(activity.getByText("Batch undo queued")).toBeVisible();
+	await expect(syncBadge(page)).toContainText("1 unsynced");
+	await expect(activity.getByText("Reverted", { exact: true })).toHaveCount(0);
+	await network.goOnline();
+	await expect(syncBadge(page)).toHaveText("Live");
+	await expect(activity.getByText("undid selected agent edits (priority restored)")).toBeVisible();
+	await expect(activity.getByText("Reverted", { exact: true })).toHaveCount(2);
+});

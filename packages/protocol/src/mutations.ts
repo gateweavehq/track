@@ -20,6 +20,7 @@ import { userText } from "./text";
 
 /** Client-generated ids. UUIDv7 is recommended so ids sort by creation time. */
 const id = z.string().min(1).max(64);
+export const MAX_BATCH_UNDO_ACTIVITIES = 20;
 const teamKey = z
 	.string()
 	.regex(/^[A-Z][A-Z0-9]{0,6}$/, "1-7 uppercase letters or digits, starting with a letter");
@@ -256,6 +257,17 @@ export const mutationSchema = z.discriminatedUnion("name", [
 	z.object({
 		name: z.literal("activity.undo"),
 		args: z.strictObject({ activityId: id, issueId: id }),
+	}),
+	z.object({
+		name: z.literal("activity.undoBatch"),
+		args: z.strictObject({
+			issueId: id,
+			activityIds: z
+				.array(id)
+				.min(2)
+				.max(MAX_BATCH_UNDO_ACTIVITIES)
+				.refine((ids) => new Set(ids).size === ids.length, "Select each activity once"),
+		}),
 	}),
 	z.object({
 		name: z.literal("issue.delete"),

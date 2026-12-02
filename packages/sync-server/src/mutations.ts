@@ -9,7 +9,6 @@ import {
 	MAX_LABELS_PER_ISSUE,
 	MAX_REQUESTER_QUOTE_LENGTH,
 	MAX_RULE_DEPTH,
-	MAX_RULE_LOG_ENTRIES,
 	MAX_VIEWS,
 	MUTATION_ID_RETENTION_MS,
 	type Mutation,
@@ -105,7 +104,10 @@ export function applyMutation(
 	mutation: Mutation,
 	now: number,
 ): WriteResult {
-	if (mutation.name === "activity.undo" && actor.member.role === "agent") {
+	if (
+		(mutation.name === "activity.undo" || mutation.name === "activity.undoBatch") &&
+		actor.member.role === "agent"
+	) {
 		throw new MutationRejected("forbidden", "Only people can undo an agent edit");
 	}
 	const applied = db
@@ -194,6 +196,9 @@ export function applyMutation(
 		}
 		case "activity.undo":
 			undoActivity(db, changes, actor, mutation.args);
+			break;
+		case "activity.undoBatch":
+			undoBatch(db, changes, actor, mutation.args);
 			break;
 		case "issue.delete":
 			deleteIssue(db, changes, mutation.args);
@@ -658,17 +663,51 @@ function undoActivity(
 		.from(schema.activities)
 		.where(and(eq(schema.activities.id, args.activityId), eq(schema.activities.issueId, issue.id)))
 		.get();
-	const field = activity?.change.type;
-	const undo = activity?.undo;
-	if (
-		!activity ||
-		!undo ||
-		!("mutationId" in undo) ||
-		(field !== "priority" && field !== "estimate")
-	) {
+	if (!activity || !directUndo(activity)) {
 		throw new MutationRejected("not_found", "This activity cannot be undone");
 	}
-	const journal = db
+	const field = activity.change.type as UndoField;
+	const journal = undoJournal(db, issue.id, activity);
+	if (!journal || undoExpired(activity, journal, changes.now)) {
+		throw new MutationRejected("invalid", "The time to undo this edit has expired");
+	}
+	const before = journal.edit[field]?.before;
+	if (before === undefined)
+		throw new MutationRejected("not_found", "This activity cannot be undone");
+	if (!undoStampMatches(issue, field, journal.edit.version, journal.clientId)) {
+		throw new MutationRejected("conflict", `The ${field} changed after this edit`);
+	}
+	const patch =
+		field === "priority"
+			? { priority: before as schema.IssueRow["priority"] }
+			: { estimate: before as number | null };
+	updateIssue(db, changes, actor, { id: issue.id, baseVersion: issue.version, patch }, null, {
+		undoOfActivityId: activity.id,
+	});
+}
+
+type UndoField = "priority" | "estimate";
+type UndoOutcome = "restored" | "unchanged" | "expired" | "stale";
+
+function directUndo(activity: schema.ActivityRow): activity is schema.ActivityRow & {
+	change: Extract<ActivityChange, { type: UndoField }>;
+	undo: Extract<schema.ActivityUndo, { mutationId: string }>;
+} {
+	return (
+		!!activity.undo &&
+		"mutationId" in activity.undo &&
+		(activity.change.type === "priority" || activity.change.type === "estimate")
+	);
+}
+
+function undoJournal(
+	db: Db,
+	issueId: string,
+	activity: schema.ActivityRow & {
+		undo: Extract<schema.ActivityUndo, { mutationId: string }>;
+	},
+) {
+	return db
 		.select({
 			edit: schema.agentIssueEdits.edit,
 			clientId: schema.appliedMutations.clientId,
@@ -681,28 +720,144 @@ function undoActivity(
 		)
 		.where(
 			and(
-				eq(schema.agentIssueEdits.mutationId, undo.mutationId),
-				eq(schema.agentIssueEdits.issueId, issue.id),
+				eq(schema.agentIssueEdits.mutationId, activity.undo.mutationId),
+				eq(schema.agentIssueEdits.issueId, issueId),
 				eq(schema.agentIssueEdits.agentMemberId, activity.actorId),
 			),
 		)
 		.get();
-	if (!journal || changes.now >= Math.min(undo.until, journal.at + MUTATION_ID_RETENTION_MS)) {
-		throw new MutationRejected("invalid", "The time to undo this edit has expired");
-	}
-	const patch =
-		field === "priority"
-			? { priority: journal.edit.priority?.before }
-			: { estimate: journal.edit.estimate?.before };
-	if (patch[field] === undefined)
-		throw new MutationRejected("not_found", "This activity cannot be undone");
+}
+
+function undoExpired(
+	activity: schema.ActivityRow & { undo: Extract<schema.ActivityUndo, { mutationId: string }> },
+	journal: ReturnType<typeof undoJournal>,
+	now: number,
+): boolean {
+	return !journal || now >= Math.min(activity.undo.until, journal.at + MUTATION_ID_RETENTION_MS);
+}
+
+function undoStampMatches(
+	issue: schema.IssueRow,
+	field: UndoField,
+	version: number,
+	clientId: string,
+): boolean {
 	const stamp = issue.fieldStamps[field];
-	if (stamp?.version !== journal.edit.version || stamp.clientId !== journal.clientId) {
-		throw new MutationRejected("conflict", `The ${field} changed after this edit`);
+	return stamp?.version === version && stamp.clientId === clientId;
+}
+
+function undoBatch(
+	db: Db,
+	changes: ChangeSet,
+	actor: Actor,
+	args: MutationArgs<"activity.undoBatch">,
+) {
+	const issue = findLiveIssue(db, args.issueId);
+	if (!issue) throw new MutationRejected("not_found", "Issue not found");
+	if (issue.archivedAt !== null)
+		throw new MutationRejected(
+			"invalid",
+			"Restore the issue from the archive before undoing an edit",
+		);
+	const selected: {
+		activity: schema.ActivityRow & {
+			change: Extract<ActivityChange, { type: UndoField }>;
+			undo: Extract<schema.ActivityUndo, { mutationId: string }>;
+		};
+		journal: NonNullable<ReturnType<typeof undoJournal>> | undefined;
+	}[] = [];
+	let agentId: string | undefined;
+	for (const id of args.activityIds) {
+		const activity = db
+			.select()
+			.from(schema.activities)
+			.where(and(eq(schema.activities.id, id), eq(schema.activities.issueId, issue.id)))
+			.get();
+		if (!activity || !directUndo(activity))
+			throw new MutationRejected("not_found", "This activity cannot be undone");
+		if (agentId !== undefined && agentId !== activity.actorId)
+			throw new MutationRejected("invalid", "Select edits from one agent");
+		agentId = activity.actorId;
+		selected.push({ activity, journal: undoJournal(db, issue.id, activity) });
+	}
+	const fields: { priority?: UndoOutcome; estimate?: UndoOutcome } = {};
+	const restoredIds: string[] = [];
+	const patch: MutationArgs<"issue.update">["patch"] = {};
+	for (const field of ["priority", "estimate"] as const) {
+		const rows = selected.filter(({ activity }) => activity.change.type === field);
+		if (!rows.length) continue;
+		if (
+			rows.some(
+				({ activity, journal }) =>
+					!journal?.edit[field] || undoExpired(activity, journal, changes.now),
+			)
+		) {
+			fields[field] = "expired";
+			continue;
+		}
+		rows.sort((a, b) => (b.journal?.edit.version ?? 0) - (a.journal?.edit.version ?? 0));
+		const newest = rows[0];
+		let linked =
+			!!newest?.journal &&
+			undoStampMatches(issue, field, newest.journal.edit.version, newest.journal.clientId);
+		for (let i = 0; i + 1 < rows.length; i++) {
+			const newer = rows[i]?.journal;
+			const older = rows[i + 1]?.journal;
+			const previous = newer?.edit[field]?.previousStamp;
+			if (
+				!older ||
+				(newer?.edit.version ?? 0) <= older.edit.version ||
+				!previous ||
+				previous.version !== older.edit.version ||
+				previous.clientId !== older.clientId
+			)
+				linked = false;
+		}
+		if (!linked) {
+			fields[field] = "stale";
+			continue;
+		}
+		const oldest = rows[rows.length - 1];
+		const before = oldest?.journal?.edit[field]?.before;
+		if (before === undefined) {
+			fields[field] = "expired";
+			continue;
+		}
+		if (issue[field] === before) {
+			fields[field] = "unchanged";
+			continue;
+		}
+		if (field === "priority") patch.priority = before as schema.IssueRow["priority"];
+		else patch.estimate = before as number | null;
+		fields[field] = "restored";
+		restoredIds.push(...rows.map(({ activity }) => activity.id));
+	}
+	if (!restoredIds.length) {
+		const undoFields = ["priority", "estimate"] as const;
+		const expired = undoFields.filter((field) => fields[field] === "expired");
+		const stale = undoFields.filter((field) => fields[field] === "stale");
+		const messages: string[] = [];
+		if (expired.length)
+			messages.push(`The time to undo the ${expired.join(" and ")} edits has expired`);
+		if (stale.length)
+			messages.push(`The selected ${stale.join(" and ")} history changed or has a gap`);
+		if (messages.length)
+			throw new MutationRejected(expired.length ? "invalid" : "conflict", messages.join(". "));
+		throw new MutationRejected("invalid", "The selected edits would not change the issue");
 	}
 	updateIssue(db, changes, actor, { id: issue.id, baseVersion: issue.version, patch }, null, {
-		undoOfActivityId: activity.id,
+		standalone: true,
 	});
+	recordActivity(
+		db,
+		changes,
+		issue,
+		actor.member.userId,
+		{ type: "undoBatch", activityIds: restoredIds, fields },
+		null,
+		null,
+		{ standalone: true },
+	);
 }
 
 /**
