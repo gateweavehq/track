@@ -1,3 +1,5 @@
+import { MUTATION_ID_RETENTION_MS } from "@gateweave/track-protocol";
+import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import {
 	createIssue,
@@ -200,10 +202,7 @@ test("activity undo follows confirmed writes to each field", async ({ page }) =>
 	await expect(original.getByText("Undo unavailable. The priority changed.")).toBeVisible();
 });
 
-test("a person confirms a selected agent edit chain offline and sees its batch result", async ({
-	page,
-	network,
-}) => {
+async function twoAgentPriorityEdits(page: Page) {
 	const { slug } = await startWorkspace(page);
 	await createIssue(page, unique("Needs triage"));
 	await expect(syncBadge(page)).toHaveText("Live");
@@ -212,12 +211,21 @@ test("a person confirms a selected agent edit chain offline and sees its batch r
 	await page.getByRole("button", { name: "Create agent" }).click();
 	const key = await page.getByLabel("Agent key").inputValue();
 	const origin = new URL(page.url()).origin;
+	const started = Date.now();
 	await callTool(origin, key, "update_issue", { workspace: slug, key: "ENG-1", priority: "high" });
 	await callTool(origin, key, "update_issue", {
 		workspace: slug,
 		key: "ENG-1",
 		priority: "medium",
 	});
+	return { slug, started, finished: Date.now() };
+}
+
+test("a person confirms a selected agent edit chain offline and sees its batch result", async ({
+	page,
+	network,
+}) => {
+	const { slug } = await twoAgentPriorityEdits(page);
 	await page.goto(`/${slug}/issue/ENG-1`);
 	const activity = page.getByRole("region", { name: "Activity" });
 	await expect(activity.getByRole("button", { name: "Select agent edits" })).toBeVisible();
@@ -243,4 +251,36 @@ test("a person confirms a selected agent edit chain offline and sees its batch r
 	await expect(syncBadge(page)).toHaveText("Live");
 	await expect(activity.getByText("undid selected agent edits (priority restored)")).toBeVisible();
 	await expect(activity.getByText("Reverted", { exact: true })).toHaveCount(2);
+	await expect(activity.getByText("Batch undo queued")).toHaveCount(0);
+	await expect(activity.getByText("Revert queued", { exact: true })).toHaveCount(0);
+	const originals = activity.getByRole("link", { name: /^Original edit / });
+	await expect(originals).toHaveCount(2);
+	await originals.first().click();
+	await expect(page).toHaveURL(/#activity-/);
+});
+
+test("selected agent edits expire while the confirmation is open", async ({ page, network }) => {
+	const { slug, started, finished } = await twoAgentPriorityEdits(page);
+	await page.clock.install({ time: new Date(started + MUTATION_ID_RETENTION_MS - 60_000) });
+	await page.goto(`/${slug}/issue/ENG-1`);
+	const activity = page.getByRole("region", { name: "Activity" });
+	await expect(activity.getByRole("button", { name: "Select agent edits" })).toBeVisible();
+	await waitForServiceWorker(page);
+	await network.goOffline();
+	await expect(syncBadge(page)).toContainText("Offline");
+	await activity.getByRole("button", { name: "Select agent edits" }).click();
+	const choices = activity.getByRole("checkbox", { name: "Select priority edit" });
+	await expect(choices).toHaveCount(2);
+	await choices.nth(0).click();
+	await choices.nth(1).click();
+	await activity.getByRole("button", { name: "Undo selected" }).click();
+	const dialog = page.getByRole("dialog", { name: "Undo 2 agent edits?" });
+	await expect(dialog).toBeVisible();
+
+	await page.clock.fastForward(finished - started + 120_000);
+	await expect(dialog).toBeHidden();
+	await expect(choices).toHaveCount(0);
+	await expect(activity.getByText("Undo expired", { exact: true })).toHaveCount(2);
+	await expect(activity.getByText("0 selected (2–20)")).toBeVisible();
+	await expect(activity.getByRole("button", { name: "Undo selected" })).toBeDisabled();
 });

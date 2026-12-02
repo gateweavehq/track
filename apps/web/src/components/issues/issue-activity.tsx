@@ -150,7 +150,7 @@ function ActivitySection({
 		ids: string[];
 	} | null>(null);
 	const [confirmBatch, setConfirmBatch] = useState(false);
-	const [, refreshDeadlines] = useState(0);
+	const [observedTime, setObservedTime] = useState(0);
 	const queuedIds = new Set<string>();
 	let batchPending = false;
 	for (const { mutation } of client.getPending()) {
@@ -162,7 +162,7 @@ function ActivitySection({
 			for (const id of mutation.args.activityIds) queuedIds.add(id);
 		}
 	}
-	const now = Date.now();
+	const now = Math.max(observedTime, Date.now());
 	const candidates = activity.filter(
 		(row) =>
 			canUndo &&
@@ -180,7 +180,8 @@ function ActivitySection({
 		if (!Number.isFinite(nextDeadline)) return;
 		const delay = () => Math.max(0, Math.min(nextDeadline - Date.now(), 2_147_483_647));
 		function checkDeadline() {
-			if (Date.now() >= nextDeadline) refreshDeadlines((tick) => tick + 1);
+			const time = Date.now();
+			if (time >= nextDeadline) setObservedTime(time);
 			else timer = setTimeout(checkDeadline, delay());
 		}
 		let timer = setTimeout(checkDeadline, delay());
@@ -194,7 +195,11 @@ function ActivitySection({
 		candidates.filter((row) => (candidateCounts.get(row.actorId) ?? 0) >= 2).map((row) => row.id),
 	);
 	const selectedIds = selected?.ids.filter((id) => candidateIds.has(id)) ?? [];
-	const toggle = (entry: Activity) =>
+	useEffect(() => {
+		if (selectedIds.length < 2) setConfirmBatch(false);
+	}, [selectedIds.length]);
+	const toggle = (entry: Activity) => {
+		setConfirmBatch(false);
 		setSelection((current) => {
 			const ids =
 				current?.actorId === entry.actorId ? current.ids.filter((id) => candidateIds.has(id)) : [];
@@ -203,6 +208,7 @@ function ActivitySection({
 				ids: ids.includes(entry.id) ? ids.filter((id) => id !== entry.id) : [...ids, entry.id],
 			};
 		});
+	};
 
 	return (
 		<section aria-labelledby="activity-heading" className="space-y-4 border-t pt-6">
@@ -262,7 +268,7 @@ function ActivitySection({
 			)}
 			<ol className="space-y-3">
 				{entries.map((entry) => (
-					<li key={entry.key}>
+					<li key={entry.key} id={entry.kind === "activity" ? `activity-${entry.key}` : undefined}>
 						{entry.kind === "comment" ? (
 							<CommentItem comment={entry.comment} readOnly={readOnly} />
 						) : (
@@ -275,6 +281,15 @@ function ActivitySection({
 								reversal={entry.kind === "activity" && !!entry.activity.undoOfActivityId}
 								at={entry.at}
 							>
+								{entry.kind === "activity" && entry.activity.change.type === "undoBatch" && (
+									<div className="flex flex-wrap gap-2 text-xs">
+										{entry.activity.change.activityIds.map((id, index) => (
+											<a key={id} href={`#activity-${id}`} className="underline underline-offset-2">
+												Original edit {index + 1}
+											</a>
+										))}
+									</div>
+								)}
 								{canUndo && entry.kind === "activity" && entry.activity.undoUntil !== undefined && (
 									<>
 										{selected && candidateIds.has(entry.activity.id) && (
@@ -298,6 +313,7 @@ function ActivitySection({
 											reverted={reverted.has(entry.key)}
 											pending={queuedIds.has(entry.key)}
 											expired={now >= entry.activity.undoUntil}
+											allowUndo={!selected}
 										/>
 									</>
 								)}
@@ -409,12 +425,14 @@ function UndoActivityAction({
 	reverted,
 	pending,
 	expired,
+	allowUndo,
 }: {
 	activity: Activity;
 	fieldVersions: Issue["undoFieldVersions"];
 	reverted: boolean;
 	pending: boolean;
 	expired: boolean;
+	allowUndo: boolean;
 }) {
 	const { id, issueId, change } = activity;
 	const client = useSyncClient();
@@ -432,6 +450,7 @@ function UndoActivityAction({
 	if (fieldVersions[field] !== activity.undoVersion) {
 		return <span className="leading-5">Undo unavailable. The {field} changed.</span>;
 	}
+	if (!allowUndo) return null;
 	const value =
 		field === "priority" ? PRIORITY_META[change.from].label : estimateValue(change.from);
 	return (
