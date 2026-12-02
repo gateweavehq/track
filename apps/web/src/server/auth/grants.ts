@@ -1,4 +1,4 @@
-import { and, eq, inArray, max } from "drizzle-orm";
+import { and, eq, exists, max } from "drizzle-orm";
 import type { Database } from "../db";
 import { schema } from "../db";
 import { EXTERNAL_MCP_SCOPE, MCP_SCOPE } from "./scopes";
@@ -54,14 +54,31 @@ export async function listGrants(db: Database, userId: string): Promise<Grant[]>
 		.select({
 			clientId: schema.oauthConsent.clientId,
 			scopes: schema.oauthConsent.scopes,
-			referenceId: schema.oauthConsent.referenceId,
 			createdAt: schema.oauthConsent.createdAt,
 			updatedAt: schema.oauthConsent.updatedAt,
 			name: schema.oauthClient.name,
 			redirectUris: schema.oauthClient.redirectUris,
+			workspace: { name: schema.organization.name, slug: schema.organization.slug },
 		})
 		.from(schema.oauthConsent)
 		.innerJoin(schema.oauthClient, eq(schema.oauthClient.clientId, schema.oauthConsent.clientId))
+		.leftJoin(
+			schema.organization,
+			and(
+				eq(schema.organization.id, schema.oauthConsent.referenceId),
+				exists(
+					db
+						.select({ id: schema.member.id })
+						.from(schema.member)
+						.where(
+							and(
+								eq(schema.member.organizationId, schema.organization.id),
+								eq(schema.member.userId, schema.oauthConsent.userId),
+							),
+						),
+				),
+			),
+		)
 		.where(eq(schema.oauthConsent.userId, userId));
 	const used = await db
 		.select({
@@ -72,64 +89,35 @@ export async function listGrants(db: Database, userId: string): Promise<Grant[]>
 		.where(eq(schema.oauthRefreshToken.userId, userId))
 		.groupBy(schema.oauthRefreshToken.clientId);
 	const lastUsed = new Map(used.map(({ clientId, at }) => [clientId, at]));
-	const pinnedIds = [
-		...new Set(
-			consents
-				.filter((consent) => strings(consent.scopes).includes(EXTERNAL_MCP_SCOPE))
-				.map((consent) => consent.referenceId)
-				.filter((id): id is string => typeof id === "string"),
-		),
-	];
-	const pinnedRows = pinnedIds.length
-		? await db
-				.select({
-					id: schema.organization.id,
-					name: schema.organization.name,
-					slug: schema.organization.slug,
-				})
-				.from(schema.organization)
-				.innerJoin(
-					schema.member,
-					and(
-						eq(schema.member.organizationId, schema.organization.id),
-						eq(schema.member.userId, userId),
-					),
-				)
-				.where(inArray(schema.organization.id, pinnedIds))
-		: [];
-	const pinned = new Map(pinnedRows.map((row) => [row.id, { name: row.name, slug: row.slug }]));
-
 	const grants = new Map<string, Grant>();
 	for (const consent of consents) {
 		const allowedAt = Math.max(consent.createdAt.getTime(), consent.updatedAt.getTime());
 		const rotated = lastUsed.get(consent.clientId);
 		const lastUsedAt = rotated ? new Date(rotated).getTime() : null;
 		const scopes = strings(consent.scopes);
-		const externalWorkspace = scopes.includes(EXTERNAL_MCP_SCOPE)
-			? ((consent.referenceId ? pinned.get(consent.referenceId) : null) ?? null)
-			: undefined;
 		const grant: Grant = {
 			clientId: consent.clientId,
 			name: consent.name?.trim() || null,
 			redirectUri: strings(consent.redirectUris)[0] ?? null,
 			scopes,
 			operatorAccess: scopes.includes(MCP_SCOPE),
-			externalWorkspaces: externalWorkspace === undefined ? [] : [externalWorkspace],
+			externalWorkspaces: scopes.includes(EXTERNAL_MCP_SCOPE) ? [consent.workspace] : [],
 			allowedAt,
 			lastUsedAt,
 		};
 		const seen = grants.get(consent.clientId);
-		if (!seen || seen.allowedAt < allowedAt) {
-			grants.set(consent.clientId, {
-				...grant,
-				operatorAccess: (seen?.operatorAccess ?? false) || grant.operatorAccess,
-				externalWorkspaces: [...(seen?.externalWorkspaces ?? []), ...grant.externalWorkspaces],
-			});
-		} else {
-			seen.operatorAccess ||= grant.operatorAccess;
-			seen.externalWorkspaces.push(...grant.externalWorkspaces);
-			seen.scopes = [...new Set([...seen.scopes, ...grant.scopes])];
+		if (!seen) {
+			grants.set(consent.clientId, grant);
+			continue;
 		}
+		const latest = seen.allowedAt >= allowedAt ? seen : grant;
+		seen.externalWorkspaces.push(...grant.externalWorkspaces);
+		grants.set(consent.clientId, {
+			...latest,
+			scopes: [...new Set([...seen.scopes, ...scopes])].sort(),
+			operatorAccess: seen.operatorAccess || grant.operatorAccess,
+			externalWorkspaces: seen.externalWorkspaces,
+		});
 	}
 	return [...grants.values()].sort(
 		(a, b) => (b.lastUsedAt ?? b.allowedAt) - (a.lastUsedAt ?? a.allowedAt),

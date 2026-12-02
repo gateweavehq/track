@@ -27,6 +27,7 @@ import {
 	SIGN_UP_CLOSED,
 } from "./deployment";
 import { EndedSessions } from "./ended-sessions";
+import { externalWorkspaceConsent } from "./external-consent";
 import { findConsentId } from "./grants";
 import { machineClients } from "./machine-clients";
 import { type ClientMetadataConfig, trackClientDiscovery } from "./mcp-client-metadata";
@@ -507,6 +508,9 @@ export function createAuth(config: AuthConfig) {
 				onAudit: config.onAudit,
 			}),
 			machineClients({ db: config.db }),
+			...(config.externalMcpResource
+				? [externalWorkspaceConsent({ db: config.db, secret: config.secret })]
+				: []),
 			deploymentPlugin({ db: config.db, providerName: config.oidc?.name }),
 			deleteAccount({
 				db: config.db,

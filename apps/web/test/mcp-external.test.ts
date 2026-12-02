@@ -146,10 +146,14 @@ async function connectExternal(person: Person, workspaceId: string) {
 	expect(toWorkspace.status).toBe(200);
 	const choose = new URL(((await toWorkspace.json()) as { url: string }).url, origin);
 	expect(choose.pathname).toBe("/oauth/workspace");
-	await authApi("/organization/set-active", person.cookie, { organizationId: workspaceId });
+	const chosen = await authApi("/oauth2/choose-external-workspace", person.cookie, {
+		workspaceId,
+		oauth_query: choose.search.slice(1),
+	});
+	const { oauthQuery } = (await chosen.json()) as { oauthQuery: string };
 	const continued = await authApi("/oauth2/continue", person.cookie, {
 		postLogin: true,
-		oauth_query: choose.search.slice(1),
+		oauth_query: oauthQuery,
 	});
 	const consent = new URL(((await continued.json()) as { url: string }).url, origin);
 	expect(consent.pathname).toBe("/oauth/consent");
