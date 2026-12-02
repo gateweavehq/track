@@ -1,0 +1,152 @@
+/** The deployment's keys that seal webhook signing secrets inside each workspace's database. */
+export interface SecretsKeySettings {
+	SECRETS_KEY?: string | undefined;
+	SECRETS_KEY_PREVIOUS?: string | undefined;
+}
+
+export interface SecretsKey {
+	id: string;
+	hkdf: CryptoKey;
+}
+
+interface SecretsKeys {
+	current: SecretsKey | null;
+	previous: SecretsKey | null;
+}
+
+export interface WebhookSealer {
+	currentId: string;
+	seal(plaintext: string): Promise<string>;
+	/** Throws when the value is not a seal this deployment's keys open. */
+	open(sealed: string): Promise<string>;
+}
+
+export const MIN_SECRET_KEY_BYTES = 32;
+const KEY_ID_INFO = new TextEncoder().encode("gateweave-track/webhook-secret-key-id");
+const SALT = new TextEncoder().encode("gateweave-track/webhook-secrets/v1");
+const made = new Map<string, Promise<SecretsKey>>();
+
+export function toBase64(bytes: Uint8Array): string {
+	return btoa(String.fromCharCode(...bytes));
+}
+
+export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
+	return Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+}
+
+function usableKey(text: string | undefined): Uint8Array<ArrayBuffer> | null {
+	if (!text) return null;
+	try {
+		const bytes = fromBase64(text);
+		return bytes.length >= MIN_SECRET_KEY_BYTES ? bytes : null;
+	} catch {
+		return null;
+	}
+}
+
+function keyOf(text: string | undefined): Promise<SecretsKey> | null {
+	const bytes = usableKey(text);
+	if (!text || !bytes) return null;
+	let key = made.get(text);
+	if (!key) {
+		key = (async () => {
+			const mac = await crypto.subtle.importKey(
+				"raw",
+				bytes,
+				{ name: "HMAC", hash: "SHA-256" },
+				false,
+				["sign"],
+			);
+			const digest = new Uint8Array(await crypto.subtle.sign("HMAC", mac, KEY_ID_INFO));
+			return {
+				id: toBase64(digest.subarray(0, 8)),
+				hkdf: await crypto.subtle.importKey("raw", bytes, "HKDF", false, ["deriveKey"]),
+			};
+		})();
+		made.set(text, key);
+	}
+	return key;
+}
+
+async function keysOf(settings: SecretsKeySettings): Promise<SecretsKeys> {
+	const [current, previous] = await Promise.all([
+		keyOf(settings.SECRETS_KEY),
+		keyOf(settings.SECRETS_KEY_PREVIOUS),
+	]);
+	return {
+		current: current ?? null,
+		previous: previous && previous.id !== current?.id ? previous : null,
+	};
+}
+
+function scopedKey(key: SecretsKey, scope: string): Promise<CryptoKey> {
+	return crypto.subtle.deriveKey(
+		{ name: "HKDF", hash: "SHA-256", salt: SALT, info: new TextEncoder().encode(scope) },
+		key.hkdf,
+		{ name: "AES-GCM", length: 256 },
+		false,
+		["encrypt", "decrypt"],
+	);
+}
+
+function parse(sealed: string) {
+	const parts = sealed.split(".");
+	if (parts.length !== 4 || parts[0] !== "v1") return null;
+	const [, id, iv, data] = parts;
+	if (!id || !iv || !data) return null;
+	try {
+		return { id, iv: fromBase64(iv), data: fromBase64(data) };
+	} catch {
+		return null;
+	}
+}
+
+/** Whether a stored secret is sealed rather than the plaintext signing secret. */
+export function isSealedSecret(stored: string): boolean {
+	return stored.startsWith("v1.");
+}
+
+/** The id of the key a sealed secret names, or null for plaintext and unreadable text. */
+export function sealedKeyId(stored: string): string | null {
+	return parse(stored)?.id ?? null;
+}
+
+/** A sealer for one workspace, or null where this deployment has no usable current key. */
+export async function webhookSealer(
+	settings: SecretsKeySettings,
+	scope: string,
+): Promise<WebhookSealer | null> {
+	const keys = await keysOf(settings);
+	const current = keys.current;
+	if (!current) return null;
+	return {
+		currentId: current.id,
+		async seal(plaintext) {
+			const iv = crypto.getRandomValues(new Uint8Array(12));
+			const sealed = await crypto.subtle.encrypt(
+				{ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(scope) },
+				await scopedKey(current, scope),
+				new TextEncoder().encode(plaintext),
+			);
+			return `v1.${current.id}.${toBase64(iv)}.${toBase64(new Uint8Array(sealed))}`;
+		},
+		async open(sealed) {
+			const parts = parse(sealed);
+			if (!parts) throw new Error("Not a sealed webhook secret");
+			for (const key of [keys.current, keys.previous]) {
+				if (!key || key.id !== parts.id) continue;
+				try {
+					const plaintext = await crypto.subtle.decrypt(
+						{ name: "AES-GCM", iv: parts.iv, additionalData: new TextEncoder().encode(scope) },
+						await scopedKey(key, scope),
+						parts.data,
+					);
+					return new TextDecoder().decode(plaintext);
+				} catch {
+					// The previous key is tried too; neither error may say anything about the secret.
+				}
+			}
+			throw new Error("A webhook secret could not be opened");
+		},
+	};
+}

@@ -97,6 +97,12 @@ declare namespace Cloudflare {
 		 * still allowed, with a warning. See docs/self-hosting.md.
 		 */
 		CONNECT_ORIGINS?: string;
+		/**
+		 * Seals webhook signing secrets in each workspace's database. Base64, at least 32 bytes.
+		 * The key it replaces can stay as SECRETS_KEY_PREVIOUS until rows are sealed again.
+		 */
+		SECRETS_KEY?: string;
+		SECRETS_KEY_PREVIOUS?: string;
 		/** "1" on the public demo deployment only (the `demo` environment in wrangler.jsonc). */
 		TRACK_DEMO?: string;
 	}
