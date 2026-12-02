@@ -8,9 +8,16 @@ pull request. Everyone taking part is expected to follow our [Code of Conduct](C
 Issues labelled [good first issue](https://github.com/gateweavehq/track/labels/good%20first%20issue)
 are small, and each says where to look and when it's done. Claim an issue before you start, so
 nobody does it twice. On an issue labelled
-[`together`](https://github.com/gateweavehq/track/labels/together), write `/claim` as its own
-first line; `/release` gives it back. Commands on a pull request do not claim its issue. On any
-other issue, say that you're taking it. Ask in the issue if you get stuck.
+[`together`](https://github.com/gateweavehq/track/labels/together), post this as a comment on the
+issue, with the command alone on the first line.
+
+```text
+/claim
+```
+
+Once the bot confirms the claim, link your pull request by putting `Closes #123` in its
+description with the actual issue number. To give the issue back, comment `/release` on the issue.
+On any other issue, say that you're taking it. Ask in the issue if you get stuck.
 If you have something else in mind, open an issue first for anything large.
 [See the open ones](https://github.com/gateweavehq/track/issues?q=is%3Aopen+label%3A%22good+first+issue%22).
 
@@ -18,8 +25,8 @@ If you have something else in mind, open an issue first for anything large.
 
 ```sh
 pnpm install
-pnpm doctor      # checks Node, pnpm and the local setup, with fixes for anything missing
 pnpm dev:setup
+pnpm run doctor # runs this repository's checks for Node, pnpm and the local setup
 pnpm dev
 pnpm dev:seed    # in a second terminal: sample people, teams and issues to work with
 ```
@@ -54,6 +61,26 @@ example `pnpm --filter @gateweave/track-sync-client test`.
 Fill in the pull request template: it asks how you tested the change and whether it needs a
 protocol bump or a migration. You don't need to edit `CHANGELOG.md`; it is written when a
 version is released.
+
+### Intermittent test failures on Windows
+
+These are previous reports to compare against if a test fails on Windows. Run the matching
+command from the repository root to check the file in isolation.
+
+- For `ECONNRESET` in `apps/web/test/github.test.ts`, run
+  `pnpm --filter @gateweave/track-web exec vitest run test/github.test.ts`.
+  [Issue #384](https://github.com/gateweavehq/track/issues/384)
+- For `ECONNRESET` in `apps/web/test/mcp-machine-clients.test.ts`, run
+  `pnpm --filter @gateweave/track-web exec vitest run test/mcp-machine-clients.test.ts`.
+  [PR #416](https://github.com/gateweavehq/track/pull/416)
+- If the inbox or rules browser specs fail in a full run, try
+  `pnpm test:e2e inbox.spec.ts --workers=1` or `pnpm test:e2e rules.spec.ts --workers=1`.
+  [PR #414](https://github.com/gateweavehq/track/pull/414)
+
+If a failure persists or could come from your change, try the same command on a clean checkout of
+`main`. Include the original command, failing test and error, and the focused rerun result in
+your pull request so reviewers can compare them with CI. A passing rerun still leaves the
+original failure worth reporting.
 
 ## Guidelines
 
