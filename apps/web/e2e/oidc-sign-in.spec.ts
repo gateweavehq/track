@@ -1,6 +1,6 @@
 import type { BrowserContext, Page } from "@playwright/test";
 import { expect, newBrowserContext, test } from "./fixtures";
-import { newPerson, signUp, startWorkspace, unique, waitForHydration } from "./helpers";
+import { newPerson, signUp, startWorkspace, syncBadge, unique, waitForHydration } from "./helpers";
 
 // Signing in through an OpenID Connect provider, in a browser: the button, the trip to the provider
 // (`e2e/provider.mjs`) and back, and what the page says when that fails. The Worker tests hold what
@@ -86,7 +86,7 @@ test("an invited person signs in through the provider and joins the workspace", 
 		expect(link).toContain("/invite#");
 		const invitationId = decodeURIComponent(new URL(link).hash.slice(1));
 		const requestUrls: string[] = [];
-		page.on("request", (request) => requestUrls.push(request.url()));
+		context.on("request", (request) => requestUrls.push(request.url()));
 
 		await page.goto(link);
 		await waitForHydration(page);
@@ -109,6 +109,7 @@ test("an invited person signs in through the provider and joins the workspace", 
 		expect(new URL(page.url()).hash).toBe("");
 		await page.getByRole("button", { name: `Join ${workspace.name}` }).click();
 		await expect(page).toHaveURL(new RegExp(`/${workspace.slug}(/team/ENG)?$`));
+		await expect(syncBadge(page)).toHaveText("Live");
 		expect(
 			await page.evaluate(() => localStorage.getItem("gateweave.track.pendingInvitation")),
 		).toBeNull();
