@@ -214,6 +214,14 @@ describe("request form", () => {
 		});
 		try {
 			const key = await turnOnFor(production.instance, production.workspace, production.owner);
+			solveTurnstileOn("track.test");
+			const accepted = await submitTo(production.instance, production.workspace, key, {
+				title: "Correct hostname",
+				"cf-turnstile-response": TURNSTILE_PASS,
+			});
+			expect(accepted.status).toBe(201);
+			await accepted.text();
+
 			solveTurnstileOn("elsewhere.test");
 			try {
 				const response = await submitTo(production.instance, production.workspace, key, {
@@ -230,6 +238,7 @@ describe("request form", () => {
 				"snapshot",
 				production.owner,
 			);
+			expect(snapshot.issues.some((issue) => issue.title === "Correct hostname")).toBe(true);
 			expect(snapshot.issues.some((issue) => issue.title === "Wrong host despite old flag")).toBe(
 				false,
 			);
