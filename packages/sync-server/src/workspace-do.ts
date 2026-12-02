@@ -390,9 +390,13 @@ export class WorkspaceDO extends DurableObject {
 			}
 			// A half-filled copy runs nothing either, until the move that fills it starts it.
 			if (this.#move === null) {
-				await maintainWebhookSecrets(this.#db, await this.#webhookSealer(), (fn) =>
-					ctx.storage.transactionSync(fn),
-				);
+				// An object reached only by an id has no name to scope seals to. Webhook operations
+				// refuse it through #webhookSealer; do not break every other use of the object here.
+				if (ctx.id.name) {
+					await maintainWebhookSecrets(this.#db, await this.#webhookSealer(), (fn) =>
+						ctx.storage.transactionSync(fn),
+					);
+				}
 				if ((await ctx.storage.getAlarm()) === null) {
 					await ctx.storage.setAlarm(Date.now() + COMPACTION_INTERVAL_MS);
 				}
@@ -1638,7 +1642,7 @@ export class WorkspaceDO extends DurableObject {
 	}
 
 	async #webhookSealer(): Promise<WebhookSealer | null> {
-		this.#sealer ??= webhookSealer(this.secretsKeySettings(), this.ctx.id.name ?? "workspace");
+		this.#sealer ??= webhookSealer(this.secretsKeySettings(), this.ctx.id.name);
 		return this.#sealer;
 	}
 

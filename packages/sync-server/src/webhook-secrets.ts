@@ -34,18 +34,22 @@ export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
 	return Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
 }
 
-function usableKey(text: string | undefined): Uint8Array<ArrayBuffer> | null {
+function keyBytes(text: string | undefined, name: string): Uint8Array<ArrayBuffer> | null {
 	if (!text) return null;
+	let bytes: Uint8Array<ArrayBuffer>;
 	try {
-		const bytes = fromBase64(text);
-		return bytes.length >= MIN_SECRET_KEY_BYTES ? bytes : null;
+		bytes = fromBase64(text);
 	} catch {
-		return null;
+		throw new Error(`${name} must be base64`);
 	}
+	if (bytes.length < MIN_SECRET_KEY_BYTES) {
+		throw new Error(`${name} must decode to at least ${MIN_SECRET_KEY_BYTES} bytes`);
+	}
+	return bytes;
 }
 
-function keyOf(text: string | undefined): Promise<SecretsKey> | null {
-	const bytes = usableKey(text);
+function keyOf(text: string | undefined, name: string): Promise<SecretsKey> | null {
+	const bytes = keyBytes(text, name);
 	if (!text || !bytes) return null;
 	let key = made.get(text);
 	if (!key) {
@@ -70,8 +74,8 @@ function keyOf(text: string | undefined): Promise<SecretsKey> | null {
 
 async function keysOf(settings: SecretsKeySettings): Promise<SecretsKeys> {
 	const [current, previous] = await Promise.all([
-		keyOf(settings.SECRETS_KEY),
-		keyOf(settings.SECRETS_KEY_PREVIOUS),
+		keyOf(settings.SECRETS_KEY, "SECRETS_KEY"),
+		keyOf(settings.SECRETS_KEY_PREVIOUS, "SECRETS_KEY_PREVIOUS"),
 	]);
 	return {
 		current: current ?? null,
@@ -111,14 +115,15 @@ export function sealedKeyId(stored: string): string | null {
 	return parse(stored)?.id ?? null;
 }
 
-/** A sealer for one workspace, or null where this deployment has no usable current key. */
+/** A sealer for one workspace, or null where this deployment has no current key. A configured but invalid key throws. */
 export async function webhookSealer(
 	settings: SecretsKeySettings,
-	scope: string,
+	scope: string | undefined,
 ): Promise<WebhookSealer | null> {
 	const keys = await keysOf(settings);
 	const current = keys.current;
 	if (!current) return null;
+	if (!scope) throw new Error("Webhook secrets need a named workspace");
 	return {
 		currentId: current.id,
 		async seal(plaintext) {

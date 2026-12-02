@@ -175,6 +175,26 @@ updating. A site key missing there means the request forms were not open.
 | `DURABLE_OBJECT_JURISDICTION` | Keeps workspaces in a jurisdiction, such as `eu`. See above.                  |
 | `EXTERNAL_MCP`                | `1` serves the read-only external MCP façade. Staging only; see below.        |
 
+### Sealing webhook signing secrets
+
+Set `SECRETS_KEY` to 32 random bytes encoded as base64. One way to make one is:
+
+```sh
+openssl rand -base64 32
+```
+
+Copy the value into your secret store, then set it without writing it into the command line or shell history, for example:
+
+```sh
+read -s SECRETS_KEY
+printf '%s' "$SECRETS_KEY" | pnpm wrangler secret put SECRETS_KEY
+unset SECRETS_KEY
+```
+
+Workspaces seal plaintext rows and rows of the previous key when they wake. To rotate the key, first put the old value in `SECRETS_KEY_PREVIOUS` and the new value in `SECRETS_KEY`, then wait at least 24 hours so every workspace can wake and seal its rows again. After that, remove `SECRETS_KEY_PREVIOUS` (`pnpm wrangler secret delete SECRETS_KEY_PREVIOUS`). If the key is lost, no stored webhook secret can be opened: rotate every webhook's secret in its workspace settings.
+
+Do not roll back to a release from before sealing after rows have been sealed. That release cannot open them, so deliveries fail closed until each affected webhook secret is rotated.
+
 ### Your legal pages
 
 Track comes with no legal notice, privacy policy or terms, and never links to Gateweave's: whoever
