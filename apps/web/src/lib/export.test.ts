@@ -389,7 +389,10 @@ describe("workspaceToJson", () => {
 			undoOfActivityId: original.id,
 			createdAt: 2,
 		};
-		const localIssues = issues.map((issue) => ({ ...issue, undoFieldVersions: { estimate: 5 } }));
+		const localIssues = issues.map((issue) => ({
+			...issue,
+			undoFieldVersions: { estimate: 5, title: 7 },
+		}));
 		const content = workspaceToJson(
 			source(localIssues, { activities: [{ ...original, undoVersion: 5 }, reversal] }),
 		);

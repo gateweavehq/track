@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import type { Activity, Issue } from "@gateweave/track-protocol";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { WorkspaceProvider } from "#/components/workspace/context";
@@ -35,6 +35,23 @@ afterEach(() => {
 	activities.length = 0;
 	vi.useRealTimers();
 });
+
+function renderActivity(issue: Issue) {
+	return render(
+		<WorkspaceProvider
+			workspace={{
+				id: "ws",
+				slug: "ws",
+				name: "Workspace",
+				userId: "owner",
+				role: "owner",
+				demo: true,
+			}}
+		>
+			<IssueActivity issue={issue} />
+		</WorkspaceProvider>,
+	);
+}
 
 it("renders the first previous text and its truncation mark in comment history", () => {
 	const html = renderToStaticMarkup(
@@ -85,20 +102,7 @@ it("updates the selection at its own deadline and closes an outdated confirmatio
 			updatedAt: now,
 		});
 	}
-	const page = render(
-		<WorkspaceProvider
-			workspace={{
-				id: "ws",
-				slug: "ws",
-				name: "Workspace",
-				userId: "owner",
-				role: "owner",
-				demo: true,
-			}}
-		>
-			<IssueActivity issue={issue} />
-		</WorkspaceProvider>,
-	);
+	const page = renderActivity(issue);
 	fireEvent.click(page.getByRole("button", { name: "Select agent edits" }));
 	for (const edit of page.getAllByRole("checkbox", { name: "Select priority edit" })) {
 		fireEvent.click(edit);
@@ -111,4 +115,65 @@ it("updates the selection at its own deadline and closes an outdated confirmatio
 	expect(page.queryByRole("dialog")).toBeNull();
 	expect(page.getAllByRole("checkbox", { name: "Select priority edit" })).toHaveLength(2);
 	expect(page.getByText("Undo expired")).toBeTruthy();
+});
+
+it("renders title selection, plain confirmation text and per-field batch results in Activity", () => {
+	const now = Date.now();
+	const issue = {
+		id: "issue-1",
+		teamId: "team-1",
+		creatorId: "owner",
+		createdAt: now,
+		archivedAt: null,
+		undoFieldVersions: { title: 2, priority: 3 },
+	} as Issue;
+	const entry = {
+		issueId: issue.id,
+		actorId: "triage",
+		proposedBy: null,
+		source: null,
+		createdAt: now,
+		updatedAt: now,
+	};
+	activities.push(
+		{
+			...entry,
+			id: "title",
+			change: { type: "title", from: "<draft> & notes", to: "Ready for review" },
+			undoUntil: now + 60_000,
+			undoVersion: 2,
+		},
+		{
+			...entry,
+			id: "priority",
+			change: { type: "priority", from: 3, to: 1 },
+			undoUntil: now + 60_000,
+			undoVersion: 3,
+		},
+		{
+			...entry,
+			id: "summary",
+			actorId: "owner",
+			change: {
+				type: "undoBatch",
+				activityIds: ["older-title"],
+				fields: { title: "restored", priority: "stale" },
+			},
+		},
+	);
+	const page = renderActivity(issue);
+	fireEvent.click(page.getByRole("button", { name: "Undo title change" }));
+	const dialog = within(page.getByRole("dialog", { name: "Revert title?" }));
+	expect(dialog.getByText("Restore the title to “<draft> & notes”.")).toBeTruthy();
+	fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+	fireEvent.click(page.getByRole("button", { name: "Select agent edits" }));
+	expect(page.getByRole("checkbox", { name: "Select title edit" })).toBeTruthy();
+	expect(
+		page.getByText("undid selected agent edits (title restored, priority changed or has a gap)", {
+			exact: false,
+		}),
+	).toBeTruthy();
+	expect(page.getByRole("link", { name: "Original edit 1" }).getAttribute("href")).toBe(
+		"#activity-older-title",
+	);
 });

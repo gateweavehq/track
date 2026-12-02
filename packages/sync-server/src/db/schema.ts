@@ -480,6 +480,7 @@ interface AgentIssueEdit {
 	// Older rows omit previousStamp. Null records a field with no prior stamp.
 	priority?: { before: IssuePriority; after: IssuePriority; previousStamp?: FieldStamp | null };
 	estimate?: { before: number | null; after: number | null; previousStamp?: FieldStamp | null };
+	title?: { before: string; after: string; previousStamp?: FieldStamp | null };
 }
 
 /** Direct edits by an agent member, retained for as long as the mutation id. */

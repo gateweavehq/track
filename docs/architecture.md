@@ -1950,7 +1950,7 @@ removed. To keep the history readable:
 - The creation itself is not stored. The UI shows it from the issue's `creatorId` and
   `createdAt`, so issues older than activity still start their history correctly.
 
-A person can confirm undoing one priority or estimate entry from a direct agent patch limited
+A person can confirm undoing one title, priority or estimate entry from a direct agent patch limited
 to those fields. Before recording an eligible original as its own entry, the server checks
 whether a rule would answer the update or a webhook would queue it. Other direct edits keep
 the usual history merging. The replica compares the original write's version with the last
@@ -1961,7 +1961,7 @@ after 30 days and applies only to live, unarchived issues. The reversal follows 
 issue update path under the person's name. Both entries stay distinct in the history, and the
 replica waits for the server's result.
 
-A person can select 2–20 direct agent priority or estimate entries on one issue, from one
+A person can select 2–20 direct agent title, priority or estimate entries on one issue, from one
 agent, for `activity.undoBatch`. This selection does not claim to represent an agent run. The
 object reads the private journal for every selected entry. For each field separately it orders
 edits by journal version, requires the latest exact version and client stamp on the issue, and

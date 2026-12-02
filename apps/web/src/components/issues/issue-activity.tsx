@@ -8,7 +8,7 @@ import type {
 	RelationKind,
 	WorkflowStatus,
 } from "@gateweave/track-protocol";
-import { MAX_BATCH_UNDO_ACTIVITIES } from "@gateweave/track-protocol";
+import { isIssueUndoChange, MAX_BATCH_UNDO_ACTIVITIES } from "@gateweave/track-protocol";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import { useSyncClient, useSyncStatus } from "@gateweave/track-sync-client/react";
 import {
@@ -168,7 +168,7 @@ function ActivitySection({
 			canUndo &&
 			row.undoUntil !== undefined &&
 			row.undoUntil > now &&
-			(row.change.type === "priority" || row.change.type === "estimate") &&
+			isIssueUndoChange(row.change) &&
 			!reverted.has(row.id) &&
 			!queuedIds.has(row.id),
 	);
@@ -374,7 +374,7 @@ function HistoryItem({
 		const issue = id ? issues.get(id) : undefined;
 		return issue ? `${issueKey(teams.get(issue.teamId), issue)} ${issue.title}` : "a deleted issue";
 	};
-	const { icon, text } = describe(change, actorId, {
+	const { icon, text } = describe(change, actorId, reversal, {
 		name,
 		status,
 		labels,
@@ -441,12 +441,12 @@ function UndoActivityAction({
 	const client = useSyncClient();
 	const [confirming, setConfirming] = useState(false);
 
-	if (change.type !== "priority" && change.type !== "estimate") return null;
+	if (!isIssueUndoChange(change)) return null;
+	const field = change.type;
 	if (reverted) return <span className="leading-5">Reverted</span>;
 	if (pending) return <span className="leading-5">Revert queued</span>;
 	if (expired) return <span className="leading-5">Undo expired</span>;
 
-	const field = change.type;
 	if (activity.undoVersion === undefined || fieldVersions?.[field] === undefined) {
 		return <span className="leading-5">Undo unavailable</span>;
 	}
@@ -455,7 +455,11 @@ function UndoActivityAction({
 	}
 	if (!allowUndo) return null;
 	const value =
-		field === "priority" ? PRIORITY_META[change.from].label : estimateValue(change.from);
+		field === "priority"
+			? PRIORITY_META[change.from].label
+			: field === "estimate"
+				? estimateValue(change.from)
+				: `“${change.from}”`;
 	return (
 		<>
 			<Button
@@ -477,7 +481,7 @@ function UndoActivityAction({
 						setConfirming(false);
 					}}
 				>
-					{`Restore the ${field} to ${value}.`}
+					<span className="wrap-anywhere">{`Restore the ${field} to ${value}.`}</span>
 				</ConfirmDialog>
 			)}
 		</>
@@ -497,6 +501,7 @@ interface Names {
 function describe(
 	change: ActivityChange | null,
 	actorId: string,
+	reversal: boolean,
 	{ name, status, labels, projectName, cycleTitle, issueName }: Names,
 ): { icon: ReactNode; text: ReactNode } {
 	const plain = (Icon: LucideIcon, text: ReactNode) => ({
@@ -601,7 +606,8 @@ function describe(
 			return plain(
 				Pencil,
 				<>
-					renamed the issue to <Strong title={`Was “${change.from}”`}>“{change.to}”</Strong>
+					{reversal ? "reverted the title to" : "renamed the issue to"}{" "}
+					<Strong title={`Was “${change.from}”`}>“{change.to}”</Strong>
 				</>,
 			);
 		case "description":
