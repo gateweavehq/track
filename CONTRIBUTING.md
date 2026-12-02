@@ -70,9 +70,9 @@ command from the repository root to check the file in isolation.
 - The oversized GitHub delivery from [issue #384](https://github.com/gateweavehq/track/issues/384)
   runs in memory. To check the size limit, run
   `pnpm --filter @gateweave/track-web exec vitest run src/server/github.test.ts`.
-- For `ECONNRESET` in `apps/web/test/mcp-machine-clients.test.ts`, run
-  `pnpm --filter @gateweave/track-web exec vitest run test/mcp-machine-clients.test.ts`.
-  [PR #416](https://github.com/gateweavehq/track/pull/416)
+- For `ECONNRESET` in either MCP Worker test, run
+  `pnpm --filter @gateweave/track-web exec vitest run --project worker test/mcp-external.test.ts test/mcp-machine-clients.test.ts`.
+  Their oversized requests now enter the compiled Worker through a test-only workerd binding.
 - If the inbox or rules browser specs fail in a full run, try
   `pnpm test:e2e inbox.spec.ts --workers=1` or `pnpm test:e2e rules.spec.ts --workers=1`.
   [PR #414](https://github.com/gateweavehq/track/pull/414)

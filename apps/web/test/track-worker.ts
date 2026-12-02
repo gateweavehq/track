@@ -1,6 +1,7 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { gzipSync } from "node:zlib";
 import { convertV4MiniflareOptions, Miniflare, type V4ModuleDefinition } from "miniflare";
 import turnstileTestKeys from "../src/lib/turnstile-test-keys.json";
 
@@ -169,6 +170,29 @@ export default {
 		} catch {
 			return new Response("Stopped waiting", { status: 504 });
 		}
+	},
+};
+`;
+
+// The compressed body crosses Node's loopback connection before workerd restores the full request.
+// This keeps an early 413 from closing that connection while Node is still uploading the body.
+const LARGE_REQUEST = `
+export default {
+	async fetch(request, env) {
+		const targetUrl = new URL(request.url).searchParams.get("to");
+		if (!targetUrl) throw new Error("Missing target URL");
+		const body = await new Response(request.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+		const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", body)))
+			.map((byte) => byte.toString(16).padStart(2, "0")).join("");
+		if (digest !== request.headers.get("x-test-body-sha256")) {
+			throw new Error("Large request body changed in transit");
+		}
+		const headers = new Headers(request.headers);
+		headers.delete("host");
+		headers.delete("content-length");
+		headers.delete("x-test-body-sha256");
+		headers.set("content-length", String(body.byteLength));
+		return env.TARGET.fetch(new Request(targetUrl, { method: request.method, headers, body }));
 	},
 };
 `;
@@ -423,6 +447,14 @@ export async function startTrack(
 					serviceBindings: { TARGET: names[names.length - 1] as string },
 				},
 				{
+					name: "large-request",
+					modules: true,
+					script: LARGE_REQUEST,
+					routes: ["large-request.test/*"],
+					compatibilityDate: config.compatibility_date,
+					serviceBindings: { TARGET: names[0] as string },
+				},
+				{
 					name: "outbox",
 					modules: true,
 					script: OUTBOX,
@@ -488,6 +520,17 @@ export async function startTrack(
 		/** A `fetch` that reaches the Worker directly. Redirects are returned, not followed. */
 		fetch: (input: string | URL | Request, init?: RequestInit) => fetchIn(0, input, init),
 		fetchIn,
+		/** Sends an oversized request after restoring its exact bytes inside workerd. */
+		fetchLarge: (url: string, init: { method: "POST"; headers: HeadersInit; body: string }) => {
+			const body = Buffer.from(init.body, "utf8");
+			const headers = new Headers(init.headers);
+			headers.set("x-test-body-sha256", createHash("sha256").update(body).digest("hex"));
+			return mf.dispatchFetch(`http://large-request.test/?to=${encodeURIComponent(url)}`, {
+				method: init.method,
+				headers: [...headers],
+				body: gzipSync(body),
+			});
+		},
 		/** Sends a request to the last isolate from a caller that stops waiting after a moment. */
 		fetchAndStopWaiting: (url: string, init: RequestInit) =>
 			mf.dispatchFetch(`http://impatient.test/?to=${encodeURIComponent(url)}`, {
