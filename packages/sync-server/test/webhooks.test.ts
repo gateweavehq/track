@@ -1886,7 +1886,12 @@ describe("sealing signing secrets", () => {
 	it("checks rights before the key's health when creating a webhook", async () => {
 		webhookSecretSettings.SECRETS_KEY = "YQ==";
 		const workspace = await workspaceWithTeams();
-		const input = { url: HOOK_URL, events: ["issue.created" as const], teamId: null, agentId: null };
+		const input = {
+			url: HOOK_URL,
+			events: ["issue.created" as const],
+			teamId: null,
+			agentId: null,
+		};
 		expect(await workspace.createWebhook(alice, link, input)).toMatchObject({
 			ok: false,
 			reason: "forbidden",
