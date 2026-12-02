@@ -147,7 +147,7 @@ function hasOnlyExternalResource(resources: readonly string[], externalResource:
  * The external scope is meaningful only at the external audience. Without this, a no-resource
  * grant looks operator-shaped on consent and still carries user identity through OpenID.
  */
-function refuseExternalScopeOutsideResource(
+export function refuseExternalScopeOutsideResource(
 	scopes: readonly string[],
 	resources: readonly string[],
 	externalResource: string | undefined,
@@ -178,6 +178,25 @@ const authorizationCodeValue = z.object({
 	resource: z.array(z.string()).optional(),
 });
 
+/** Form parsing keeps only the last repeated key, so read the clone the endpoint keeps. */
+async function requestResourceValues(
+	request: Request | undefined,
+	body: Record<string, unknown>,
+): Promise<string[] | undefined> {
+	const type = request?.headers.get("content-type")?.toLowerCase() ?? "";
+	if (request && type.includes("application/x-www-form-urlencoded")) {
+		try {
+			const values = new URLSearchParams(await request.clone().text())
+				.getAll("resource")
+				.filter((value) => value.length > 0);
+			if (values.length > 0) return values;
+		} catch {
+			// A direct API call has no cloned body; its parsed object is all there is.
+		}
+	}
+	return optionalResourceList(body.resource);
+}
+
 /**
  * Repeats the audience rule before Better Auth consumes or rotates a grant. The access-token
  * claims extension is a second fence, but it never runs for a legacy grant with no audience.
@@ -186,8 +205,17 @@ async function refuseInvalidExternalGrant(
 	db: Database,
 	body: Record<string, unknown> | undefined,
 	externalResource: string | undefined,
+	request: Request | undefined,
 ) {
 	if (!externalResource || !body) return;
+	const requestResources = (await requestResourceValues(request, body)) ?? [];
+	if (requestResources.length > 1) {
+		throw new APIError("BAD_REQUEST", {
+			error: "invalid_target",
+			error_description: "External access accepts exactly one resource",
+			message: "External access accepts exactly one resource",
+		});
+	}
 	if (body.grant_type === "refresh_token" && typeof body.refresh_token === "string") {
 		const stored = await db
 			.select({
@@ -199,11 +227,16 @@ async function refuseInvalidExternalGrant(
 			.from(schema.oauthRefreshToken)
 			.where(eq(schema.oauthRefreshToken.token, await oauthTokenHash(body.refresh_token)))
 			.get();
-		if (!stored) return;
+		if (!stored) {
+			console.info("external OAuth token hook found no refresh grant");
+			return;
+		}
 		const storedScopes = storedScopeList(stored.scopes) ?? [];
 		refuseExternalScopeOutsideResource(
 			body.scope === undefined ? storedScopes : scopeList(body.scope),
-			optionalResourceList(body.resource) ?? storedResourceList(stored.resources) ?? [],
+			requestResources.length === 1
+				? requestResources
+				: (storedResourceList(stored.resources) ?? []),
 			externalResource,
 		);
 		if (
@@ -236,7 +269,10 @@ async function refuseInvalidExternalGrant(
 		.from(schema.verification)
 		.where(eq(schema.verification.identifier, await oauthTokenHash(body.code)))
 		.get();
-	if (!verification) return;
+	if (!verification) {
+		console.info("external OAuth token hook found no authorization code");
+		return;
+	}
 	try {
 		const parsed = authorizationCodeValue.safeParse(JSON.parse(verification.value));
 		if (!parsed.success) return;
@@ -245,7 +281,7 @@ async function refuseInvalidExternalGrant(
 			optionalResourceList(parsed.data.query.resource);
 		refuseExternalScopeOutsideResource(
 			scopeList(parsed.data.query.scope),
-			optionalResourceList(body.resource) ?? storedResources ?? [],
+			requestResources.length === 1 ? requestResources : (storedResources ?? []),
 			externalResource,
 		);
 	} catch (error) {
@@ -454,6 +490,7 @@ export function createAuth(config: AuthConfig) {
 						config.db,
 						ctx.body as Record<string, unknown> | undefined,
 						config.externalMcpResource,
+						ctx.request,
 					);
 				}
 				if (ctx.path === "/oauth2/authorize") {

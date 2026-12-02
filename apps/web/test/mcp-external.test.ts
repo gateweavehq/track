@@ -713,6 +713,58 @@ describe("the read-only external MCP façade", () => {
 		expect(await refused.text()).toContain("External access requires an approved workspace");
 	});
 
+	it("pins token hook backup checks, repeated resources and missing-row logs", async () => {
+		const repeated = new URLSearchParams({
+			grant_type: "refresh_token",
+			client_id: "missing-client",
+			refresh_token: "missing-refresh",
+		});
+		repeated.append("resource", `${origin}/mcp/external`);
+		repeated.append("resource", `${origin}/mcp`);
+		const several = await track.fetch(`${origin}/api/auth/oauth2/token`, {
+			method: "POST",
+			headers: { "content-type": "application/x-www-form-urlencoded", origin },
+			body: repeated,
+		});
+		expect(several.status).toBe(400);
+		expect(await several.json()).toMatchObject({ error: "invalid_target" });
+
+		const missing = await refreshExternal("missing-client", "missing-refresh");
+		expect(missing.status).toBe(400);
+		expect(track.logs.some((log) => log.message.includes("found no refresh grant"))).toBe(true);
+
+		const code = `code-${crypto.randomUUID()}`;
+		const identifier = createHash("sha256").update(code).digest("base64url");
+		const now = Date.now();
+		await track.db
+			.prepare(
+				"INSERT INTO verification(id,identifier,value,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+			)
+			.bind(
+				`verification-${crypto.randomUUID()}`,
+				identifier,
+				JSON.stringify({ query: { scope: "openid offline_access track:external-read" } }),
+				now + 60000,
+				now,
+				now,
+			)
+			.run();
+		const exchanged = await track.fetch(`${origin}/api/auth/oauth2/token`, {
+			method: "POST",
+			headers: { "content-type": "application/x-www-form-urlencoded", origin },
+			body: new URLSearchParams({
+				grant_type: "authorization_code",
+				client_id: "missing-client",
+				code,
+			}),
+		});
+		expect(exchanged.status).toBe(400);
+		expect(await exchanged.json()).toMatchObject({
+			error: "invalid_target",
+			error_description: "External read access requires the external MCP resource",
+		});
+	});
+
 	it("caps external bodies and hidden-tool audit writes", async () => {
 		const owner = await signUp("Abby Audit", "abby.audit@example.com");
 		const acme = await workspace(owner, "Audit Acme", "audit-acme");
