@@ -1883,6 +1883,21 @@ describe("sealing signing secrets", () => {
 		});
 	});
 
+	it("checks rights before the key's health when creating a webhook", async () => {
+		webhookSecretSettings.SECRETS_KEY = "YQ==";
+		const workspace = await workspaceWithTeams();
+		const input = { url: HOOK_URL, events: ["issue.created" as const], teamId: null, agentId: null };
+		expect(await workspace.createWebhook(alice, link, input)).toMatchObject({
+			ok: false,
+			reason: "forbidden",
+		});
+		expect(await workspace.createWebhook(owner, link, input)).toMatchObject({
+			ok: false,
+			reason: "invalid",
+			message: "SECRETS_KEY is invalid",
+		});
+	});
+
 	it("keeps plaintext behavior unchanged without SECRETS_KEY", async () => {
 		const workspace = await workspaceWithTeams();
 		const created = await createHook(workspace);

@@ -859,6 +859,9 @@ export class WorkspaceDO extends DurableObject {
 		link: WorkspaceLink,
 		input: WebhookInput,
 	): Promise<WebhookResult<{ webhook: Webhook; secret: string }>> {
+		// Rights before the key's health, so a stranger is refused before learning the key is bad.
+		const refusal = this.#adminRefusal(member, "webhooks");
+		if (refusal) return refusal;
 		const secret = newWebhookSecret();
 		let storedSecret: string;
 		try {
@@ -867,7 +870,7 @@ export class WorkspaceDO extends DurableObject {
 			if (!(error instanceof SecretsKeyError)) throw error;
 			return { ok: false, reason: "invalid", message: `${error.setting} is invalid` };
 		}
-		return this.#manage(member, () => {
+		return this.#transact(() => {
 			saveLink(this.#db, link);
 			const now = Date.now();
 			const created = createWebhook(this.#db, link, input, now, secret, storedSecret);
@@ -938,7 +941,7 @@ export class WorkspaceDO extends DurableObject {
 			if (!(error instanceof SecretsKeyError)) throw error;
 			return { ok: false, reason: "invalid", message: `${error.setting} is invalid` };
 		}
-		return this.#manage(member, () => {
+		return this.#transact(() => {
 			const now = Date.now();
 			rotateSecret(this.#db, shortId.parse(id), now, secret, storedSecret);
 			const webhook = findWebhookRow(this.#db, shortId.parse(id));
@@ -1720,15 +1723,19 @@ export class WorkspaceDO extends DurableObject {
 		return null;
 	}
 
-	#manage<T>(member: MemberProfile, fn: () => T, what = "webhooks"): WebhookResult<T> {
-		const refusal = this.#adminRefusal(member, what);
-		if (refusal) return refusal;
+	#transact<T>(fn: () => T): WebhookResult<T> {
 		try {
 			return { ok: true, value: this.ctx.storage.transactionSync(fn) };
 		} catch (error) {
 			if (!(error instanceof MutationRejected)) throw error;
 			return { ok: false, reason: error.reason, message: error.message };
 		}
+	}
+
+	#manage<T>(member: MemberProfile, fn: () => T, what = "webhooks"): WebhookResult<T> {
+		const refusal = this.#adminRefusal(member, what);
+		if (refusal) return refusal;
+		return this.#transact(fn);
 	}
 
 	/** Runs a member's read. Anyone who is not an active member here is refused; nothing is written. */
