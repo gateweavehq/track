@@ -49,7 +49,7 @@ export default defineConfig(({ command }) => ({
 								// test pair never enters the deployable config.
 								TURNSTILE_SITE_KEY: "",
 								TURNSTILE_SECRET_KEY: "",
-								TURNSTILE_TEST_MODE: "",
+								GATEWEAVE_ENVIRONMENT: "",
 								PUSH_VAPID_KEY: JSON.stringify(
 									generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({
 										format: "jwk",

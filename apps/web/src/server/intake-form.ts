@@ -35,33 +35,33 @@ const TEST_KEYS = new Set<string>(
 	Object.values(turnstileTestKeys).flatMap(({ siteKey, secretKey }) => [siteKey, secretKey]),
 );
 
-/** Test keys are deliberate in local development, tests and staging, never a silent production bypass. */
-function turnstileTestMode(values: {
-	GATEWEAVE_ENVIRONMENT?: string;
-	TURNSTILE_TEST_MODE?: string;
-}): boolean {
-	// Production never accepts a test-mode escape hatch, even when an operator sets one there.
-	if (values.GATEWEAVE_ENVIRONMENT === "cloud") return false;
+/**
+ * Whether the deployment may use Cloudflare's published test keys. Only a mode that is
+ * explicitly local or staging may: the mode is unset in a mistaken or partial deploy, and
+ * whatever it holds then is not a reason to weaken the check, so anything but the two explicit
+ * values — including an unset or unknown one — is production.
+ */
+function turnstileTestMode(values: { GATEWEAVE_ENVIRONMENT?: string }): boolean {
 	return Boolean(
 		import.meta.env.DEV ||
-			values.TURNSTILE_TEST_MODE === "1" ||
+			values.GATEWEAVE_ENVIRONMENT === "local" ||
 			values.GATEWEAVE_ENVIRONMENT === "staging",
 	);
 }
 
 /**
- * Throws before Gateweave Cloud answers on a published test key. Cloudflare secrets are
- * write-only, so a deploy cannot inspect an existing value; this runtime refusal is the check
- * that remains, and the deployment's smoke test sees the Worker fail rather than serve bots a
- * pass.
+ * Throws before a production-mode deployment answers on a published test key. Cloudflare
+ * secrets are write-only, so a deploy cannot inspect an existing value; this runtime refusal is
+ * the check that remains, and the deployment's smoke test sees the Worker fail rather than
+ * serve bots a pass. A deployment whose mode is unset or unknown is production here, so a
+ * missing variable cannot slip a test key through.
  */
 export function refuseProductionTurnstileTestKeys(env: {
 	GATEWEAVE_ENVIRONMENT?: string;
-	TURNSTILE_TEST_MODE?: string;
 	TURNSTILE_SITE_KEY?: string;
 	TURNSTILE_SECRET_KEY?: string;
 }): void {
-	if (env.GATEWEAVE_ENVIRONMENT !== "cloud" || turnstileTestMode(env)) return;
+	if (turnstileTestMode(env)) return;
 	const testSiteKey = env.TURNSTILE_SITE_KEY && TEST_KEYS.has(env.TURNSTILE_SITE_KEY);
 	const testSecretKey = env.TURNSTILE_SECRET_KEY && TEST_KEYS.has(env.TURNSTILE_SECRET_KEY);
 	if (testSiteKey || testSecretKey) {

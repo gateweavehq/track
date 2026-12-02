@@ -31,24 +31,23 @@ test("refuses visible test keys without printing them", () => {
 	}
 });
 
-test("allows a deliberately marked test or staging environment", () => {
-	for (const marker of [{ GATEWEAVE_ENVIRONMENT: "staging" }, { TURNSTILE_TEST_MODE: "1" }]) {
+test("allows only an explicitly local or staging environment", () => {
+	for (const marker of [{ GATEWEAVE_ENVIRONMENT: "staging" }, { GATEWEAVE_ENVIRONMENT: "local" }]) {
 		assertNoConfiguredTestKeys({
 			...marker,
 			TURNSTILE_SITE_KEY: passSite,
 			TURNSTILE_SECRET_KEY: passSecret,
 		});
 	}
-});
-
-test("does not allow a test-mode marker in cloud", () => {
-	assert.throws(() =>
-		assertNoConfiguredTestKeys({
-			GATEWEAVE_ENVIRONMENT: "cloud",
-			TURNSTILE_TEST_MODE: "1",
-			TURNSTILE_SITE_KEY: passSite,
-		}),
-	);
+	// An unset or unknown mode is production: no test key may ship in it.
+	for (const marker of [{}, { GATEWEAVE_ENVIRONMENT: "cluod" }, { TURNSTILE_TEST_MODE: "1" }]) {
+		assert.throws(() =>
+			assertNoConfiguredTestKeys({
+				...marker,
+				TURNSTILE_SITE_KEY: passSite,
+			}),
+		);
+	}
 });
 
 test("accepts real keys and unset optional keys", () => {
