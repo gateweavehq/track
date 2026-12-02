@@ -477,8 +477,9 @@ export const appliedMutations = sqliteTable(
 interface AgentIssueEdit {
 	/** The direct issue write's version. Its client id is in applied_mutations. */
 	version: number;
-	priority?: { before: IssuePriority; after: IssuePriority };
-	estimate?: { before: number | null; after: number | null };
+	// Older rows omit previousStamp. Null records a field with no prior stamp.
+	priority?: { before: IssuePriority; after: IssuePriority; previousStamp?: FieldStamp | null };
+	estimate?: { before: number | null; after: number | null; previousStamp?: FieldStamp | null };
 }
 
 /** Direct edits by an agent member, retained for as long as the mutation id. */
@@ -503,8 +504,10 @@ export const webhooks = sqliteTable("webhooks", {
 	events: text("events", { mode: "json" }).$type<WebhookEventType[]>().notNull(),
 	teamId: text("team_id"),
 	agentId: text("agent_id"),
-	/** `whsec_` and base64. Kept as is, since signing needs it. */
+	/** `whsec_` and base64 when unsealed, or the deployment-sealed form of it. */
 	secret: text("secret").notNull(),
+	/** The plaintext secret's first characters, kept apart so the sealed secret stays hidden. */
+	secretStart: text("secret_start"),
 	active: integer("active", { mode: "boolean" }).notNull(),
 	createdAt: integer("created_at").notNull(),
 	updatedAt: integer("updated_at").notNull(),

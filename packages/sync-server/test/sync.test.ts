@@ -4399,6 +4399,7 @@ describe("search", () => {
 			db.run(sql`drop table issue_search`);
 			db.run(sql`drop table issue_search_docs`);
 			db.run(sql`drop table webhook_deliveries`);
+			db.run(sql`alter table webhooks drop column secret_start`);
 			db.run(sql`drop table webhooks`);
 			db.run(sql`drop table proposals`);
 			db.run(sql`alter table activities drop column proposed_by`);
@@ -4489,6 +4490,7 @@ describe("search", () => {
 			db.run(sql`drop table rule_logs`);
 			db.run(sql`drop table rules`);
 			db.run(sql`alter table activities drop column undo`);
+			db.run(sql`alter table webhooks drop column secret_start`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${apart.when}`);
 			await migrate(db, migrations);
 			return db.all<{ issueId: string; inline: number; apart: number }>(sql`

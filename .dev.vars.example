@@ -42,6 +42,12 @@ BETTER_AUTH_SECRET=
 # In local dev nothing is sent: each email is printed in the terminal and saved to a file.
 # EMAIL_FROM=
 
+# Optional: seals webhook signing secrets in each workspace's database. Make one with
+# `openssl rand -base64 32`, keep it secret, and keep the old one as SECRETS_KEY_PREVIOUS
+# while rotating it. Without these, webhook secrets are stored as plaintext as before.
+# SECRETS_KEY=
+# SECRETS_KEY_PREVIOUS=
+
 # Optional: turns on push notifications, the key the server signs them with. Make one with
 # `node apps/web/scripts/push-key.mjs`, and keep it: a new key makes everyone turn push on again.
 # PUSH_VAPID_KEY=

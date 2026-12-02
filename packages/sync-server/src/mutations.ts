@@ -168,10 +168,18 @@ export function applyMutation(
 				const { before, after } = updated;
 				const edit: typeof schema.agentIssueEdits.$inferInsert.edit = { version: after.version };
 				if (before.priority !== after.priority) {
-					edit.priority = { before: before.priority, after: after.priority };
+					edit.priority = {
+						before: before.priority,
+						after: after.priority,
+						previousStamp: before.fieldStamps.priority ?? null,
+					};
 				}
 				if (before.estimate !== after.estimate) {
-					edit.estimate = { before: before.estimate, after: after.estimate };
+					edit.estimate = {
+						before: before.estimate,
+						after: after.estimate,
+						previousStamp: before.fieldStamps.estimate ?? null,
+					};
 				}
 				if (edit.priority || edit.estimate) {
 					agentIssueEdit = {
