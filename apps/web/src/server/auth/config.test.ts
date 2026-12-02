@@ -4,7 +4,8 @@ import { eq } from "drizzle-orm";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createDb, type Database, schema } from "../db";
-import { createAuth } from "./config";
+import { createAuth, mcpAccessTokenClaims, refuseExternalScopeOutsideResource } from "./config";
+import { EXTERNAL_MCP_SCOPE } from "./scopes";
 
 // Deleting an account takes its memberships with it by cascade, so no organization hook runs.
 // The app does not offer account deletion over HTTP, so this drives Better Auth's own deletion,
@@ -409,5 +410,38 @@ describe("What Better Auth serves", () => {
 				expect((await ask(auth, method, path)).status, `${method} ${path}`).toBe(404);
 			}
 		}
+	});
+});
+
+describe("the external access-token resource fence", () => {
+	it("leaves an operator token without a resource alone", async () => {
+		await expect(
+			mcpAccessTokenClaims({
+				db,
+				externalMcpResource: "https://track.test/mcp/external",
+				user: { id: "missing-user" },
+				client: { clientId: "missing-client" },
+				scopes: ["track"],
+				resources: undefined,
+				referenceId: undefined,
+			}),
+		).resolves.toEqual({});
+	});
+
+	it("refuses the external scope without exactly the external resource", () => {
+		expect(() =>
+			refuseExternalScopeOutsideResource(
+				[EXTERNAL_MCP_SCOPE],
+				["https://track.test/mcp"],
+				"https://track.test/mcp/external",
+			),
+		).toThrow("External read access requires the external MCP resource");
+		expect(() =>
+			refuseExternalScopeOutsideResource(
+				[EXTERNAL_MCP_SCOPE],
+				["https://track.test/mcp/external"],
+				"https://track.test/mcp/external",
+			),
+		).not.toThrow();
 	});
 });
