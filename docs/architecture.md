@@ -774,6 +774,13 @@ the access token claim and every refresh of it stay tied to that one workspace. 
 the reference up for the exact `consent_id` in the token and uses the same workspace pinning as an
 agent key. Membership is still checked on every call, so leaving the workspace ends access.
 
+An authorization request that omits `scope` receives the operator scope set, never the union a
+client stored while registering for both resources. The external resource's allowed scopes omit
+`profile` and `email`, so even a client that asks for them receives only the external read grant at
+this audience. Token issuance fails closed when an external grant has no workspace reference id;
+refreshing keeps the reference of the approval it is rotating rather than choosing the person's
+newest consent for the client.
+
 The façade registers only `list_workspaces`, `search_issues` and `get_issue`, no prompts or write
 tools. Registration is the enforcement point for tool visibility, and the tools still enforce
 their own schemas and pagination caps. A wrapping WorkspaceAccess pseudonymizes member email

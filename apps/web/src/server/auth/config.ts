@@ -102,6 +102,8 @@ export interface AuthConfig {
 
 export { EXTERNAL_MCP_SCOPE, MCP_SCOPE } from "./scopes";
 
+const OPERATOR_GRANT_SCOPES = ["openid", "profile", "email", "offline_access", MCP_SCOPE];
+
 const EXTERNAL_GRANT_SCOPES = new Set([
 	"openid",
 	"profile",
@@ -273,6 +275,21 @@ export function createAuth(config: AuthConfig) {
 				if (ctx.request && config.onAudit) {
 					const replaced = await replacedFor(config.db, ctx.path, ctx.body);
 					if (replaced) replacedBy.set(ctx.request, replaced);
+				}
+				if (ctx.path === "/oauth2/authorize") {
+					// OAuth's default is the operator grant. A registered client's stored scope list is
+					// the union of every resource it may use, so copying it here would mix the external
+					// read-only scope into an operator request.
+					const input = (ctx.method === "POST" ? ctx.body : ctx.query) as
+						| Record<string, unknown>
+						| undefined;
+					if (input && input.scope === undefined) {
+						const withDefaultScope = { ...input, scope: OPERATOR_GRANT_SCOPES.join(" ") };
+						return {
+							context:
+								ctx.method === "POST" ? { body: withDefaultScope } : { query: withDefaultScope },
+						};
+					}
 				}
 				if (ctx.path === "/update-user") return { context: { body: validRename(ctx.body) } };
 				if (ctx.path === "/sign-up/email") {
@@ -529,17 +546,11 @@ export function createAuth(config: AuthConfig) {
 								resources: [
 									{
 										identifier: config.mcpResource,
-										allowedScopes: ["openid", "profile", "email", "offline_access", MCP_SCOPE],
+										allowedScopes: OPERATOR_GRANT_SCOPES,
 									},
 									{
 										identifier: config.externalMcpResource,
-										allowedScopes: [
-											"openid",
-											"profile",
-											"email",
-											"offline_access",
-											EXTERNAL_MCP_SCOPE,
-										],
+										allowedScopes: ["openid", "offline_access", EXTERNAL_MCP_SCOPE],
 									},
 								],
 								resourceSeedMode: "merge" as const,
@@ -599,6 +610,11 @@ export function createAuth(config: AuthConfig) {
 												resources?.includes(config.externalMcpResource) === true;
 											const scope = external ? EXTERNAL_MCP_SCOPE : MCP_SCOPE;
 											if (!scopes.includes(scope)) return {};
+											if (external && !referenceId) {
+												throw new APIError("BAD_REQUEST", {
+													message: "External access requires an approved workspace",
+												});
+											}
 											const consentId = await findConsentId(
 												config.db,
 												user.id,
@@ -615,13 +631,7 @@ export function createAuth(config: AuthConfig) {
 							// consent page names where the grant will go, and consent is never skipped.
 							allowDynamicClientRegistration: true,
 							allowUnauthenticatedClientRegistration: true,
-							clientRegistrationDefaultScopes: [
-								"openid",
-								"profile",
-								"email",
-								"offline_access",
-								MCP_SCOPE,
-							],
+							clientRegistrationDefaultScopes: OPERATOR_GRANT_SCOPES,
 							clientRegistrationAllowedScopes: config.externalMcpResource
 								? [EXTERNAL_MCP_SCOPE]
 								: [],

@@ -33,9 +33,20 @@ function canonicalInputHash(input: unknown): string {
 }
 
 let track: Awaited<ReturnType<typeof startTrack>>;
+let sharedClientRegistration: OAuthClientInformationMixed | undefined;
 
 beforeAll(async () => {
 	track = await startTrack(origin, { vars: { EXTERNAL_MCP: "1" } });
+	// Dynamic registration is rate limited. OAuth-only cases share this one client. The first
+	// end-to-end case uses it before any audit rows exist; later audit cases register their own.
+	const provider = new MemoryProvider();
+	const client = new Client({ name: "external-registration-seed", version: "1.0.0" });
+	const transport = new StreamableHTTPClientTransport(new URL(`${origin}/mcp/external`), {
+		authProvider: provider,
+		fetch: track.fetch,
+	});
+	await expect(client.connect(transport)).rejects.toBeInstanceOf(UnauthorizedError);
+	sharedClientRegistration = provider.client;
 });
 
 afterAll(async () => {
@@ -176,6 +187,9 @@ async function connectExternal(
 	if (!authorize) throw new Error("The client was never sent to authorize");
 	expect(authorize.searchParams.get("resource")).toBe(`${origin}/mcp/external`);
 	expect(authorize.searchParams.get("scope")).toContain("track:external-read");
+	// Ask for every identity scope a client may plausibly request; the external resource itself
+	// decides which of them may reach the token.
+	authorize.searchParams.set("scope", "openid profile email offline_access track:external-read");
 	const toWorkspace = await track.fetch(authorize, { headers: { cookie: person.cookie } });
 	expect(toWorkspace.status).toBe(200);
 	const choose = new URL(((await toWorkspace.json()) as { url: string }).url, origin);
@@ -200,6 +214,27 @@ async function connectExternal(
 	await transport().finishAuth(callback.searchParams);
 	await client.connect(transport());
 	return { client, provider };
+}
+
+function accessTokenPayload(token: string): { consent_id?: string; scope?: string } {
+	const encoded = token.split(".")[1];
+	if (!encoded) throw new Error("The access token is not a JWT");
+	const base64 = encoded.replaceAll("-", "+").replaceAll("_", "/");
+	const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+	return JSON.parse(atob(padded)) as { consent_id?: string; scope?: string };
+}
+
+async function refreshExternal(clientId: string, refreshToken: string) {
+	return track.fetch(`${origin}/api/auth/oauth2/token`, {
+		method: "POST",
+		headers: { "content-type": "application/x-www-form-urlencoded", origin },
+		body: new URLSearchParams({
+			grant_type: "refresh_token",
+			client_id: clientId,
+			refresh_token: refreshToken,
+			resource: `${origin}/mcp/external`,
+		}),
+	});
 }
 
 describe("the read-only external MCP façade", () => {
@@ -258,7 +293,15 @@ describe("the read-only external MCP façade", () => {
 			`${origin}/.well-known/oauth-protected-resource/mcp/external`,
 		);
 
-		const { client, provider } = await connectExternal(owner, acme.id);
+		const { client, provider } = await connectExternal(owner, acme.id, sharedClientRegistration);
+		const grantedScopes = accessTokenPayload(provider.savedTokens?.access_token ?? "").scope?.split(
+			" ",
+		);
+		expect(grantedScopes).toEqual(
+			expect.arrayContaining(["offline_access", "track:external-read"]),
+		);
+		expect(grantedScopes).not.toContain("profile");
+		expect(grantedScopes).not.toContain("email");
 		const { tools } = await client.listTools();
 		expect((await client.listPrompts()).prompts).toEqual([]);
 		expect(tools.map((tool) => tool.name).sort()).toEqual([
@@ -396,6 +439,8 @@ describe("the read-only external MCP façade", () => {
 	it("refuses to mix external read access with operator access", async () => {
 		const owner = await signUp("Mina Mixed", "mina.mixed@example.com");
 		const provider = new MemoryProvider();
+		if (!sharedClientRegistration) throw new Error("The shared client was not registered");
+		provider.saveClientInformation(sharedClientRegistration);
 		const transport = new StreamableHTTPClientTransport(new URL(`${origin}/mcp/external`), {
 			authProvider: provider,
 			fetch: track.fetch,
@@ -466,12 +511,100 @@ describe("the read-only external MCP façade", () => {
 			headers: { cookie: owner.cookie },
 			redirect: "manual",
 		});
-		expect(defaulted.status).toBe(400);
-		expect(await defaulted.json()).toMatchObject({
-			message: "External read access cannot be combined with operator access",
+		expect(defaulted.status).toBe(200);
+		const redirect = (await defaulted.json()) as { url?: string };
+		const consent = new URL(redirect.url ?? "", origin);
+		expect(consent.pathname).toBe("/oauth/consent");
+		const defaultScopes = consent.searchParams.get("scope")?.split(" ");
+		expect(defaultScopes).toEqual(["openid", "profile", "email", "offline_access", "track"]);
+		expect(defaultScopes).not.toContain("track:external-read");
+
+		const postParameters = new URLSearchParams({
+			response_type: "code",
+			client_id: provider.client.client_id,
+			redirect_uri: redirectUrl,
+			resource: `${origin}/mcp`,
+			code_challenge: "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+			code_challenge_method: "S256",
+			state: "mixed-default-post",
 		});
+		const postedDefault = await track.fetch(`${origin}/api/auth/oauth2/authorize`, {
+			method: "POST",
+			headers: {
+				cookie: owner.cookie,
+				origin,
+				"content-type": "application/x-www-form-urlencoded",
+			},
+			body: postParameters,
+			redirect: "manual",
+		});
+		expect(postedDefault.status).toBe(200);
+		const postedRedirect = (await postedDefault.json()) as { url?: string };
+		const postedConsent = new URL(postedRedirect.url ?? "", origin);
+		expect(postedConsent.pathname).toBe("/oauth/consent");
+		expect(postedConsent.searchParams.get("scope")?.split(" ")).toEqual([
+			"openid",
+			"profile",
+			"email",
+			"offline_access",
+			"track",
+		]);
 
 		await client.close();
+	});
+
+	it("keeps each refreshed external token on its approved workspace", async () => {
+		const owner = await signUp("Rita Refresh", "rita.refresh@example.com");
+		const alpha = await workspace(owner, "Alpha Space", "alpha-space");
+		const beta = await workspace(owner, "Beta Space", "beta-space");
+		const first = await connectExternal(owner, alpha.id, sharedClientRegistration);
+		const clientId = first.provider.client?.client_id ?? "";
+		const firstRefresh = first.provider.savedTokens?.refresh_token ?? "";
+		expect(clientId).toBeTruthy();
+		expect(firstRefresh).toBeTruthy();
+		const seed = first.provider.client;
+		await first.client.close();
+
+		const second = await connectExternal(owner, beta.id, seed);
+		const secondRefresh = second.provider.savedTokens?.refresh_token ?? "";
+		expect(secondRefresh).toBeTruthy();
+		await second.client.close();
+		const consents = await track.db
+			.prepare("SELECT id, reference_id FROM oauth_consent WHERE client_id = ? AND user_id = ?")
+			.bind(clientId, owner.id)
+			.all<{ id: string; reference_id: string | null }>();
+		const workspaceByConsent = new Map(
+			consents.results.map(
+				(row: { id: string; reference_id: string | null }) => [row.id, row.reference_id] as const,
+			),
+		);
+		expect([...workspaceByConsent.values()].sort()).toEqual([alpha.id, beta.id].sort());
+
+		const refreshed = await refreshExternal(clientId, firstRefresh);
+		expect(refreshed.status).toBe(200);
+		const renewed = (await refreshed.json()) as { access_token?: string };
+		const payload = accessTokenPayload(renewed.access_token ?? "");
+		expect(payload.consent_id).toBeTruthy();
+		expect(workspaceByConsent.get(payload.consent_id ?? "")).toBe(alpha.id);
+
+		const refreshRows = await track.db
+			.prepare(
+				"SELECT id, reference_id FROM oauth_refresh_token WHERE client_id = ? AND user_id = ?",
+			)
+			.bind(clientId, owner.id)
+			.all<{ id: string; reference_id: string | null }>();
+		const betaRow = refreshRows.results.find(
+			(row: { id: string; reference_id: string | null }) => row.reference_id === beta.id,
+		);
+		expect(betaRow).toBeTruthy();
+		await track.db
+			.prepare("UPDATE oauth_refresh_token SET reference_id = NULL WHERE id = ?")
+			.bind(betaRow?.id ?? "")
+			.run();
+
+		const refused = await refreshExternal(clientId, secondRefresh);
+		expect(refused.status).toBe(400);
+		expect(await refused.text()).toContain("External access requires an approved workspace");
 	});
 
 	it("caps external bodies and hidden-tool audit writes", async () => {
