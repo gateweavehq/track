@@ -32,7 +32,7 @@ writeFileSync(
 	`BETTER_AUTH_SECRET=${randomBytes(32).toString("hex")}\n` +
 		`TURNSTILE_SITE_KEY=${turnstileTestKeys.alwaysPass.siteKey}\n` +
 		`TURNSTILE_SECRET_KEY=${turnstileTestKeys.alwaysPass.secretKey}\n` +
-		"TURNSTILE_TEST_MODE=1\n",
+		"GATEWEAVE_ENVIRONMENT=local\n",
 );
 
 // Run the tools with this Node, not through a shell: Playwright stops the server by killing this
