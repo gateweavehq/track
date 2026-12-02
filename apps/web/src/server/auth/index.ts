@@ -14,7 +14,7 @@ import {
 	syncUserEverywhere,
 } from "../workspaces";
 import { createAuth } from "./config";
-import { signedExternalWorkspace } from "./external-consent";
+import { signedExternalWorkspaceName } from "./external-consent";
 import { countedByWhoSentIt } from "./workers-address";
 
 export const db = createDb(env.DB);
@@ -64,10 +64,13 @@ export function getAuth() {
 }
 
 /** The workspace named by a signed external authorization query, or null when invalid. */
-export async function externalWorkspaceIdOf(oauthQuery: string): Promise<string | null> {
+export async function externalWorkspaceNameOf(
+	oauthQuery: string,
+	userId: string,
+): Promise<string | null> {
 	if (!externalMcpResource) return null;
 	try {
-		return (await signedExternalWorkspace(oauthQuery, env.BETTER_AUTH_SECRET))?.workspaceId ?? null;
+		return await signedExternalWorkspaceName(db, env.BETTER_AUTH_SECRET, userId, oauthQuery);
 	} catch {
 		return null;
 	}
@@ -138,7 +141,36 @@ function buildAuth() {
  * first of all, before anything in it can step in.
  */
 export async function handleAuthRequest(request: Request): Promise<Response> {
-	return getAuth().handler(await countedByWhoSentIt(request));
+	const checked = await checkedAuthorizeBody(await countedByWhoSentIt(request));
+	return checked instanceof Response ? checked : getAuth().handler(checked);
+}
+
+/**
+ * Better Auth parses a form POST before its hooks run, which collapses repeated keys. Refuse
+ * repeated OAuth audiences at the public boundary, where the one body can still be read exactly.
+ */
+async function checkedAuthorizeBody(request: Request): Promise<Request | Response> {
+	const url = new URL(request.url);
+	const type = request.headers.get("content-type")?.toLowerCase() ?? "";
+	if (
+		request.method !== "POST" ||
+		url.pathname !== "/api/auth/oauth2/authorize" ||
+		!type.includes("application/x-www-form-urlencoded")
+	) {
+		return request;
+	}
+	const body = await request.text();
+	const replay = () => new Request(request, { body });
+	const resources = new URLSearchParams(body).getAll("resource").filter(Boolean);
+	if (resources.length <= 1) return replay();
+	return Response.json(
+		{
+			error: "invalid_target",
+			error_description: "OAuth requests accept exactly one resource",
+			message: "OAuth requests accept exactly one resource",
+		},
+		{ status: 400 },
+	);
 }
 
 const PROVIDER_LOGOUT = "/api/auth/backchannel-logout/";
