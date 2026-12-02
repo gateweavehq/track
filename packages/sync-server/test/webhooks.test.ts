@@ -1804,12 +1804,83 @@ describe("sealing signing secrets", () => {
 		);
 		webhookSecretSettings.SECRETS_KEY = KEY_A;
 		const unnamed = env.WORKSPACE.get(env.WORKSPACE.newUniqueId());
-		expect(unnamed.snapshot(owner)).toBeTruthy();
+		expect(await unnamed.snapshot(owner)).toBeTruthy();
 		await mutate(unnamed, owner, {
 			name: "team.create",
 			args: { id: "team-unnamed", key: "ENG", name: "Engineering" },
 		});
 		await expect(createHook(unnamed)).rejects.toThrow("named workspace");
+	});
+
+	it("runs the rest of an unnamed object's alarm, skipping only delivery", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const unnamed = env.WORKSPACE.get(env.WORKSPACE.newUniqueId());
+		const now = Date.now();
+		await runInDurableObject(unnamed, (_, state) => {
+			const db = drizzle(state.storage, { schema });
+			db.insert(schema.webhooks)
+				.values({
+					id: "hook-unnamed-alarm",
+					url: HOOK_URL,
+					events: ["issue.created"],
+					teamId: null,
+					agentId: null,
+					secret: "whsec_seeded",
+					secretStart: "whsec_see",
+					active: true,
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+			db.insert(schema.webhookDeliveries)
+				.values({
+					id: "delivery-unnamed-alarm",
+					webhookId: "hook-unnamed-alarm",
+					event: "issue.created",
+					payload: "{}",
+					status: "pending",
+					attempts: 0,
+					nextAttemptAt: 0,
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+		});
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		await runDurableObjectAlarm(unnamed);
+
+		// Only the delivery is skipped: it is still pending, unattempted, while the alarm
+		// finished the rest of its round and set the next one.
+		const [delivery] = await runInDurableObject(unnamed, (_, state) =>
+			drizzle(state.storage, { schema }).select().from(schema.webhookDeliveries).all(),
+		);
+		expect(delivery).toMatchObject({ status: "pending", attempts: 0, error: null });
+		expect(errors).toHaveBeenCalledWith(
+			"webhook: deliveries left pending; signing secrets unavailable",
+			{ reason: "Webhook secrets need a named workspace" },
+		);
+		const nextAlarm = await runInDurableObject(unnamed, (_, state) => state.storage.getAlarm());
+		expect(nextAlarm).not.toBeNull();
+	});
+
+	it("refuses to rotate a webhook secret while the sealing key is invalid", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const workspace = await workspaceWithTeams();
+		const hook = await createHook(workspace);
+		webhookSecretSettings.SECRETS_KEY = "YQ==";
+		const broken = await restart(workspace);
+		const rotated = await broken.rotateWebhookSecret(owner, hook.webhook.id);
+		expect(rotated).toMatchObject({
+			ok: false,
+			reason: "invalid",
+			message: "SECRETS_KEY is invalid",
+		});
+		// A stranger is refused before the key's health is even looked at.
+		expect(await broken.rotateWebhookSecret(alice, hook.webhook.id)).toMatchObject({
+			ok: false,
+			reason: "forbidden",
+		});
 	});
 
 	it("keeps plaintext behavior unchanged without SECRETS_KEY", async () => {

@@ -927,6 +927,9 @@ export class WorkspaceDO extends DurableObject {
 	}
 
 	async rotateWebhookSecret(member: MemberProfile, id: string): Promise<WebhookResult<string>> {
+		// Rights before the key's health, so a stranger is refused before learning the key is bad.
+		const refusal = this.#adminRefusal(member, "webhooks");
+		if (refusal) return refusal;
 		const secret = newWebhookSecret();
 		let storedSecret: string;
 		try {
@@ -1700,7 +1703,10 @@ export class WorkspaceDO extends DurableObject {
 	}
 
 	/** Runs an admin's change to the workspace's settings in a transaction. Anyone else is refused. */
-	#manage<T>(member: MemberProfile, fn: () => T, what = "webhooks"): WebhookResult<T> {
+	#adminRefusal(
+		member: MemberProfile,
+		what: string,
+	): { ok: false; reason: "forbidden"; message: string } | null {
 		const profile = memberProfile.parse(member);
 		this.#write(() => upsertMember(this.#db, profile, Date.now()));
 		const row = activeMember(this.#db, profile.id);
@@ -1711,6 +1717,12 @@ export class WorkspaceDO extends DurableObject {
 				message: `Only workspace admins can manage ${what}`,
 			};
 		}
+		return null;
+	}
+
+	#manage<T>(member: MemberProfile, fn: () => T, what = "webhooks"): WebhookResult<T> {
+		const refusal = this.#adminRefusal(member, what);
+		if (refusal) return refusal;
 		try {
 			return { ok: true, value: this.ctx.storage.transactionSync(fn) };
 		} catch (error) {
