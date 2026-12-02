@@ -67,9 +67,9 @@ version is released.
 These are previous reports to compare against if a test fails on Windows. Run the matching
 command from the repository root to check the file in isolation.
 
-- For `ECONNRESET` in `apps/web/test/github.test.ts`, run
-  `pnpm --filter @gateweave/track-web exec vitest run test/github.test.ts`.
-  [Issue #384](https://github.com/gateweavehq/track/issues/384)
+- The oversized GitHub delivery from [issue #384](https://github.com/gateweavehq/track/issues/384)
+  runs in memory. To check the size limit, run
+  `pnpm --filter @gateweave/track-web exec vitest run src/server/github.test.ts`.
 - For `ECONNRESET` in `apps/web/test/mcp-machine-clients.test.ts`, run
   `pnpm --filter @gateweave/track-web exec vitest run test/mcp-machine-clients.test.ts`.
   [PR #416](https://github.com/gateweavehq/track/pull/416)

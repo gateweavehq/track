@@ -125,9 +125,6 @@ describe("GitHub deliveries", () => {
 		expect(await form.json()).toEqual({
 			error: "Set the webhook's content type to application/json",
 		});
-		const large = await deliver({ body: JSON.stringify({ padding: "x".repeat(1024 * 1024) }) });
-		expect(large.status).toBe(413);
-
 		const snapshot = await track.rpc<Snapshot>(workspaceId, "snapshot", owner);
 		expect(snapshot.pullRequests).toEqual([]);
 		expect(snapshot.issues[0]?.status).toBe("backlog");
