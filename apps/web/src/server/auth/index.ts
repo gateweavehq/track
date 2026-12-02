@@ -14,7 +14,7 @@ import {
 	syncUserEverywhere,
 } from "../workspaces";
 import { createAuth } from "./config";
-import { signedExternalWorkspace } from "./external-consent";
+import { signedExternalWorkspaceName } from "./external-consent";
 import { countedByWhoSentIt } from "./workers-address";
 
 export const db = createDb(env.DB);
@@ -64,10 +64,13 @@ export function getAuth() {
 }
 
 /** The workspace named by a signed external authorization query, or null when invalid. */
-export async function externalWorkspaceIdOf(oauthQuery: string): Promise<string | null> {
+export async function externalWorkspaceNameOf(
+	oauthQuery: string,
+	userId: string,
+): Promise<string | null> {
 	if (!externalMcpResource) return null;
 	try {
-		return (await signedExternalWorkspace(oauthQuery, env.BETTER_AUTH_SECRET))?.workspaceId ?? null;
+		return await signedExternalWorkspaceName(db, env.BETTER_AUTH_SECRET, userId, oauthQuery);
 	} catch {
 		return null;
 	}
