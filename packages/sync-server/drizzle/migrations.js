@@ -42,6 +42,7 @@ import m0040 from "./0040_repository_of_existing_attempts.sql";
 import m0041 from "./0041_signal_agent_attempts.sql";
 import m0042 from "./0042_panels.sql";
 import m0043 from "./0043_rules.sql";
+import m0044 from "./0044_agent_issue_edits.sql";
 import journal from "./meta/_journal.json";
 
 export default {
@@ -91,5 +92,6 @@ export default {
 		m0041,
 		m0042,
 		m0043,
+		m0044,
 	},
 };

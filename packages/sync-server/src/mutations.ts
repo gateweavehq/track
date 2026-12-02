@@ -118,6 +118,7 @@ export function applyMutation(
 	const changes = new ChangeSet(db, actor.member.userId, now);
 	// Read before the change, recorded after it; a refused one throws first and records nothing.
 	const audit = auditMutation(db, actor.member.userId, mutation);
+	let agentIssueEdit: typeof schema.agentIssueEdits.$inferInsert | undefined;
 	switch (mutation.name) {
 		case "team.create":
 			createTeam(db, changes, actor, mutation.args);
@@ -140,9 +141,28 @@ export function applyMutation(
 		case "issue.create":
 			createIssue(db, changes, actor, mutation.args);
 			break;
-		case "issue.update":
-			updateIssue(db, changes, actor, mutation.args);
+		case "issue.update": {
+			const updated = updateIssue(db, changes, actor, mutation.args);
+			if (updated && actor.member.role === "agent") {
+				const { before, after } = updated;
+				const edit: typeof schema.agentIssueEdits.$inferInsert.edit = { version: after.version };
+				if (before.priority !== after.priority) {
+					edit.priority = { before: before.priority, after: after.priority };
+				}
+				if (before.estimate !== after.estimate) {
+					edit.estimate = { before: before.estimate, after: after.estimate };
+				}
+				if (edit.priority || edit.estimate) {
+					agentIssueEdit = {
+						mutationId,
+						agentMemberId: actor.member.userId,
+						issueId: after.id,
+						edit,
+					};
+				}
+			}
 			break;
+		}
 		case "issue.delete":
 			deleteIssue(db, changes, mutation.args);
 			break;
@@ -265,6 +285,7 @@ export function applyMutation(
 	db.insert(schema.appliedMutations)
 		.values({ id: mutationId, clientId: actor.clientId, version: result.version, at: now })
 		.run();
+	if (agentIssueEdit) db.insert(schema.agentIssueEdits).values(agentIssueEdit).run();
 	const queued = queueDeliveries(db, actor.member, changes.events, result.version, now);
 	// The alarm plans the next cycle boundary and due-date reminder, which a change to a team's
 	// cycles moves, the next email, and the next issue of a template on a schedule.
@@ -540,6 +561,7 @@ function updateIssue(
 		const change = { type: "archived", archived: false } as const;
 		recordActivity(db, changes, issue, actor.member.userId, change, proposedBy);
 	}
+	return row && { before: issue, after: row };
 }
 
 /**

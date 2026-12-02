@@ -309,6 +309,13 @@
       "when": 1795949674932,
       "tag": "0043_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1796226055276,
+      "tag": "0044_agent_issue_edits",
+      "breakpoints": true
     }
   ]
 }

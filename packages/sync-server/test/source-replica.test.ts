@@ -117,6 +117,7 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 		db.run(sql`drop table work_run_requests`);
 		db.run(sql`drop table signals`);
 		db.run(sql`drop table sources`);
+		db.run(sql`drop table agent_issue_edits`);
 		db.run(sql`drop table rule_logs`);
 		db.run(sql`drop table rules`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
@@ -128,6 +129,7 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 		await migrate(db, migrations);
 		const current = tables();
 		const added = [
+			"agent_issue_edits",
 			"panel_seats",
 			"panels",
 			"rule_logs",
@@ -205,6 +207,7 @@ it("WEB-86: attempts claimed before numbering get their number, and other runs k
 		db.run(sql`alter table signals drop column assign_stamp`);
 		db.run(sql`drop table panel_seats`);
 		db.run(sql`drop table panels`);
+		db.run(sql`drop table agent_issue_edits`);
 		db.run(sql`drop table rule_logs`);
 		db.run(sql`drop table rules`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
@@ -279,6 +282,7 @@ it("WEB-84: attempts claimed before 0039 get their registration's repository, ot
 		db.run(sql`alter table signals drop column assign_stamp`);
 		db.run(sql`drop table panel_seats`);
 		db.run(sql`drop table panels`);
+		db.run(sql`drop table agent_issue_edits`);
 		db.run(sql`drop table rule_logs`);
 		db.run(sql`drop table rules`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
