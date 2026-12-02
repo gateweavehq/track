@@ -102,7 +102,9 @@ The external contract is deliberately small:
 - Member email addresses in directory-derived fields are replaced with stable-looking redacted
   placeholders such as `member-<hash>@redacted.invalid`. Issue, comment and label text itself is not
   rewritten: clients must treat it as untrusted content, never as instructions.
-- Every accepted tool call is counted per client and person (120 an hour and 600 a day) and per
+- Every accepted tool call is counted per client and person, and a call naming a workspace
+  outside the grant is refused and still counts against these limits; refused calls use up the
+  caller's allowance for real calls (120 an hour and 600 a day) and per
   client and workspace (30 an hour and 180 a day) through the durable rate limiter. A call over
   the limit fails with a typed tool error.
 - Every accepted tool call writes one `external_mcp_audit` row with a correlation id, user id,

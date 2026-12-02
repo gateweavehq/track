@@ -485,6 +485,29 @@ describe("the read-only external MCP façade", () => {
 		await client.close();
 	});
 
+	it("charges cross-workspace probes against the pinned workspace allowance", async () => {
+		const owner = await signUp("Paula Probe", "paula.probe@example.com");
+		const limited = await workspace(owner, "Probe Space", "probe-space");
+		const { client } = await connectExternal(owner, limited.id, undefined, "203.0.113.90");
+		for (let n = 0; n < 30; n++) {
+			const probe = await client.callTool({
+				name: "search_issues",
+				arguments: { workspace: "probe-other", limit: 1 },
+			});
+			expect(probe.isError).toBe(true);
+			expect(JSON.stringify(probe.content)).toContain("not approved");
+		}
+		// 30 probes spend the caller's allowance in their own pinned workspace, so the next real
+		// call there is rate limited — without the charge in the workspace branch it would pass.
+		const real = await client.callTool({
+			name: "search_issues",
+			arguments: { workspace: "probe-space", limit: 1 },
+		});
+		expect(real.isError).toBe(true);
+		expect(JSON.stringify(real.content)).toContain("Rate limit exceeded");
+		await client.close();
+	});
+
 	it("stays closed and unadvertised without the staging gate", async () => {
 		const offOrigin = "https://track-off.test";
 		const off = await startTrack(offOrigin);
