@@ -122,6 +122,155 @@ function refuseMixedExternalScopes(scopes: readonly string[]) {
 	}
 }
 
+function scopeList(scope: unknown): string[] {
+	return typeof scope === "string" ? scope.split(" ").filter(Boolean) : [];
+}
+
+function optionalResourceList(resource: unknown): string[] | undefined {
+	if (typeof resource === "string") return resource ? [resource] : undefined;
+	if (!Array.isArray(resource)) return undefined;
+	const resources = resource.filter(
+		(each): each is string => typeof each === "string" && each.length > 0,
+	);
+	return resources.length > 0 ? resources : undefined;
+}
+
+function resourceList(resource: unknown): string[] {
+	return optionalResourceList(resource) ?? [];
+}
+
+function hasOnlyExternalResource(resources: readonly string[], externalResource: string): boolean {
+	return resources.length === 1 && resources[0] === externalResource;
+}
+
+/**
+ * The external scope is meaningful only at the external audience. Without this, a no-resource
+ * grant looks operator-shaped on consent and still carries user identity through OpenID.
+ */
+function refuseExternalScopeOutsideResource(
+	scopes: readonly string[],
+	resources: readonly string[],
+	externalResource: string | undefined,
+) {
+	if (!externalResource || !scopes.includes(EXTERNAL_MCP_SCOPE)) return;
+	if (hasOnlyExternalResource(resources, externalResource)) return;
+	throw new APIError("BAD_REQUEST", {
+		error: "invalid_target",
+		error_description: "External read access requires the external MCP resource",
+		message: "External read access requires the external MCP resource",
+	});
+}
+
+async function oauthTokenHash(token: string): Promise<string> {
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+	let binary = "";
+	for (const byte of new Uint8Array(digest)) binary += String.fromCharCode(byte);
+	return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+const authorizationCodeValue = z.object({
+	query: z
+		.object({
+			scope: z.string().optional(),
+			resource: z.union([z.string(), z.array(z.string()).min(1)]).optional(),
+		})
+		.passthrough(),
+	resource: z.array(z.string()).optional(),
+});
+
+/**
+ * Repeats the audience rule before Better Auth consumes or rotates a grant. The access-token
+ * claims extension is a second fence, but it never runs for a legacy grant with no audience.
+ */
+async function refuseExternalGrantOutsideResource(
+	db: Database,
+	body: Record<string, unknown> | undefined,
+	externalResource: string | undefined,
+) {
+	if (!externalResource || !body) return;
+	if (body.grant_type === "refresh_token" && typeof body.refresh_token === "string") {
+		const stored = await db
+			.select({
+				scopes: schema.oauthRefreshToken.scopes,
+				resources: schema.oauthRefreshToken.resources,
+			})
+			.from(schema.oauthRefreshToken)
+			.where(eq(schema.oauthRefreshToken.token, await oauthTokenHash(body.refresh_token)))
+			.get();
+		if (!stored) return;
+		const storedScopes = storedScopeList(stored.scopes) ?? [];
+		refuseExternalScopeOutsideResource(
+			body.scope === undefined ? storedScopes : scopeList(body.scope),
+			optionalResourceList(body.resource) ?? storedResourceList(stored.resources) ?? [],
+			externalResource,
+		);
+		return;
+	}
+	if (body.grant_type !== "authorization_code" || typeof body.code !== "string") return;
+	const verification = await db
+		.select({ value: schema.verification.value })
+		.from(schema.verification)
+		.where(eq(schema.verification.identifier, await oauthTokenHash(body.code)))
+		.get();
+	if (!verification) return;
+	try {
+		const parsed = authorizationCodeValue.safeParse(JSON.parse(verification.value));
+		if (!parsed.success) return;
+		const storedResources =
+			optionalResourceList(parsed.data.resource) ??
+			optionalResourceList(parsed.data.query.resource);
+		refuseExternalScopeOutsideResource(
+			scopeList(parsed.data.query.scope),
+			optionalResourceList(body.resource) ?? storedResources ?? [],
+			externalResource,
+		);
+	} catch (error) {
+		if (error instanceof APIError) throw error;
+	}
+}
+
+function storedJsonList(
+	value: unknown,
+	plainList: (value: string) => string[],
+): string[] | undefined {
+	if (Array.isArray(value)) {
+		return value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
+	}
+	if (typeof value !== "string") return undefined;
+	try {
+		const parsed: unknown = JSON.parse(value);
+		if (parsed !== value) return storedJsonList(parsed, plainList);
+	} catch {
+		// Older rows can hold a plain value rather than JSON.
+	}
+	return plainList(value);
+}
+
+function storedScopeList(value: unknown): string[] | undefined {
+	return storedJsonList(value, scopeList);
+}
+
+function storedResourceList(value: unknown): string[] | undefined {
+	return storedJsonList(value, (resource) => (resource ? [resource] : []));
+}
+
+/**
+ * OAuth's default is what the client already may use at the operator audience. Registration
+ * stores the union of every linked resource, so the external-only scope always comes out.
+ */
+async function operatorDefaultScopes(db: Database, clientId: unknown): Promise<string[]> {
+	if (typeof clientId === "string" && clientId) {
+		const client = await db
+			.select({ scopes: schema.oauthClient.scopes })
+			.from(schema.oauthClient)
+			.where(eq(schema.oauthClient.clientId, clientId))
+			.get();
+		const stored = storedScopeList(client?.scopes);
+		if (stored) return stored.filter((scope) => scope !== EXTERNAL_MCP_SCOPE);
+	}
+	return OPERATOR_GRANT_SCOPES;
+}
+
 /**
  * Builds the Better Auth instance. Kept free of `cloudflare:workers` imports so the Better Auth
  * CLI can load it to generate the database schema.
@@ -276,19 +425,33 @@ export function createAuth(config: AuthConfig) {
 					const replaced = await replacedFor(config.db, ctx.path, ctx.body);
 					if (replaced) replacedBy.set(ctx.request, replaced);
 				}
+				if (ctx.path === "/oauth2/token") {
+					await refuseExternalGrantOutsideResource(
+						config.db,
+						ctx.body as Record<string, unknown> | undefined,
+						config.externalMcpResource,
+					);
+				}
 				if (ctx.path === "/oauth2/authorize") {
-					// OAuth's default is the operator grant. A registered client's stored scope list is
-					// the union of every resource it may use, so copying it here would mix the external
-					// read-only scope into an operator request.
 					const input = (ctx.method === "POST" ? ctx.body : ctx.query) as
 						| Record<string, unknown>
 						| undefined;
-					if (input && input.scope === undefined) {
-						const withDefaultScope = { ...input, scope: OPERATOR_GRANT_SCOPES.join(" ") };
-						return {
-							context:
-								ctx.method === "POST" ? { body: withDefaultScope } : { query: withDefaultScope },
-						};
+					if (input) {
+						const scopes = scopeList(input.scope);
+						refuseMixedExternalScopes(scopes);
+						refuseExternalScopeOutsideResource(
+							scopes,
+							resourceList(input.resource),
+							config.externalMcpResource,
+						);
+						if (input.scope === undefined) {
+							const defaultScopes = await operatorDefaultScopes(config.db, input.client_id);
+							const withDefaultScope = { ...input, scope: defaultScopes.join(" ") };
+							return {
+								context:
+									ctx.method === "POST" ? { body: withDefaultScope } : { query: withDefaultScope },
+							};
+						}
 					}
 				}
 				if (ctx.path === "/update-user") return { context: { body: validRename(ctx.body) } };
@@ -603,6 +766,11 @@ export function createAuth(config: AuthConfig) {
 									claims: {
 										accessToken: async ({ user, client, scopes, resources, referenceId }) => {
 											if (!user) return {};
+											refuseExternalScopeOutsideResource(
+												scopes,
+												resources ?? [],
+												config.externalMcpResource,
+											);
 											// A token for the external façade must rest on its narrower approval. When
 											// it is multi-audience, this can make `/mcp` refuse it too: that fails closed.
 											const external =
