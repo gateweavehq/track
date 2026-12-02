@@ -9,10 +9,11 @@ import { createWorkspace, signUp, unique, waitForHydration } from "./helpers";
 // carry the exact signed OAuth query, even when the address bar also carries unsigned analytics.
 
 function openStateDb() {
-	const directory = resolve(
-		import.meta.dirname,
-		"../.wrangler/e2e-state/v3/d1/miniflare-D1DatabaseObject",
-	);
+	// The same folder server.mjs migrates and serves, wherever TRACK_E2E_STATE_DIR put it.
+	const state = process.env.TRACK_E2E_STATE_DIR
+		? resolve(process.env.TRACK_E2E_STATE_DIR)
+		: resolve(import.meta.dirname, "../.wrangler/e2e-state");
+	const directory = resolve(state, "v3/d1/miniflare-D1DatabaseObject");
 	const file = readdirSync(directory).find((name) => name.endsWith(".sqlite"));
 	if (!file) throw new Error("No local D1 database found");
 	return new DatabaseSync(join(directory, file));
