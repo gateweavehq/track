@@ -299,6 +299,7 @@ test("the reset form submits the fragment the browser shows at submission time",
 
 	await expect.poll(() => posts.length).toBe(1);
 	expect(posts[0]).toMatchObject({ token: "submitted-fragment-token" });
+	await expect(page.getByRole("heading", { name: "Password changed" })).toBeVisible();
 });
 
 test("a reset success for a replaced token does not complete the new link", async ({ page }) => {
@@ -405,4 +406,167 @@ test("a legacy reset link still submits its query token", async ({ page }) => {
 
 	await expect.poll(() => posts.length).toBe(1);
 	expect(posts[0]).toMatchObject({ token: "legacy-query-token" });
+});
+
+test("a new legacy reset link replaces the previous link's error", async ({ page }) => {
+	const posts: unknown[] = [];
+	await page.route("**/api/auth/reset-password", async (route) => {
+		const body = route.request().postDataJSON();
+		posts.push(body);
+		await route.fulfill(
+			body.token === "old-query-token"
+				? {
+						status: 400,
+						contentType: "application/json",
+						body: JSON.stringify({ code: "INVALID_TOKEN", message: "Invalid token" }),
+					}
+				: { status: 200, contentType: "application/json", body: "{}" },
+		);
+	});
+
+	await page.goto("/reset-password?token=old-query-token");
+	await waitForHydration(page);
+	await page.getByLabel("New password", { exact: true }).fill("a-new-password");
+	await page.getByLabel("Repeat it").fill("a-new-password");
+	await page.getByRole("button", { name: "Change password" }).click();
+	await expect(page.getByRole("heading", { name: "This link no longer works" })).toBeVisible();
+
+	await page.evaluate(() => {
+		window.history.pushState(window.history.state, "", "?token=current-query-token");
+	});
+	await expect(page).toHaveURL(/token=current-query-token/);
+	await expect(page.getByLabel("New password", { exact: true })).toBeVisible();
+	await page.getByLabel("New password", { exact: true }).fill("another-new-password");
+	await page.getByLabel("Repeat it").fill("another-new-password");
+	await page.getByRole("button", { name: "Change password" }).click();
+
+	await expect.poll(() => posts.length).toBe(2);
+	expect(posts[1]).toMatchObject({ token: "current-query-token" });
+	await expect(page.getByRole("heading", { name: "Password changed" })).toBeVisible();
+});
+
+test("an earlier legacy reset response leaves the current link usable", async ({ page }) => {
+	const posts: unknown[] = [];
+	let releaseFirst!: () => void;
+	const firstAnswered = new Promise<void>((resolve) => {
+		releaseFirst = resolve;
+	});
+	await page.route("**/api/auth/reset-password", async (route) => {
+		const body = route.request().postDataJSON();
+		posts.push(body);
+		if (body.token === "pending-query-token") await firstAnswered;
+		await route.fulfill(
+			body.token === "pending-query-token"
+				? {
+						status: 400,
+						contentType: "application/json",
+						body: JSON.stringify({ code: "INVALID_TOKEN", message: "Invalid token" }),
+					}
+				: { status: 200, contentType: "application/json", body: "{}" },
+		);
+	});
+
+	await page.goto("/reset-password?token=pending-query-token");
+	await waitForHydration(page);
+	await page.getByLabel("New password", { exact: true }).fill("a-new-password");
+	await page.getByLabel("Repeat it").fill("a-new-password");
+	await page.getByRole("button", { name: "Change password" }).click();
+	await expect.poll(() => posts.length).toBe(1);
+	await expect(page.getByRole("button", { name: "Change password" })).toBeDisabled();
+
+	await page.evaluate(() => {
+		window.history.pushState(window.history.state, "", "?token=current-query-token");
+	});
+	await expect(page.getByRole("button", { name: "Change password" })).toBeEnabled();
+	const firstResponse = page.waitForResponse("**/api/auth/reset-password");
+	releaseFirst();
+	await firstResponse;
+	await expect(page.getByLabel("New password", { exact: true })).toBeVisible();
+	await page.getByLabel("New password", { exact: true }).fill("another-new-password");
+	await page.getByLabel("Repeat it").fill("another-new-password");
+	await page.getByRole("button", { name: "Change password" }).click();
+
+	await expect.poll(() => posts.length).toBe(2);
+	expect(posts[1]).toMatchObject({ token: "current-query-token" });
+	await expect(page.getByRole("heading", { name: "Password changed" })).toBeVisible();
+});
+
+test("a legacy reset submit reads the current query before the page rerenders", async ({
+	page,
+}) => {
+	const posts: unknown[] = [];
+	await page.route("**/api/auth/reset-password", async (route) => {
+		posts.push(route.request().postDataJSON());
+		await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+	});
+
+	await page.goto("/reset-password?token=earlier-query-token");
+	await waitForHydration(page);
+	await page.getByLabel("New password", { exact: true }).fill("a-new-password");
+	await page.getByLabel("Repeat it").fill("a-new-password");
+	await page.evaluate(() => {
+		window.history.replaceState(window.history.state, "", "?token=submitted-query-token");
+		(document.querySelector("form") as HTMLFormElement | null)?.requestSubmit();
+	});
+
+	await expect.poll(() => posts.length).toBe(1);
+	expect(posts[0]).toMatchObject({ token: "submitted-query-token" });
+	await expect(page.getByRole("heading", { name: "Password changed" })).toBeVisible();
+});
+
+test("returning to a legacy reset link keeps its pending result", async ({ page }) => {
+	let releaseResponse!: () => void;
+	const responseReady = new Promise<void>((resolve) => {
+		releaseResponse = resolve;
+	});
+	await page.route("**/api/auth/reset-password", async (route) => {
+		await responseReady;
+		await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+	});
+	await page.goto("/reset-password?token=first-query-token");
+	await waitForHydration(page);
+	await page.getByLabel("New password", { exact: true }).fill("a-new-password");
+	await page.getByLabel("Repeat it").fill("a-new-password");
+	const submit = page.getByRole("button", { name: "Change password" });
+	await submit.click();
+	try {
+		await expect(submit).toBeDisabled();
+		await page.evaluate(() => {
+			window.history.pushState(window.history.state, "", "?token=other-query-token");
+		});
+		await expect(submit).toBeEnabled();
+		await page.evaluate(() => window.history.back());
+		await expect(page).toHaveURL(/token=first-query-token/);
+		await expect(submit).toBeDisabled();
+	} finally {
+		releaseResponse();
+	}
+	await expect(page.getByRole("heading", { name: "Password changed" })).toBeVisible();
+});
+
+test("changing a hidden query fallback keeps the fragment form's outcome", async ({ page }) => {
+	await page.route("**/api/auth/reset-password", async (route) => {
+		await route.fulfill({
+			status: 400,
+			contentType: "application/json",
+			body: JSON.stringify({ code: "INVALID_TOKEN", message: "Invalid token" }),
+		});
+	});
+
+	await page.goto("/reset-password?token=old-query-token#active-fragment-token");
+	await waitForHydration(page);
+	await page.getByLabel("New password", { exact: true }).fill("a-new-password");
+	await page.getByLabel("Repeat it").fill("a-new-password");
+	await page.getByRole("button", { name: "Change password" }).click();
+	await expect(page.getByRole("heading", { name: "This link no longer works" })).toBeVisible();
+
+	await page.evaluate(() => {
+		window.history.pushState(
+			window.history.state,
+			"",
+			"?token=other-query-token#active-fragment-token",
+		);
+	});
+	await expect(page).toHaveURL(/token=other-query-token#active-fragment-token/);
+	await expect(page.getByRole("heading", { name: "This link no longer works" })).toBeVisible();
 });
