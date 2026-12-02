@@ -11,6 +11,7 @@ import { previewInvitation } from "#/lib/members";
 import {
 	clearPendingInvitation,
 	invitationForPage,
+	newInvitationFlow,
 	readPendingInvitation,
 	readPendingInvitationForFlow,
 	rememberPendingInvitation,
@@ -79,7 +80,7 @@ function FragmentInvitePage() {
 					: readPendingInvitation();
 				const link = invitationForPage(window.location.hash, stored?.invitationId);
 				if (link.kind === "malformed") {
-					window.history.replaceState(null, "", window.location.pathname + window.location.search);
+					window.history.replaceState(null, "", window.location.pathname);
 					setState({ status: "malformed" });
 					return;
 				}
@@ -88,11 +89,12 @@ function FragmentInvitePage() {
 					return;
 				}
 				if (link.fromHash) {
-					flow = rememberPendingInvitation(link.fromHash);
-					handoffFailed = !flow;
+					const nextFlow = newInvitationFlow();
+					handoffFailed = !rememberPendingInvitation(link.fromHash, nextFlow);
+					flow = handoffFailed ? undefined : nextFlow;
 					// The handoff is in storage now when the browser allows it; leave no bearer token in
 					// history or a copied address either way.
-					window.history.replaceState(null, "", window.location.pathname + window.location.search);
+					window.history.replaceState(null, "", window.location.pathname);
 				}
 				invitationId = link.invitationId;
 				if (!link.fromHash) flow = stored?.flow;

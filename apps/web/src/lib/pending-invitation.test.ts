@@ -70,7 +70,7 @@ describe("invitationForPage", () => {
 describe("pending invitation storage", () => {
 	it("keeps, reads and clears the browser handoff", () => {
 		stubStorage();
-		rememberPendingInvitation("invitation-1", 1_000, "flow-1");
+		rememberPendingInvitation("invitation-1", "flow-1", 1_000);
 		expect(readPendingInvitation(1_001)).toEqual({ invitationId: "invitation-1", flow: "flow-1" });
 		clearPendingInvitation("invitation-1", 1_001);
 		expect(readPendingInvitation(1_001)).toBeUndefined();
@@ -78,8 +78,8 @@ describe("pending invitation storage", () => {
 
 	it("keeps one handoff per invitation and clears only the matching one", () => {
 		const values = stubStorage();
-		rememberPendingInvitation("invitation-1", 1_000, "flow-1");
-		rememberPendingInvitation("invitation-2", 2_000, "flow-2");
+		rememberPendingInvitation("invitation-1", "flow-1", 1_000);
+		rememberPendingInvitation("invitation-2", "flow-2", 2_000);
 
 		expect(readPendingInvitation(2_001)).toEqual({ invitationId: "invitation-2", flow: "flow-2" });
 		clearPendingInvitation("invitation-2", 2_001);
@@ -90,8 +90,8 @@ describe("pending invitation storage", () => {
 
 	it("finds exactly the invitation a sign-in or verification return names", () => {
 		stubStorage();
-		rememberPendingInvitation("invitation-1", 1_000, "flow-1");
-		rememberPendingInvitation("invitation-2", 2_000, "flow-2");
+		rememberPendingInvitation("invitation-1", "flow-1", 1_000);
+		rememberPendingInvitation("invitation-2", "flow-2", 2_000);
 
 		expect(readPendingInvitationForFlow("flow-1", 2_001)).toEqual({
 			invitationId: "invitation-1",
@@ -108,8 +108,8 @@ describe("pending invitation storage", () => {
 
 	it("clears every handoff on an ordinary sign-out", () => {
 		stubStorage();
-		rememberPendingInvitation("invitation-1", 1_000, "flow-1");
-		rememberPendingInvitation("invitation-2", 2_000, "flow-2");
+		rememberPendingInvitation("invitation-1", "flow-1", 1_000);
+		rememberPendingInvitation("invitation-2", "flow-2", 2_000);
 		clearPendingInvitations();
 		expect(readPendingInvitation(2_001)).toBeUndefined();
 	});
@@ -128,7 +128,7 @@ describe("pending invitation storage", () => {
 				},
 			},
 		});
-		expect(rememberPendingInvitation("invitation-1", 1_000)).toBeUndefined();
+		expect(rememberPendingInvitation("invitation-1", "flow-1", 1_000)).toBe(false);
 		expect(readPendingInvitation(1_001)).toBeUndefined();
 		expect(() => clearPendingInvitation("invitation-1")).not.toThrow();
 		expect(() => clearPendingInvitations()).not.toThrow();
@@ -141,12 +141,12 @@ describe("pending invitation storage", () => {
 			},
 		});
 		vi.stubGlobal("window", blocked);
-		expect(rememberPendingInvitation("invitation-1", 1_000)).toBeUndefined();
+		expect(rememberPendingInvitation("invitation-1", "flow-1", 1_000)).toBe(false);
 	});
 
 	it("expires a stale handoff", () => {
 		stubStorage();
-		rememberPendingInvitation("invitation-1", 1_000, "flow-1");
+		rememberPendingInvitation("invitation-1", "flow-1", 1_000);
 		expect(readPendingInvitation(1_000 + 8 * 24 * 60 * 60 * 1000)).toBeUndefined();
 	});
 });

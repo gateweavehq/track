@@ -459,3 +459,29 @@ test("interleaved invitation sign-ups return to their own invitation", async ({
 		await guestContext.close();
 	}
 });
+
+test("an invitation warns when local storage itself is unavailable", async ({ page, browser }) => {
+	const workspace = await startWorkspace(page);
+	await page.goto(`/${workspace.slug}/settings/members`);
+	await page.getByLabel("Email address").fill(newPerson("guest").email);
+	await page.getByRole("button", { name: "Create invite link" }).click();
+	const link = await page.getByLabel("Invite link").inputValue();
+
+	const guestContext = await newBrowserContext(browser);
+	try {
+		await guestContext.addInitScript(() => {
+			Object.defineProperty(window, "localStorage", {
+				configurable: true,
+				get() {
+					throw new Error("storage blocked");
+				},
+			});
+		});
+		const guestPage = await guestContext.newPage();
+		await guestPage.goto(link);
+		await expect(guestPage.getByRole("heading", { name: `Join ${workspace.name}` })).toBeVisible();
+		await expect(guestPage.getByText("could not keep the invitation")).toBeVisible();
+	} finally {
+		await guestContext.close();
+	}
+});

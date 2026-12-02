@@ -102,11 +102,8 @@ function writeEntries(store: Storage, entries: StoredInvitations): void {
 	store.setItem(STORAGE_KEY, JSON.stringify({ invitations: entries }));
 }
 
-/**
- * Keeps one browser handoff per invitation while sign-in, a social provider or email verification
- * leaves this page. localStorage, not sessionStorage, because an email link often opens a new tab.
- */
-function newFlow(): string {
+/** Names one authentication round trip without putting the invitation id in a URL. */
+export function newInvitationFlow(): string {
 	try {
 		return crypto.randomUUID();
 	} catch {
@@ -115,20 +112,20 @@ function newFlow(): string {
 	}
 }
 
-export function rememberPendingInvitation(
-	id: string,
-	now = Date.now(),
-	flow: string = newFlow(),
-): string | undefined {
+/**
+ * Keeps one browser handoff per invitation while sign-in, a social provider or email verification
+ * leaves this page. localStorage, not sessionStorage, because an email link often opens a new tab.
+ */
+export function rememberPendingInvitation(id: string, flow: string, now = Date.now()): boolean {
 	const store = storage();
-	if (!store) return undefined;
+	if (!store) return false;
 	try {
 		const entries = readEntries(store, now);
 		entries[id] = { expiresAt: now + LIFETIME_MS, updatedAt: now, flow };
 		writeEntries(store, entries);
-		return flow;
+		return true;
 	} catch {
-		return undefined;
+		return false;
 	}
 }
 
