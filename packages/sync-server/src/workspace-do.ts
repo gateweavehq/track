@@ -870,7 +870,8 @@ export class WorkspaceDO extends DurableObject {
 			if (!(error instanceof SecretsKeyError)) throw error;
 			return { ok: false, reason: "invalid", message: `${error.setting} is invalid` };
 		}
-		return this.#transact(() => {
+		// Rights may change while the secret seals, so check them again beside the transaction.
+		return this.#manage(member, () => {
 			saveLink(this.#db, link);
 			const now = Date.now();
 			const created = createWebhook(this.#db, link, input, now, secret, storedSecret);
@@ -941,7 +942,8 @@ export class WorkspaceDO extends DurableObject {
 			if (!(error instanceof SecretsKeyError)) throw error;
 			return { ok: false, reason: "invalid", message: `${error.setting} is invalid` };
 		}
-		return this.#transact(() => {
+		// Rights may change while the secret seals, so check them again beside the transaction.
+		return this.#manage(member, () => {
 			const now = Date.now();
 			rotateSecret(this.#db, shortId.parse(id), now, secret, storedSecret);
 			const webhook = findWebhookRow(this.#db, shortId.parse(id));
