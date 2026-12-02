@@ -779,8 +779,10 @@ tools. Registration is the enforcement point for tool visibility, and the tools 
 their own schemas and pagination caps. A wrapping WorkspaceAccess pseudonymizes member email
 addresses before the shared read tools format them. Each accepted call is pre-written to D1's
 `external_mcp_audit` table and then marked success, error or refused; the row carries actor,
-client, consent, workspace, tool, canonical-input hash, outcome and timestamps, never payloads.
-The durable rate limiter applies per-client/person and per-client/workspace quotas. OAuth client,
+client, consent, the verified pinned workspace, a fixed tool category, canonical-input hash,
+outcome and timestamps, never payloads. Unregistered tools are only the fixed `hidden-tool`
+category, even when their requested input names another workspace. The durable rate limiter
+applies per-client/person and per-client/workspace quotas. OAuth client,
 grant, key and sync internals remain authoritative in their existing tables; the façade adds no
 second source of truth.
 

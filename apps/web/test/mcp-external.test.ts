@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
 	Client,
 	type OAuthClientInformationMixed,
@@ -15,6 +16,21 @@ import { startTrack } from "./track-worker";
 const origin = "https://track.test";
 const redirectUrl = "http://127.0.0.1:47199/callback";
 const password = "a-long-test-password";
+
+function stableJson(value: unknown): string {
+	if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+	if (typeof value === "object" && value !== null) {
+		return `{${Object.keys(value)
+			.sort()
+			.map((key) => `${JSON.stringify(key)}:${stableJson((value as Record<string, unknown>)[key])}`)
+			.join(",")}}`;
+	}
+	return JSON.stringify(value) ?? "null";
+}
+
+function canonicalInputHash(input: unknown): string {
+	return createHash("sha256").update(stableJson(input)).digest("hex");
+}
 
 let track: Awaited<ReturnType<typeof startTrack>>;
 
@@ -277,31 +293,52 @@ describe("the read-only external MCP façade", () => {
 
 		const audits = await track.db
 			.prepare(
-				"SELECT tool, workspace_slug, outcome, input_hash FROM external_mcp_audit WHERE client_id = ? ORDER BY created_at",
+				"SELECT tool, workspace_slug, outcome, input_hash, created_at, finished_at FROM external_mcp_audit WHERE client_id = ? ORDER BY created_at",
 			)
 			.bind(provider.client?.client_id ?? "")
-			.all<{ tool: string; workspace_slug: string | null; outcome: string; input_hash: string }>();
+			.all<{
+				tool: string;
+				workspace_slug: string | null;
+				outcome: string;
+				input_hash: string;
+				created_at: number;
+				finished_at: number | null;
+			}>();
 		expect(audits.results).toEqual(
 			expect.arrayContaining([
-				expect.objectContaining({ tool: "list_workspaces", outcome: "success" }),
+				expect.objectContaining({
+					tool: "list_workspaces",
+					workspace_slug: "external-acme",
+					outcome: "success",
+				}),
 				expect.objectContaining({
 					tool: "get_issue",
 					workspace_slug: "external-acme",
 					outcome: "success",
 				}),
 				expect.objectContaining({
-					tool: "create_issue",
+					tool: "hidden-tool",
 					workspace_slug: "external-acme",
 					outcome: "refused",
 				}),
 				expect.objectContaining({
 					tool: "search_issues",
-					workspace_slug: "outside-acme",
+					workspace_slug: "external-acme",
 					outcome: "refused",
 				}),
 			]),
 		);
-		for (const row of audits.results) expect(row.input_hash).toMatch(/^[0-9a-f]{64}$/);
+		for (const row of audits.results) {
+			expect(row.input_hash).toMatch(/^[0-9a-f]{64}$/);
+			expect(row.outcome).not.toBe("started");
+			expect(row.finished_at).toEqual(expect.any(Number));
+			expect(row.finished_at).toBeGreaterThanOrEqual(row.created_at);
+		}
+		const pruneIndex = await track.db
+			.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?")
+			.bind("externalMcpAudit_created_idx")
+			.first();
+		expect(pruneIndex).toBeTruthy();
 
 		const refreshed = await track.fetch(`${origin}/api/auth/oauth2/token`, {
 			method: "POST",
@@ -473,15 +510,12 @@ describe("the read-only external MCP façade", () => {
 		expect(response.status).toBeLessThan(500);
 		const rows = await track.db
 			.prepare(
-				"SELECT tool, workspace_slug FROM external_mcp_audit WHERE client_id = ? AND tool LIKE 'hidden-%'",
+				"SELECT tool, workspace_slug FROM external_mcp_audit WHERE client_id = ? AND tool = 'hidden-tool'",
 			)
 			.bind(provider.client?.client_id ?? "")
 			.all<{ tool: string; workspace_slug: string }>();
 		expect(rows.results).toHaveLength(1);
-		for (const row of rows.results) {
-			expect(row.tool.length).toBeLessThanOrEqual(128);
-			expect(row.workspace_slug.length).toBeLessThanOrEqual(128);
-		}
+		expect(rows.results).toEqual([{ tool: "hidden-tool", workspace_slug: "audit-acme" }]);
 		await client.close();
 	});
 
@@ -548,6 +582,95 @@ describe("the read-only external MCP façade", () => {
 		}
 	});
 
+	it("writes the started audit row before the tool runs", async () => {
+		const owner = await signUp("Lena Lifecycle", "lena.lifecycle@example.com");
+		const acme = await workspace(owner, "Lifecycle Space", "lifecycle-space");
+		const { client } = await connectExternal(owner, acme.id, undefined, "203.0.113.92");
+		await track.db
+			.prepare(
+				`CREATE TRIGGER external_audit_started_test
+				AFTER INSERT ON external_mcp_audit
+				WHEN NEW.outcome = 'started'
+				BEGIN
+					UPDATE organization SET name = 'Started before tool' WHERE slug = NEW.workspace_slug;
+				END`,
+			)
+			.run();
+		try {
+			const listed = await client.callTool({ name: "list_workspaces", arguments: {} });
+			expect(listed.structuredContent).toMatchObject({
+				workspaces: [{ slug: "lifecycle-space", name: "Started before tool" }],
+			});
+		} finally {
+			await track.db.prepare("DROP TRIGGER external_audit_started_test").run();
+		}
+		await client.close();
+	});
+
+	it("checks pinned membership before hidden or visible calls spend quota", async () => {
+		const owner = await signUp("Nora Removed", "nora.removed@example.com");
+		const removed = await workspace(owner, "Removed Space", "removed-space");
+		const person = await signUp("Reese Removed", "reese.removed@example.com");
+		await track.db
+			.prepare(
+				"INSERT INTO member(id, organization_id, user_id, role, created_at) VALUES(?,?,?,?,?)",
+			)
+			.bind(`member-${person.id}`, removed.id, person.id, "member", Date.now())
+			.run();
+		const { client, provider } = await connectExternal(
+			person,
+			removed.id,
+			undefined,
+			"203.0.113.91",
+		);
+		const membership = await track.db
+			.prepare("SELECT id, role, created_at FROM member WHERE organization_id = ? AND user_id = ?")
+			.bind(removed.id, person.id)
+			.first<{ id: string; role: string; created_at: number }>();
+		expect(membership).toBeTruthy();
+		await track.db
+			.prepare("DELETE FROM member WHERE organization_id = ? AND user_id = ?")
+			.bind(removed.id, person.id)
+			.run();
+
+		const hidden = Array.from({ length: 35 }, (_, n) => ({
+			jsonrpc: "2.0",
+			id: n + 1,
+			method: "tools/call",
+			params: { name: `removed-hidden-${n}`, arguments: { workspace: "removed-space" } },
+		}));
+		const batch = await track.fetch(`${origin}/mcp/external`, {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${provider.savedTokens?.access_token}`,
+				"content-type": "application/json",
+				accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify(hidden),
+		});
+		expect(batch.status).toBeLessThan(500);
+		const visible = await client.callTool({ name: "list_workspaces", arguments: {} });
+		expect(visible.isError).toBe(true);
+		expect(JSON.stringify(visible.content)).toContain("not approved");
+
+		if (!membership) throw new Error("membership row missing");
+		await track.db
+			.prepare(
+				"INSERT INTO member(id, organization_id, user_id, role, created_at) VALUES(?,?,?,?,?)",
+			)
+			.bind(membership.id, removed.id, person.id, membership.role, membership.created_at)
+			.run();
+		// If either removed-member path spent the allowance, some of these thirty real calls fail.
+		for (let n = 0; n < 30; n++) {
+			const call = await client.callTool({
+				name: "search_issues",
+				arguments: { workspace: "removed-space", limit: 1 },
+			});
+			expect(call.isError).not.toBe(true);
+		}
+		await client.close();
+	});
+
 	it("enforces the per-client workspace quota", async () => {
 		const owner = await signUp("Rhea Rate", "rhea.rate@example.com");
 		const limited = await workspace(owner, "Rate Limited", "rate-limited");
@@ -580,7 +703,7 @@ describe("the read-only external MCP façade", () => {
 		expect(batch.status).toBeLessThan(500);
 		const hiddenRows = await track.db
 			.prepare(
-				"SELECT count(*) AS n FROM external_mcp_audit WHERE client_id = ? AND tool LIKE 'quota-hidden-%'",
+				"SELECT count(*) AS n FROM external_mcp_audit WHERE client_id = ? AND tool = 'hidden-tool'",
 			)
 			.bind(provider.client?.client_id ?? "")
 			.first<{ n: number }>();
@@ -613,12 +736,13 @@ describe("the read-only external MCP façade", () => {
 			arguments: { workspace: "rate-other", limit: 1 },
 		});
 		expect(firstProbe.isError).toBe(true);
+		const probeHash = canonicalInputHash({ workspace: "rate-other", limit: 1 });
 		const workspaceRows = async (clientId: string) =>
 			track.db
 				.prepare(
-					"SELECT count(*) AS n FROM external_mcp_audit WHERE client_id = ? AND outcome = 'refused' AND workspace_slug = 'rate-other'",
+					"SELECT count(*) AS n FROM external_mcp_audit WHERE client_id = ? AND outcome = 'refused' AND workspace_slug = 'rate-limited' AND input_hash = ?",
 				)
-				.bind(clientId)
+				.bind(clientId, probeHash)
 				.first<{ n: number }>();
 		expect((await workspaceRows(provider.client?.client_id ?? ""))?.n).toBe(1);
 
@@ -659,9 +783,9 @@ describe("the read-only external MCP façade", () => {
 		expect(memberProbe.isError).toBe(true);
 		const memberRows = await track.db
 			.prepare(
-				"SELECT count(*) AS n FROM external_mcp_audit WHERE client_id = ? AND user_id = ? AND outcome = 'refused' AND workspace_slug = 'rate-other'",
+				"SELECT count(*) AS n FROM external_mcp_audit WHERE client_id = ? AND user_id = ? AND outcome = 'refused' AND workspace_slug = 'rate-limited' AND input_hash = ?",
 			)
-			.bind(provider.client?.client_id ?? "", member.id)
+			.bind(provider.client?.client_id ?? "", member.id, probeHash)
 			.first<{ n: number }>();
 		expect(memberRows?.n).toBe(1);
 		await shared.client.close();

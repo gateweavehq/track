@@ -238,6 +238,7 @@ export const externalMcpAudit = sqliteTable(
 			"externalMcpAudit_outcome",
 			sql`${table.outcome} IN ('started', 'success', 'error', 'refused')`,
 		),
+		index("externalMcpAudit_created_idx").on(table.createdAt),
 		index("externalMcpAudit_client_created_idx").on(table.clientId, table.createdAt),
 		index("externalMcpAudit_user_created_idx").on(table.userId, table.createdAt),
 		index("externalMcpAudit_workspace_created_idx").on(table.workspaceSlug, table.createdAt),

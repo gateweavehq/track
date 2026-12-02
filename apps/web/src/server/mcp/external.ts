@@ -71,15 +71,7 @@ function protectExternal(resource: string) {
 			readToolNames: EXTERNAL_TOOL_NAMES,
 			includePrompts: false,
 			observeTool: (name, input, call) =>
-				observeExternalTool(
-					userId,
-					authInfo.clientId ?? "",
-					consentId,
-					pinned.slug,
-					name,
-					input,
-					call,
-				),
+				observeExternalTool(userId, authInfo.clientId ?? "", consentId, pinned, name, input, call),
 		});
 	});
 
@@ -171,30 +163,31 @@ async function auditUnregisteredTools(
 		if (typeof params.name !== "string" || EXTERNAL_TOOL_NAMES.has(params.name)) continue;
 		const input =
 			typeof params.arguments === "object" && params.arguments !== null ? params.arguments : {};
-		const workspaceSlug = workspaceOf(input);
-		// Hidden calls are refused either way; consume quota first, then write at most the bounded refusal audit.
-		await allowExternalMcpCall(clientId, userId, pinned.slug);
 		audited += 1;
+		const auditInput = {
+			userId,
+			clientId,
+			consentId,
+			workspaceSlug: pinned.slug,
+			tool: auditToolName(params.name),
+			input,
+		};
+		// Membership is the admission decision for every hidden call too. A former member must
+		// not spend either allowance before the call is refused.
+		if (!(await isWorkspaceMember(userId, pinned.workspaceId))) {
+			if (await allowExternalMcpRefusalAudit(clientId, userId, pinned.slug, "hidden-tool"))
+				await recordRefusedAudit(auditInput);
+			else console.info("external MCP refusal audit suppressed", { kind: "hidden-tool" });
+			continue;
+		}
+		// Hidden calls from a current member are refused either way; consume quota first, then
+		// write at most the bounded refusal audit.
+		await allowExternalMcpCall(clientId, userId, pinned.slug);
 		if (!(await allowExternalMcpRefusalAudit(clientId, userId, pinned.slug, "hidden-tool"))) {
 			console.info("external MCP refusal audit suppressed", { kind: "hidden-tool" });
 			continue;
 		}
-		const now = Date.now();
-		await db
-			.insert(schema.externalMcpAudit)
-			.values({
-				id: uuidv7(),
-				userId,
-				clientId,
-				consentId,
-				workspaceSlug: workspaceSlug?.slice(0, 128) ?? null,
-				tool: params.name.slice(0, 128),
-				inputHash: await sha256(stableJson(input)),
-				outcome: "refused",
-				createdAt: now,
-				finishedAt: now,
-			})
-			.run();
+		await recordRefusedAudit(auditInput);
 	}
 }
 
@@ -215,6 +208,70 @@ async function pinnedWorkspace(
 		.where(eq(schema.organization.id, consent.referenceId))
 		.get();
 	return workspace ? { workspaceId: workspace.id, slug: workspace.slug } : null;
+}
+
+/** The pinned workspace still counts only while the token's person is in it. */
+async function isWorkspaceMember(userId: string, workspaceId: string): Promise<boolean> {
+	const membership = await db
+		.select({ id: schema.member.id })
+		.from(schema.member)
+		.where(and(eq(schema.member.organizationId, workspaceId), eq(schema.member.userId, userId)))
+		.get();
+	return membership !== undefined;
+}
+
+type ExternalAuditTool = "list_workspaces" | "search_issues" | "get_issue" | "hidden-tool";
+
+/** Audit rows use a fixed category; an unregistered name is evidence, not a category. */
+function auditToolName(name: string): ExternalAuditTool {
+	return name === "list_workspaces" || name === "search_issues" || name === "get_issue"
+		? name
+		: "hidden-tool";
+}
+
+type ExternalAuditInput = {
+	userId: string;
+	clientId: string;
+	consentId: string;
+	workspaceSlug: string;
+	tool: ExternalAuditTool;
+	input: unknown;
+};
+
+type AuditOutcome = "success" | "error" | "refused";
+
+async function startAudit(input: ExternalAuditInput): Promise<string> {
+	const id = uuidv7();
+	await db
+		.insert(schema.externalMcpAudit)
+		.values({
+			id,
+			userId: input.userId,
+			clientId: input.clientId,
+			consentId: input.consentId,
+			workspaceSlug: input.workspaceSlug,
+			tool: input.tool,
+			inputHash: await sha256(stableJson(input.input)),
+			outcome: "started",
+			createdAt: Date.now(),
+			finishedAt: null,
+		})
+		.run();
+	return id;
+}
+
+async function finishAudit(id: string, outcome: AuditOutcome): Promise<void> {
+	await db
+		.update(schema.externalMcpAudit)
+		.set({ outcome, finishedAt: Date.now() })
+		.where(eq(schema.externalMcpAudit.id, id))
+		.run();
+}
+
+/** A call refused before dispatch still shows the same started-to-outcome lifecycle. */
+async function recordRefusedAudit(input: ExternalAuditInput): Promise<void> {
+	const id = await startAudit(input);
+	await finishAudit(id, "refused");
 }
 
 /** The façade's narrower read surface: no workspace directory, and member emails pseudonymized. */
@@ -250,63 +307,64 @@ async function observeExternalTool(
 	userId: string,
 	clientId: string,
 	consentId: string,
-	pinnedSlug: string,
+	pinned: { workspaceId: string; slug: string },
 	name: string,
 	input: unknown,
 	call: () => Promise<CallToolResult>,
 ): Promise<CallToolResult> {
 	const workspaceSlug = workspaceOf(input);
-	const id = uuidv7();
-	const inputHash = await sha256(stableJson(input));
-	const start = Date.now();
-	const audit = (outcome: "success" | "error" | "refused") =>
-		db
-			.insert(schema.externalMcpAudit)
-			.values({
-				id,
-				userId,
-				clientId,
-				consentId,
-				workspaceSlug: workspaceSlug?.slice(0, 128) ?? null,
-				tool: name.slice(0, 128),
-				inputHash,
-				outcome,
-				createdAt: start,
-				finishedAt: Date.now(),
-			})
-			.run();
+	const auditInput = {
+		userId,
+		clientId,
+		consentId,
+		workspaceSlug: pinned.slug,
+		tool: auditToolName(name),
+		input,
+	};
+	const workspaceRefusal = (): CallToolResult => ({
+		content: [
+			{ type: "text", text: "Workspace not found or not approved for this external MCP grant." },
+		],
+		isError: true as const,
+	});
+
+	// Membership is checked on every call before either allowance moves. A valid consent for a
+	// workspace the person has since left does not buy quota consumption or a tool dispatch.
+	if (!(await isWorkspaceMember(userId, pinned.workspaceId))) {
+		if (await allowExternalMcpRefusalAudit(clientId, userId, pinned.slug, "workspace"))
+			await recordRefusedAudit(auditInput);
+		else console.info("external MCP refusal audit suppressed", { kind: "workspace" });
+		return workspaceRefusal();
+	}
 
 	// A workspace the grant is not pinned to is refused before the quota check: the refusal is
 	// deterministic, so an exhausted allowance must not mask it as a rate-limit refusal.
-	if (workspaceSlug && workspaceSlug !== pinnedSlug) {
+	if (workspaceSlug && workspaceSlug !== pinned.slug) {
 		// A cross-workspace probe still costs the caller their request allowance — the allowance
 		// for real calls, since the probe itself is never throttled; the refusal audit is independent.
-		await allowExternalMcpCall(clientId, userId, pinnedSlug);
-		if (await allowExternalMcpRefusalAudit(clientId, userId, pinnedSlug, "workspace"))
-			await audit("refused");
+		await allowExternalMcpCall(clientId, userId, pinned.slug);
+		if (await allowExternalMcpRefusalAudit(clientId, userId, pinned.slug, "workspace"))
+			await recordRefusedAudit(auditInput);
 		else console.info("external MCP refusal audit suppressed", { kind: "workspace" });
-		return {
-			content: [
-				{ type: "text", text: "Workspace not found or not approved for this external MCP grant." },
-			],
-			isError: true,
-		};
+		return workspaceRefusal();
 	}
-	if (!(await allowExternalMcpCall(clientId, userId, pinnedSlug))) {
-		if (await allowExternalMcpRefusalAudit(clientId, userId, pinnedSlug, "rate-limit"))
-			await audit("refused");
+	if (!(await allowExternalMcpCall(clientId, userId, pinned.slug))) {
+		if (await allowExternalMcpRefusalAudit(clientId, userId, pinned.slug, "rate-limit"))
+			await recordRefusedAudit(auditInput);
 		else console.info("external MCP refusal audit suppressed", { kind: "rate-limit" });
 		return {
 			content: [{ type: "text", text: "Rate limit exceeded for this external MCP client." }],
 			isError: true,
 		};
 	}
+
+	const auditId = await startAudit(auditInput);
 	try {
 		const result = await call();
-		await audit(result.isError ? "error" : "success");
+		await finishAudit(auditId, result.isError ? "error" : "success");
 		return result;
 	} catch (error) {
-		await audit("error");
+		await finishAudit(auditId, "error");
 		throw error;
 	}
 }
