@@ -1,5 +1,12 @@
 import { expect, test } from "./fixtures";
-import { createIssue, issueRow, startWorkspace, syncBadge, unique } from "./helpers";
+import {
+	createIssue,
+	issueRow,
+	startWorkspace,
+	syncBadge,
+	unique,
+	waitForServiceWorker,
+} from "./helpers";
 
 /** Calls one MCP tool as an agent, over plain HTTP like any MCP client would. */
 async function callTool(
@@ -90,4 +97,105 @@ test("an agent's proposal shows in the list, and accepting it applies the change
 	// The change was made as the person who accepted it.
 	await page.goto(`/${slug}/team/ENG`);
 	await expect(page.getByRole("button", { name: "Priority: High" })).toBeVisible();
+});
+
+test("a person confirms an activity undo offline and it reaches the server before their next edit", async ({
+	page,
+	network,
+}) => {
+	const { slug } = await startWorkspace(page);
+	await createIssue(page, unique("Needs an estimate"));
+	await expect(syncBadge(page)).toHaveText("Live");
+
+	await page.goto(`/${slug}/settings/agents`);
+	await page.getByLabel("Agent name").fill("Triage");
+	await page.getByRole("button", { name: "Create agent" }).click();
+	const key = await page.getByLabel("Agent key").inputValue();
+	await callTool(new URL(page.url()).origin, key, "update_issue", {
+		workspace: slug,
+		key: "ENG-1",
+		estimate: 5,
+	});
+
+	await page.goto(`/${slug}/issue/ENG-1`);
+	const activity = page.getByRole("region", { name: "Activity" });
+	const properties = page.getByRole("complementary", { name: "Properties" });
+	const original = activity
+		.getByRole("listitem")
+		.filter({ hasText: "Triage estimated the issue at 5 points" });
+	const undo = original.getByRole("button", { name: "Undo estimate change" });
+	await expect(undo).toBeVisible();
+	await waitForServiceWorker(page);
+	await network.goOffline();
+	await expect(syncBadge(page)).toContainText("Offline");
+
+	await undo.click();
+	const confirmation = page.getByRole("dialog", { name: "Revert estimate?" });
+	await expect(confirmation.getByText("Restore the estimate to No estimate.")).toBeVisible();
+	await confirmation.getByRole("button", { name: "Cancel" }).click();
+	await expect(confirmation).toBeHidden();
+	await expect(syncBadge(page)).not.toContainText("unsynced");
+	await undo.click();
+	await confirmation.getByRole("button", { name: "Revert", exact: true }).click();
+	await expect(confirmation).toBeHidden();
+	await expect(activity.getByText("Revert queued")).toBeVisible();
+	await expect(properties.getByRole("button", { name: "5 points" })).toBeVisible();
+	await properties.getByRole("button", { name: "5 points" }).click();
+	await page.getByRole("option", { name: "3 points", exact: true }).click();
+	await expect(syncBadge(page)).toContainText("2 unsynced");
+
+	await network.goOnline();
+	await expect(syncBadge(page)).toHaveText("Live");
+	await expect(original).toBeVisible();
+	await expect(activity.getByText("reverted the estimate to No estimate")).toBeVisible();
+	await expect(original.getByText("Reverted", { exact: true })).toBeVisible();
+	await expect(properties.getByRole("button", { name: "3 points" })).toBeVisible();
+});
+
+test("activity undo follows confirmed writes to each field", async ({ page }) => {
+	const { slug } = await startWorkspace(page);
+	await createIssue(page, unique("Needs triage"));
+	await expect(syncBadge(page)).toHaveText("Live");
+
+	await page.goto(`/${slug}/settings/agents`);
+	await page.getByLabel("Agent name").fill("Triage");
+	await page.getByRole("button", { name: "Create agent" }).click();
+	const key = await page.getByLabel("Agent key").inputValue();
+	const origin = new URL(page.url()).origin;
+	const update = (patch: Record<string, unknown>) =>
+		callTool(origin, key, "update_issue", { workspace: slug, key: "ENG-1", ...patch });
+	await update({ priority: "high", estimate: 5 });
+
+	await page.goto(`/${slug}/issue/ENG-1`);
+	const activity = page.getByRole("region", { name: "Activity" });
+	const original = activity
+		.getByRole("listitem")
+		.filter({ hasText: "Triage set the priority to High" });
+	const undo = original.getByRole("button", { name: "Undo priority change" });
+	const undoEstimate = activity.getByRole("button", { name: "Undo estimate change" });
+	await expect(undo).toBeVisible();
+	await update({ priority: "high" });
+	await update({ title: "Renamed while triaging" });
+	await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue("Renamed while triaging");
+	await expect(undo).toBeVisible();
+	await expect(undoEstimate).toBeVisible();
+
+	await update({ priority: "medium" });
+	await expect(original.getByText("Undo unavailable. The priority changed.")).toBeVisible();
+	await expect(undo).toHaveCount(0);
+	await update({ priority: "high" });
+	await expect(
+		page.getByRole("complementary", { name: "Properties" }).getByRole("button", {
+			name: /^High(?: High)?$/,
+		}),
+	).toBeVisible();
+	await expect(original.getByText("Undo unavailable. The priority changed.")).toBeVisible();
+	await expect(undoEstimate).toBeVisible();
+	await undoEstimate.click();
+	await page
+		.getByRole("dialog", { name: "Revert estimate?" })
+		.getByRole("button", { name: "Revert", exact: true })
+		.click();
+	await expect(activity.getByText("reverted the estimate to No estimate")).toBeVisible();
+	await expect(original.getByText("Undo unavailable. The priority changed.")).toBeVisible();
 });

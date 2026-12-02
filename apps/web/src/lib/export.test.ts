@@ -377,6 +377,26 @@ describe("workspaceToJson", () => {
 		],
 	});
 
+	it("keeps a reversal linked to its original activity and omits replica write versions", () => {
+		const original: Activity = {
+			...activity("original", "a"),
+			change: { type: "estimate", from: null, to: 5 },
+			undoUntil: 10,
+		};
+		const reversal: Activity = {
+			...activity("reversal", "a"),
+			change: { type: "estimate", from: 5, to: null },
+			undoOfActivityId: original.id,
+			createdAt: 2,
+		};
+		const localIssues = issues.map((issue) => ({ ...issue, undoFieldVersions: { estimate: 5 } }));
+		const content = workspaceToJson(
+			source(localIssues, { activities: [{ ...original, undoVersion: 5 }, reversal] }),
+		);
+		expect(JSON.parse(content).activities).toEqual([original, reversal]);
+		expect(content).not.toContain("undoFieldVersions");
+	});
+
 	it("leaves out the secrets of a team's request form and intake address", () => {
 		const shared = source(issues, {
 			teams: [

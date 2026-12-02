@@ -24,6 +24,7 @@ interface LatestEntry {
 	change: ActivityChange;
 	proposedBy: string | null;
 	source?: ActivitySource | null;
+	undo?: schema.ActivityUndo | null;
 	updatedAt: number;
 }
 
@@ -61,6 +62,7 @@ export function mergeActivity(
 		latest.actorId !== actorId ||
 		latest.proposedBy !== null ||
 		(latest.source ?? null) !== null ||
+		(latest.undo ?? null) !== null ||
 		now - latest.updatedAt > ACTIVITY_MERGE_WINDOW_MS
 	) {
 		return { kind: "append" };
@@ -122,6 +124,8 @@ function retarget(change: Extract<ActivityChange, { from: unknown; to: unknown }
 	return change.from === change.to ? { kind: "remove" } : { kind: "replace", change };
 }
 
+export type ActivityRecording = { candidates: schema.ActivityRow[] } | { undoOfActivityId: string };
+
 /**
  * Adds a change to an issue's history. Runs inside the mutation's transaction. `proposedBy` is
  * the agent whose proposal the actor accepted, if any, and `source` the pull request or commit
@@ -135,16 +139,21 @@ export function recordActivity(
 	change: ActivityChange,
 	proposedBy: string | null = null,
 	source: ActivitySource | null = null,
+	history?: ActivityRecording,
 ): void {
-	const latest = db
-		.select()
-		.from(schema.activities)
-		.where(eq(schema.activities.issueId, issue.id))
-		.orderBy(sql`rowid desc`)
-		.limit(1)
-		.get();
+	const latest = history
+		? undefined
+		: db
+				.select()
+				.from(schema.activities)
+				.where(eq(schema.activities.issueId, issue.id))
+				.orderBy(sql`rowid desc`)
+				.limit(1)
+				.get();
 
-	const decision = mergeActivity(latest, issue, actorId, change, changes.now, proposedBy, source);
+	const decision = history
+		? append
+		: mergeActivity(latest, issue, actorId, change, changes.now, proposedBy, source);
 	if (decision.kind === "skip") return;
 
 	if (decision.kind === "append" || !latest) {
@@ -155,11 +164,13 @@ export function recordActivity(
 			change,
 			proposedBy,
 			source,
+			undo: history && "undoOfActivityId" in history ? history : null,
 			createdAt: changes.now,
 			updatedAt: changes.now,
 		};
 		db.insert(schema.activities).values(row).run();
 		changes.put("activity", toActivity(row));
+		if (history && "candidates" in history) history.candidates.push(row);
 	} else if (decision.kind === "replace") {
 		const row = db
 			.update(schema.activities)

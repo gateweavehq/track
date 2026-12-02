@@ -11,7 +11,7 @@ import * as schema from "./db/schema";
 import { notify } from "./inbox";
 import { ChangeSet, type WriteResult } from "./log";
 import { indexIssue } from "./search";
-import { activeMember, type Db, toIssue, toTemplate } from "./state";
+import { activeMember, type Db, toReplicaIssue, toTemplate } from "./state";
 import { teamStatuses } from "./statuses";
 import { nextRepeatOn } from "./templates";
 import { queueDeliveries } from "./webhooks";
@@ -137,7 +137,7 @@ export function createTemplateIssue(
 	};
 	db.insert(schema.issues).values(row).run();
 	indexIssue(db, row.id);
-	changes.put("issue", toIssue(row));
+	changes.put("issue", toReplicaIssue(row));
 	changes.events.push({ type: "issue.created", issue: row });
 	return row;
 }

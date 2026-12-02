@@ -186,6 +186,9 @@ export function applyOptimistic(draft: Draft, pending: PendingMutation, userId: 
 			draft.put("issue", { ...issue, ...patch, updatedAt: now });
 			return;
 		}
+		case "activity.undo":
+			// Only the server can verify the original value and exact field stamp.
+			return;
 		case "issue.archive": {
 			const { id, archived } = mutation.args;
 			const issue = draft.get("issue", id);

@@ -57,6 +57,20 @@ export const toStatus = (row: schema.StatusRow): WorkflowStatus => row;
 export const toIssue = ({ fieldStamps: _, deletedAt: __, ...issue }: schema.IssueRow): Issue =>
 	issue;
 
+export function toReplicaIssue(row: schema.IssueRow): Issue {
+	const issue = toIssue(row);
+	const priority = row.fieldStamps.priority?.version;
+	const estimate = row.fieldStamps.estimate?.version;
+	if (issue.archivedAt !== null || (priority === undefined && estimate === undefined)) return issue;
+	return {
+		...issue,
+		undoFieldVersions: {
+			...(priority !== undefined && { priority }),
+			...(estimate !== undefined && { estimate }),
+		},
+	};
+}
+
 export const toLabel = ({ deletedAt: _, ...label }: schema.LabelRow): Label => label;
 
 export const toProject = ({ deletedAt: _, ...project }: schema.ProjectRow): Project => project;
@@ -70,7 +84,19 @@ export const toCycle = (cycle: schema.CycleRow): Cycle => cycle;
 
 export const toComment = ({ deletedAt: _, ...comment }: schema.CommentRow): Comment => comment;
 
-export const toActivity = (activity: schema.ActivityRow): Activity => activity;
+export function toActivity({ undo, ...activity }: schema.ActivityRow): Activity {
+	if (undo === null) return activity;
+	if ("until" in undo) return { ...activity, undoUntil: undo.until };
+	return { ...activity, undoOfActivityId: undo.undoOfActivityId };
+}
+
+export function toReplicaActivity(row: schema.ActivityRow): Activity {
+	const activity = toActivity(row);
+	const undo = row.undo;
+	return undo && "until" in undo && undo.version !== undefined
+		? { ...activity, undoVersion: undo.version }
+		: activity;
+}
 
 export const toProposal = ({
 	status: _,
@@ -151,7 +177,7 @@ function snapshotSections(
 		issues: read(
 			schema.issues,
 			db.select().from(schema.issues).where(isNull(schema.issues.deletedAt)),
-			(row) => toSyncedIssue(toIssue(row)),
+			(row) => toSyncedIssue(toReplicaIssue(row)),
 		),
 		labels: read(
 			schema.labels,
@@ -199,7 +225,7 @@ function snapshotSections(
 				.innerJoin(schema.issues, eq(schema.issues.id, schema.activities.issueId))
 				.where(whole)
 				.orderBy(sql`${schema.activities}.rowid`),
-			toActivity,
+			toReplicaActivity,
 		),
 		proposals: read(
 			schema.proposals,

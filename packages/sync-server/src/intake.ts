@@ -12,7 +12,7 @@ import { notifyOfRequest } from "./inbox";
 import { ChangeSet, type WriteResult } from "./log";
 import { recordRequester } from "./requesters";
 import { indexIssue } from "./search";
-import { type Db, toIssue } from "./state";
+import { type Db, toReplicaIssue } from "./state";
 import { defaultStatusKey, isClosedStatus } from "./statuses";
 import { queueDeliveries } from "./webhooks";
 
@@ -128,7 +128,7 @@ export function fileRequest(
 	db.insert(schema.issues).values(row).run();
 	if (request.requester) recordRequester(db, row.id, request.requester, now);
 	indexIssue(db, row.id);
-	changes.put("issue", toIssue(row));
+	changes.put("issue", toReplicaIssue(row));
 	changes.events.push({ type: "issue.created", issue: row });
 
 	const wake = notifyOfRequest(db, changes, actor.id, row);

@@ -11,6 +11,7 @@ import {
 	MAX_RULE_DEPTH,
 	MAX_RULE_LOG_ENTRIES,
 	MAX_VIEWS,
+	MUTATION_ID_RETENTION_MS,
 	type Mutation,
 	type MutationArgs,
 	type ProposedChange,
@@ -24,7 +25,7 @@ import {
 	WORKSPACE_FIRES_PER_HOUR,
 } from "@gateweave/track-protocol";
 import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
-import { recordActivity } from "./activity";
+import { type ActivityRecording, recordActivity } from "./activity";
 import { syncArchive } from "./archive";
 import { auditMutation } from "./audit";
 import { automationsDueNow } from "./automations";
@@ -64,12 +65,13 @@ import {
 	type Db,
 	toComment,
 	toCycle,
-	toIssue,
 	toLabel,
 	toMember,
 	toProject,
 	toProjectUpdate,
 	toRelation,
+	toReplicaActivity,
+	toReplicaIssue,
 	toRule,
 	toTeam,
 	toView,
@@ -85,7 +87,7 @@ import {
 	updateStatus,
 } from "./statuses";
 import { createTemplate, deleteTemplate, dropTemplateLabel, updateTemplate } from "./templates";
-import { type ChangeEvent, queueDeliveries } from "./webhooks";
+import { type ChangeEvent, queueDeliveries, queuesIssueUpdate } from "./webhooks";
 
 export interface Actor {
 	member: schema.MemberRow;
@@ -103,6 +105,9 @@ export function applyMutation(
 	mutation: Mutation,
 	now: number,
 ): WriteResult {
+	if (mutation.name === "activity.undo" && actor.member.role === "agent") {
+		throw new MutationRejected("forbidden", "Only people can undo an agent edit");
+	}
 	const applied = db
 		.select()
 		.from(schema.appliedMutations)
@@ -119,6 +124,7 @@ export function applyMutation(
 	// Read before the change, recorded after it; a refused one throws first and records nothing.
 	const audit = auditMutation(db, actor.member.userId, mutation);
 	let agentIssueEdit: typeof schema.agentIssueEdits.$inferInsert | undefined;
+	let candidates: schema.ActivityRow[] | undefined;
 	switch (mutation.name) {
 		case "team.create":
 			createTeam(db, changes, actor, mutation.args);
@@ -142,7 +148,22 @@ export function applyMutation(
 			createIssue(db, changes, actor, mutation.args);
 			break;
 		case "issue.update": {
-			const updated = updateIssue(db, changes, actor, mutation.args);
+			if (
+				actor.member.role === "agent" &&
+				Object.keys(mutation.args.patch).every(
+					(field) => field === "priority" || field === "estimate",
+				)
+			) {
+				candidates = [];
+			}
+			const updated = updateIssue(
+				db,
+				changes,
+				actor,
+				mutation.args,
+				null,
+				candidates && { candidates },
+			);
 			if (updated && actor.member.role === "agent") {
 				const { before, after } = updated;
 				const edit: typeof schema.agentIssueEdits.$inferInsert.edit = { version: after.version };
@@ -163,6 +184,9 @@ export function applyMutation(
 			}
 			break;
 		}
+		case "activity.undo":
+			undoActivity(db, changes, actor, mutation.args);
+			break;
 		case "issue.delete":
 			deleteIssue(db, changes, mutation.args);
 			break;
@@ -274,19 +298,39 @@ export function applyMutation(
 	}
 	// Rules run inside the same write, after the mutation's own effects: a rule never fires
 	// halfway, and what it does is part of the same transaction the person sees applied.
+	const beforeRules = changes.nextVersion;
 	fireRules(db, changes, actor);
+	// A rule can commit other ops without emitting a change event, including its own log.
+	const directOnly =
+		candidates?.length &&
+		changes.nextVersion === beforeRules &&
+		changes.events.length === 1 &&
+		changes.proposed.length === 0;
 	audit?.(now);
 
 	const imported =
 		(mutation.name === "issue.create" || mutation.name === "comment.create") &&
 		mutation.args.createdAt !== undefined;
 	const email = notify(db, changes, actor.member.userId, imported);
+	// Preserve the payload's version for writes that queue deliveries. Only a write that
+	// queued none can gain the final activity ops that make its entries undoable.
+	const queued = queueDeliveries(db, actor.member, changes.events, changes.nextVersion - 1, now);
+	if (directOnly && agentIssueEdit && !email && queued === 0 && candidates) {
+		const undo = {
+			mutationId,
+			until: now + MUTATION_ID_RETENTION_MS,
+			version: agentIssueEdit.edit.version,
+		};
+		for (const row of candidates) {
+			db.update(schema.activities).set({ undo }).where(eq(schema.activities.id, row.id)).run();
+			changes.put("activity", toReplicaActivity({ ...row, undo }));
+		}
+	}
 	const result = changes.result();
 	db.insert(schema.appliedMutations)
 		.values({ id: mutationId, clientId: actor.clientId, version: result.version, at: now })
 		.run();
 	if (agentIssueEdit) db.insert(schema.agentIssueEdits).values(agentIssueEdit).run();
-	const queued = queueDeliveries(db, actor.member, changes.events, result.version, now);
 	// The alarm plans the next cycle boundary and due-date reminder, which a change to a team's
 	// cycles moves, the next email, and the next issue of a template on a schedule.
 	// A decision on a request may have someone to email, whom the alarm tells.
@@ -458,7 +502,7 @@ function createIssue(db: Db, changes: ChangeSet, actor: Actor, args: MutationArg
 	};
 	db.insert(schema.issues).values(row).run();
 	indexIssue(db, row.id);
-	changes.put("issue", toIssue(row));
+	changes.put("issue", toReplicaIssue(row));
 	changes.events.push({ type: "issue.created", issue: row });
 	for (const change of held) propose(db, changes, row, actor.member.userId, change);
 }
@@ -475,6 +519,7 @@ function updateIssue(
 	actor: Actor,
 	args: MutationArgs<"issue.update">,
 	proposedBy: string | null = null,
+	history?: ActivityRecording,
 ) {
 	const issue = findLiveIssue(db, args.id);
 	if (!issue) throw new MutationRejected("not_found", "Issue not found");
@@ -500,6 +545,7 @@ function updateIssue(
 		const change = proposedChange(field, value);
 		if (change && proposesChange(db, actor.member, change, issue.teamId)) {
 			propose(db, changes, issue, actor.member.userId, change);
+			if (history && "candidates" in history) history = undefined;
 		} else {
 			patch[field] = value;
 		}
@@ -546,22 +592,109 @@ function updateIssue(
 		.returning()
 		.get();
 	if (row) {
-		changes.put("issue", toIssue(row));
+		changes.put("issue", toReplicaIssue(row));
 		syncArchive(db, changes, issue, row);
-		changes.events.push({ type: "issue.updated", issue: row, previous: issue });
+		const event = { type: "issue.updated", issue: row, previous: issue } as const;
+		changes.events.push(event);
+		if (
+			history &&
+			"candidates" in history &&
+			(issue.archivedAt !== null ||
+				ruleHearsIssueUpdate(db, event) ||
+				queuesIssueUpdate(db, actor.member, event))
+		) {
+			history = undefined;
+		}
 	}
 	if (accepted.title !== undefined || accepted.description !== undefined) {
 		indexIssue(db, issue.id);
 	}
 	// After the issue's own op, so the issue's version stays the version that wrote it.
 	for (const change of issueChanges(issue, accepted)) {
-		recordActivity(db, changes, issue, actor.member.userId, change, proposedBy);
+		recordActivity(
+			db,
+			changes,
+			issue,
+			actor.member.userId,
+			change,
+			proposedBy,
+			null,
+			issue.archivedAt === null && (change.type === "priority" || change.type === "estimate")
+				? history
+				: undefined,
+		);
 	}
 	if (restored) {
 		const change = { type: "archived", archived: false } as const;
 		recordActivity(db, changes, issue, actor.member.userId, change, proposedBy);
 	}
 	return row && { before: issue, after: row };
+}
+
+function undoActivity(
+	db: Db,
+	changes: ChangeSet,
+	actor: Actor,
+	args: MutationArgs<"activity.undo">,
+) {
+	const issue = findLiveIssue(db, args.issueId);
+	if (!issue) throw new MutationRejected("not_found", "Issue not found");
+	if (issue.archivedAt !== null) {
+		throw new MutationRejected(
+			"invalid",
+			"Restore the issue from the archive before undoing an edit",
+		);
+	}
+	const activity = db
+		.select()
+		.from(schema.activities)
+		.where(and(eq(schema.activities.id, args.activityId), eq(schema.activities.issueId, issue.id)))
+		.get();
+	const field = activity?.change.type;
+	const undo = activity?.undo;
+	if (
+		!activity ||
+		!undo ||
+		!("mutationId" in undo) ||
+		(field !== "priority" && field !== "estimate")
+	) {
+		throw new MutationRejected("not_found", "This activity cannot be undone");
+	}
+	const journal = db
+		.select({
+			edit: schema.agentIssueEdits.edit,
+			clientId: schema.appliedMutations.clientId,
+			at: schema.appliedMutations.at,
+		})
+		.from(schema.agentIssueEdits)
+		.innerJoin(
+			schema.appliedMutations,
+			eq(schema.appliedMutations.id, schema.agentIssueEdits.mutationId),
+		)
+		.where(
+			and(
+				eq(schema.agentIssueEdits.mutationId, undo.mutationId),
+				eq(schema.agentIssueEdits.issueId, issue.id),
+				eq(schema.agentIssueEdits.agentMemberId, activity.actorId),
+			),
+		)
+		.get();
+	if (!journal || changes.now >= Math.min(undo.until, journal.at + MUTATION_ID_RETENTION_MS)) {
+		throw new MutationRejected("invalid", "The time to undo this edit has expired");
+	}
+	const patch =
+		field === "priority"
+			? { priority: journal.edit.priority?.before }
+			: { estimate: journal.edit.estimate?.before };
+	if (patch[field] === undefined)
+		throw new MutationRejected("not_found", "This activity cannot be undone");
+	const stamp = issue.fieldStamps[field];
+	if (stamp?.version !== journal.edit.version || stamp.clientId !== journal.clientId) {
+		throw new MutationRejected("conflict", `The ${field} changed after this edit`);
+	}
+	updateIssue(db, changes, actor, { id: issue.id, baseVersion: issue.version, patch }, null, {
+		undoOfActivityId: activity.id,
+	});
 }
 
 /**
@@ -594,7 +727,7 @@ function archiveIssue(
 		.returning()
 		.get();
 	if (row) {
-		changes.put("issue", toIssue(row));
+		changes.put("issue", toReplicaIssue(row));
 		syncArchive(db, changes, issue, row);
 		changes.events.push({ type: "issue.updated", issue: row, previous: issue });
 	}
@@ -696,7 +829,7 @@ function leaveIntake(
 		.returning()
 		.get();
 	if (row) {
-		changes.put("issue", toIssue(row));
+		changes.put("issue", toReplicaIssue(row));
 		changes.events.push({ type: "issue.updated", issue: row, previous: issue });
 	}
 	const actorId = actor.member.userId;
@@ -799,7 +932,7 @@ function deleteIssue(db: Db, changes: ChangeSet, args: MutationArgs<"issue.delet
 			.returning()
 			.get();
 		if (row) {
-			changes.put("issue", toIssue(row));
+			changes.put("issue", toReplicaIssue(row));
 			changes.events.push({ type: "issue.updated", issue: row, previous: child });
 		}
 	}
@@ -899,7 +1032,7 @@ function writeIssueLabels(db: Db, changes: ChangeSet, issue: schema.IssueRow, la
 		.returning()
 		.get();
 	if (row) {
-		changes.put("issue", toIssue(row));
+		changes.put("issue", toReplicaIssue(row));
 		changes.events.push({ type: "issue.updated", issue: row, previous: issue });
 	}
 }
@@ -1041,7 +1174,7 @@ function deleteProject(
 			.returning()
 			.get();
 		if (row) {
-			changes.put("issue", toIssue(row));
+			changes.put("issue", toReplicaIssue(row));
 			changes.events.push({ type: "issue.updated", issue: row, previous: issue });
 		}
 	}
@@ -1675,6 +1808,17 @@ function assertAssignable(db: Db, assigneeId: string | null) {
 // log, capped at the newest entries.
 
 const RULE_HOUR_MS = 60 * 60 * 1000;
+
+/** A matching trigger commits a log even when its conditions or actions do nothing. */
+function ruleHearsIssueUpdate(
+	db: Db,
+	event: Extract<ChangeEvent, { type: "issue.updated" }>,
+): boolean {
+	const changed = changedTriggerFields(event.issue, event.previous);
+	return allRules(db).some(
+		(rule) => rule.enabled && triggerMatches(rule.trigger, event.type, changed),
+	);
+}
 
 function fireRules(db: Db, changes: ChangeSet, actor: Actor): void {
 	if (changes.events.length === 0) return;

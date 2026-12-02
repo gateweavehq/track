@@ -254,6 +254,10 @@ export const mutationSchema = z.discriminatedUnion("name", [
 		}),
 	}),
 	z.object({
+		name: z.literal("activity.undo"),
+		args: z.strictObject({ activityId: id, issueId: id }),
+	}),
+	z.object({
 		name: z.literal("issue.delete"),
 		args: z.object({ id }),
 	}),
