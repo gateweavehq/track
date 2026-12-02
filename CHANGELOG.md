@@ -46,11 +46,13 @@ migrations and three D1 migrations.
   [#411](https://github.com/gateweavehq/track/pull/411),
   [#412](https://github.com/gateweavehq/track/pull/412))
 - **Undo an agent's edit from the issue's activity.** When a workspace agent changes an issue's
-  priority or estimate directly, Track keeps the value before and after. A person can undo that
-  one field from the activity entry, after confirming. The undo is recorded as their own edit,
-  works offline like any other, and is refused if the field has changed since. The original
-  activity stays in the history. ([#463](https://github.com/gateweavehq/track/pull/463),
-  [#464](https://github.com/gateweavehq/track/pull/464))
+  priority or estimate directly, Track keeps the value before and after, and the write it
+  replaced. A person can undo that one field from the activity entry, after confirming. The undo
+  is recorded as their own edit, works offline like any other, and is refused if the field has
+  changed since. The original activity stays in the history.
+  ([#463](https://github.com/gateweavehq/track/pull/463),
+  [#464](https://github.com/gateweavehq/track/pull/464),
+  [#471](https://github.com/gateweavehq/track/pull/471))
 - **Machine readers over MCP.** A machine client of Gateweave ID can read a workspace without
   becoming a member. An admin adds the client's public id under Settings, Agents, "Machine
   readers". Its token must carry `track:read` for this Track's `/mcp` address; it sees only read
@@ -87,7 +89,8 @@ migrations and three D1 migrations.
   [#458](https://github.com/gateweavehq/track/pull/458),
   [#460](https://github.com/gateweavehq/track/pull/460),
   [#462](https://github.com/gateweavehq/track/pull/462),
-  [#465](https://github.com/gateweavehq/track/pull/465))
+  [#465](https://github.com/gateweavehq/track/pull/465),
+  [#470](https://github.com/gateweavehq/track/pull/470))
 - **A pilot of MCP client metadata documents.** An operator can approve exact Client ID Metadata
   Document URLs next to dynamic client registration. It is off unless `MCP_CIMD_CLIENT_IDS` and a
   private `MCP_CIMD_TRANSPORT` binding are both set, and the consent page shows the client's host.
