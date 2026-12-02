@@ -131,8 +131,19 @@ async function signUp(name: string, email: string): Promise<Person> {
 	return { id: user.id, name, email, cookie };
 }
 
+let workspaceCount = 0;
 async function workspace(owner: Person, name: string, slug: string) {
-	const response = await authApi("/organization/create", owner.cookie, { name, slug });
+	workspaceCount += 1;
+	// Like the signups, each workspace comes from a different client, so the shared abuse limit
+	// does not couple the tests in this file.
+	const response = await authApi(
+		"/organization/create",
+		owner.cookie,
+		{ name, slug },
+		{
+			"cf-connecting-ip": `198.51.101.${workspaceCount}`,
+		},
+	);
 	const { id } = (await response.json()) as { id: string };
 	const member = { id: owner.id, name: owner.name, email: owner.email, image: null, role: "owner" };
 	const teamId = crypto.randomUUID();
@@ -633,6 +644,12 @@ describe("the read-only external MCP façade", () => {
 			.bind(removed.id, person.id)
 			.run();
 
+		const auditsBefore = await track.db
+			.prepare(
+				"SELECT count(*) AS n FROM external_mcp_audit WHERE workspace_slug = 'removed-space'",
+			)
+			.first<{ n: number }>()
+			.then((row) => row?.n ?? 0);
 		const hidden = Array.from({ length: 35 }, (_, n) => ({
 			jsonrpc: "2.0",
 			id: n + 1,
@@ -648,10 +665,18 @@ describe("the read-only external MCP façade", () => {
 			},
 			body: JSON.stringify(hidden),
 		});
-		expect(batch.status).toBeLessThan(500);
-		const visible = await client.callTool({ name: "list_workspaces", arguments: {} });
-		expect(visible.isError).toBe(true);
-		expect(JSON.stringify(visible.content)).toContain("not approved");
+		// A removed member's token dies at the grant check, so the client stops retrying instead
+		// of being refused without cost forever.
+		expect(batch.status).toBe(401);
+		await expect(client.callTool({ name: "list_workspaces", arguments: {} })).rejects.toThrow();
+		// And no refusal audit rows accumulate for calls the token check already turned away.
+		const auditsAfter = await track.db
+			.prepare(
+				"SELECT count(*) AS n FROM external_mcp_audit WHERE workspace_slug = 'removed-space'",
+			)
+			.first<{ n: number }>()
+			.then((row) => row?.n ?? 0);
+		expect(auditsAfter).toBe(auditsBefore);
 
 		if (!membership) throw new Error("membership row missing");
 		await track.db
@@ -669,6 +694,110 @@ describe("the read-only external MCP façade", () => {
 			expect(call.isError).not.toBe(true);
 		}
 		await client.close();
+	});
+
+	it("finishes only the audited call's own row", async () => {
+		const owner = await signUp("Mia Isolation", "mia.isolation@example.com");
+		const acme = await workspace(owner, "Isolation Space", "isolation-space");
+		const { client } = await connectExternal(owner, acme.id, undefined, "203.0.113.93");
+		// Another worker's call in flight, as a concurrent isolate would hold it.
+		await track.db
+			.prepare(
+				"INSERT INTO external_mcp_audit (id, user_id, client_id, consent_id, workspace_slug, tool, input_hash, outcome, created_at, finished_at) VALUES ('foreign-started', 'someone', 'an-app', 'a-consent', 'isolation-space', 'search_issues', 'foreign-started', 'started', ?1, NULL)",
+			)
+			.bind(Date.now())
+			.run();
+		const listed = await client.callTool({ name: "list_workspaces", arguments: {} });
+		expect(listed.isError).not.toBe(true);
+		const foreign = await track.db
+			.prepare("SELECT outcome, finished_at FROM external_mcp_audit WHERE id = 'foreign-started'")
+			.first<{ outcome: string; finished_at: number | null }>();
+		expect(foreign?.outcome).toBe("started");
+		expect(foreign?.finished_at).toBeNull();
+		await client.close();
+	});
+
+	it("never overwrites an audit row that already reached its terminal state", async () => {
+		const owner = await signUp("Ola Terminal", "ola.terminal@example.com");
+		const acme = await workspace(owner, "Terminal Space", "terminal-space");
+		const { client } = await connectExternal(owner, acme.id, undefined, "203.0.113.95");
+		// The row reaches its terminal state while the call is still running, as it does when two
+		// paths finish it at once. The call's own write must not replace what landed first.
+		await track.db
+			.prepare(
+				`CREATE TRIGGER test_audit_finish_first
+				AFTER INSERT ON external_mcp_audit
+				WHEN NEW.outcome = 'started'
+				BEGIN
+					UPDATE external_mcp_audit SET outcome = 'refused', finished_at = NEW.created_at WHERE id = NEW.id;
+				END`,
+			)
+			.run();
+		try {
+			const listed = await client.callTool({ name: "list_workspaces", arguments: {} });
+			expect(listed.isError).not.toBe(true);
+			const row = await track.db
+				.prepare(
+					"SELECT outcome FROM external_mcp_audit WHERE workspace_slug = 'terminal-space' ORDER BY created_at DESC LIMIT 1",
+				)
+				.first<{ outcome: string }>();
+			expect(row?.outcome).toBe("refused");
+		} finally {
+			await track.db.prepare("DROP TRIGGER test_audit_finish_first").run();
+		}
+		await client.close();
+	});
+
+	it("writes a refusal audit in one row and one write", async () => {
+		const owner = await signUp("Nia Onestep", "nia.onestep@example.com");
+		const acme = await workspace(owner, "Onestep Space", "onestep-space");
+		const { provider } = await connectExternal(owner, acme.id, undefined, "203.0.113.94");
+		await track.db.prepare("CREATE TABLE test_audit_updates (id TEXT)").run();
+		await track.db
+			.prepare(
+				`CREATE TRIGGER test_audit_update_count
+				AFTER UPDATE ON external_mcp_audit
+				BEGIN
+					INSERT INTO test_audit_updates VALUES (NEW.id);
+				END`,
+			)
+			.run();
+		try {
+			const hidden = [
+				{
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/call",
+					params: { name: "unregistered-tool", arguments: { workspace: "onestep-space" } },
+				},
+			];
+			const batch = await track.fetch(`${origin}/mcp/external`, {
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${provider.savedTokens?.access_token}`,
+					"content-type": "application/json",
+					accept: "application/json, text/event-stream",
+				},
+				body: JSON.stringify(hidden),
+			});
+			expect(batch.status).toBeLessThan(500);
+			// A refusal is terminal when it is written: no second write ever touches its row, so a
+			// crash can no longer leave one looking dispatched.
+			const updates = await track.db
+				.prepare("SELECT count(*) AS n FROM test_audit_updates")
+				.first<{ n: number }>();
+			expect(updates?.n).toBe(0);
+			const refusal = await track.db
+				.prepare(
+					"SELECT outcome, created_at, finished_at FROM external_mcp_audit WHERE workspace_slug = 'onestep-space' AND tool = 'hidden-tool'",
+				)
+				.first<{ outcome: string; created_at: number; finished_at: number | null }>();
+			expect(refusal?.outcome).toBe("refused");
+			expect(refusal?.finished_at).toBe(refusal?.created_at);
+		} finally {
+			await track.db.prepare("DROP TRIGGER test_audit_update_count").run();
+			await track.db.prepare("DROP TABLE test_audit_updates").run();
+		}
 	});
 
 	it("enforces the per-client workspace quota", async () => {
