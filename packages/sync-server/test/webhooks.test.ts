@@ -1743,12 +1743,72 @@ describe("sealing signing secrets", () => {
 		);
 	});
 
+	it("keeps reads and writes available with an invalid sealing key", async () => {
+		for (const [setting, settings] of [
+			["SECRETS_KEY", { SECRETS_KEY: "YQ==" }],
+			["SECRETS_KEY_PREVIOUS", { SECRETS_KEY: KEY_A, SECRETS_KEY_PREVIOUS: "YQ==" }],
+		] as const) {
+			clearSecretKeys();
+			Object.assign(webhookSecretSettings, settings);
+			const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+			const workspace = freshWorkspace();
+			expect(workspace.snapshot(owner)).toBeTruthy();
+			await mutate(workspace, owner, {
+				name: "team.create",
+				args: { id: `team-${setting}`, key: "ENG", name: "Engineering" },
+			});
+			expect(
+				await workspace.createWebhook(owner, link, {
+					url: HOOK_URL,
+					events: ["issue.created"],
+					teamId: null,
+					agentId: null,
+				}),
+			).toMatchObject({ ok: false, reason: "invalid", message: `${setting} is invalid` });
+			expect(errors).toHaveBeenCalledWith(
+				"webhook secrets: sealing key invalid; webhook operations unavailable",
+				{ setting },
+			);
+			vi.restoreAllMocks();
+		}
+	});
+
+	it("leaves deliveries pending when the sealing key is invalid", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		receiver();
+		const workspace = await workspaceWithTeams();
+		await createHook(workspace);
+		webhookSecretSettings.SECRETS_KEY = "YQ==";
+		const broken = await restart(workspace);
+		expect(broken.snapshot(owner)).toBeTruthy();
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		await createIssue(broken, owner, "issue-invalid-key");
+		await runDurableObjectAlarm(broken);
+		await vi.waitFor(async () => {
+			const [delivery] = await deliveries(broken);
+			if (!delivery) throw new Error("delivery missing");
+			expect(delivery.status).toBe("pending");
+		});
+		const [delivery] = await deliveries(broken);
+		expect(delivery?.error).toBeNull();
+		expect(errors).toHaveBeenCalledWith(
+			"webhook: deliveries left pending; signing secrets unavailable",
+			{ reason: "SECRETS_KEY is invalid" },
+		);
+	});
+
 	it("refuses to seal for an unnamed workspace object", async () => {
 		await expect(webhookSealer({ SECRETS_KEY: KEY_A }, undefined)).rejects.toThrow(
 			"named workspace",
 		);
 		webhookSecretSettings.SECRETS_KEY = KEY_A;
 		const unnamed = env.WORKSPACE.get(env.WORKSPACE.newUniqueId());
+		expect(unnamed.snapshot(owner)).toBeTruthy();
+		await mutate(unnamed, owner, {
+			name: "team.create",
+			args: { id: "team-unnamed", key: "ENG", name: "Engineering" },
+		});
 		await expect(createHook(unnamed)).rejects.toThrow("named workspace");
 	});
 

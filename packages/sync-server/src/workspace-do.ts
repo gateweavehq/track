@@ -211,7 +211,12 @@ import {
 	reserveFileStorage,
 	type StorageReservation,
 } from "./storage";
-import { type SecretsKeySettings, type WebhookSealer, webhookSealer } from "./webhook-secrets";
+import {
+	SecretsKeyError,
+	type SecretsKeySettings,
+	type WebhookSealer,
+	webhookSealer,
+} from "./webhook-secrets";
 import {
 	createWebhook,
 	deleteWebhook,
@@ -354,6 +359,7 @@ export class WorkspaceDO extends DurableObject {
 	readonly #db: Db;
 	readonly #env: Cloudflare.Env;
 	#sealer: Promise<WebhookSealer | null> | null = null;
+	#webhookSealerErrorLogged = false;
 	#activeSnapshotCaptures = new Map<
 		symbol,
 		{ memberId: string; capture: ReturnType<typeof readSnapshotResponse> }
@@ -393,9 +399,16 @@ export class WorkspaceDO extends DurableObject {
 				// An object reached only by an id has no name to scope seals to. Webhook operations
 				// refuse it through #webhookSealer; do not break every other use of the object here.
 				if (ctx.id.name) {
-					await maintainWebhookSecrets(this.#db, await this.#webhookSealer(), (fn) =>
-						ctx.storage.transactionSync(fn),
-					);
+					try {
+						await maintainWebhookSecrets(this.#db, await this.#webhookSealer(), (fn) =>
+							ctx.storage.transactionSync(fn),
+						);
+					} catch (error) {
+						if (!(error instanceof SecretsKeyError)) throw error;
+						console.error("webhook secrets: sealing key invalid; webhook operations unavailable", {
+							setting: error.setting,
+						});
+					}
 				}
 				if ((await ctx.storage.getAlarm()) === null) {
 					await ctx.storage.setAlarm(Date.now() + COMPACTION_INTERVAL_MS);
@@ -847,7 +860,13 @@ export class WorkspaceDO extends DurableObject {
 		input: WebhookInput,
 	): Promise<WebhookResult<{ webhook: Webhook; secret: string }>> {
 		const secret = newWebhookSecret();
-		const storedSecret = await this.#storedWebhookSecret(secret);
+		let storedSecret: string;
+		try {
+			storedSecret = await this.#storedWebhookSecret(secret);
+		} catch (error) {
+			if (!(error instanceof SecretsKeyError)) throw error;
+			return { ok: false, reason: "invalid", message: `${error.setting} is invalid` };
+		}
 		return this.#manage(member, () => {
 			saveLink(this.#db, link);
 			const now = Date.now();
@@ -909,7 +928,13 @@ export class WorkspaceDO extends DurableObject {
 
 	async rotateWebhookSecret(member: MemberProfile, id: string): Promise<WebhookResult<string>> {
 		const secret = newWebhookSecret();
-		const storedSecret = await this.#storedWebhookSecret(secret);
+		let storedSecret: string;
+		try {
+			storedSecret = await this.#storedWebhookSecret(secret);
+		} catch (error) {
+			if (!(error instanceof SecretsKeyError)) throw error;
+			return { ok: false, reason: "invalid", message: `${error.setting} is invalid` };
+		}
 		return this.#manage(member, () => {
 			const now = Date.now();
 			rotateSecret(this.#db, shortId.parse(id), now, secret, storedSecret);
@@ -1532,7 +1557,25 @@ export class WorkspaceDO extends DurableObject {
 			),
 		);
 		const transact: Transact = (fn) => this.ctx.storage.transactionSync(fn);
-		const more = await deliverDue(this.#db, transact, await this.#webhookSealer());
+		let sealer: WebhookSealer | null = null;
+		let webhookDeliveryUnavailable = false;
+		try {
+			sealer = await this.#webhookSealer();
+		} catch (error) {
+			webhookDeliveryUnavailable = true;
+			if (!this.#webhookSealerErrorLogged) {
+				this.#webhookSealerErrorLogged = true;
+				console.error("webhook: deliveries left pending; signing secrets unavailable", {
+					reason:
+						error instanceof SecretsKeyError
+							? `${error.setting} is invalid`
+							: error instanceof Error
+								? error.message
+								: "unknown",
+				});
+			}
+		}
+		const more = webhookDeliveryUnavailable ? false : await deliverDue(this.#db, transact, sealer);
 		const digests = this.ctx.storage.transactionSync(() => takeDueDigests(this.#db, Date.now()));
 		await Promise.all(
 			digests.map((digest) =>
@@ -1556,12 +1599,17 @@ export class WorkspaceDO extends DurableObject {
 		const soon = (at: number | null) =>
 			at === null ? Number.POSITIVE_INFINITY : Math.max(at, Date.now() + 60_000);
 		const nextCaptureExpiry = this.#reapSnapshotCaptures(Date.now());
+		const deliveryAt = nextDeliveryAt(this.#db);
+		const nextDelivery =
+			webhookDeliveryUnavailable && deliveryAt !== null
+				? Math.max(deliveryAt, Date.now() + 60_000)
+				: (deliveryAt ?? Number.POSITIVE_INFINITY);
 		const next = more
 			? Date.now()
 			: Math.min(
 					nextCaptureExpiry ?? Number.POSITIVE_INFINITY,
 					this.#compactionDue(),
-					nextDeliveryAt(this.#db) ?? Number.POSITIVE_INFINITY,
+					nextDelivery,
 					nextDigestAt(this.#db) ?? Number.POSITIVE_INFINITY,
 					nextPushAt(this.#db) ?? Number.POSITIVE_INFINITY,
 					soon(nextSignalExpiry(this.#db)),

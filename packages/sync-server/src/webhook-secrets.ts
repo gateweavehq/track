@@ -21,6 +21,15 @@ export interface WebhookSealer {
 	open(sealed: string): Promise<string>;
 }
 
+export class SecretsKeyError extends Error {
+	readonly setting: "SECRETS_KEY" | "SECRETS_KEY_PREVIOUS";
+
+	constructor(setting: "SECRETS_KEY" | "SECRETS_KEY_PREVIOUS", message: string) {
+		super(message);
+		this.setting = setting;
+	}
+}
+
 export const MIN_SECRET_KEY_BYTES = 32;
 const KEY_ID_INFO = new TextEncoder().encode("gateweave-track/webhook-secret-key-id");
 const SALT = new TextEncoder().encode("gateweave-track/webhook-secrets/v1");
@@ -40,10 +49,16 @@ function keyBytes(text: string | undefined, name: string): Uint8Array<ArrayBuffe
 	try {
 		bytes = fromBase64(text);
 	} catch {
-		throw new Error(`${name} must be base64`);
+		throw new SecretsKeyError(
+			name as "SECRETS_KEY" | "SECRETS_KEY_PREVIOUS",
+			`${name} must be base64`,
+		);
 	}
 	if (bytes.length < MIN_SECRET_KEY_BYTES) {
-		throw new Error(`${name} must decode to at least ${MIN_SECRET_KEY_BYTES} bytes`);
+		throw new SecretsKeyError(
+			name as "SECRETS_KEY" | "SECRETS_KEY_PREVIOUS",
+			`${name} must decode to at least ${MIN_SECRET_KEY_BYTES} bytes`,
+		);
 	}
 	return bytes;
 }

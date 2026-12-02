@@ -191,7 +191,7 @@ printf '%s' "$SECRETS_KEY" | pnpm wrangler secret put SECRETS_KEY
 unset SECRETS_KEY
 ```
 
-Workspaces seal plaintext rows and rows of the previous key when they wake. To rotate the key, first put the old value in `SECRETS_KEY_PREVIOUS` and the new value in `SECRETS_KEY`, then wait at least 24 hours so every workspace can wake and seal its rows again. After that, remove `SECRETS_KEY_PREVIOUS` (`pnpm wrangler secret delete SECRETS_KEY_PREVIOUS`). If the key is lost, no stored webhook secret can be opened: rotate every webhook's secret in its workspace settings.
+Workspaces seal plaintext rows and rows of the previous key when they wake. Each `secret put` deploys on its own, so `SECRETS_KEY_PREVIOUS` must already hold the current key before `SECRETS_KEY` changes; otherwise workspaces cannot open rows sealed under it. To rotate the key, first put the old value in `SECRETS_KEY_PREVIOUS` and the new value in `SECRETS_KEY` — or set both in one `pnpm wrangler secret bulk` update — then wait at least 24 hours so every workspace can wake and seal its rows again. After that, remove `SECRETS_KEY_PREVIOUS` (`pnpm wrangler secret delete SECRETS_KEY_PREVIOUS`). If the key is lost, no stored webhook secret can be opened: rotate every webhook's secret in its workspace settings.
 
 Do not roll back to a release from before sealing after rows have been sealed. That release cannot open them, so deliveries fail closed until each affected webhook secret is rotated.
 
