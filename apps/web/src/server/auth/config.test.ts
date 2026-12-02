@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createDb, type Database, schema } from "../db";
-import { createAuth, refuseExternalScopeOutsideResource } from "./config";
+import { createAuth, mcpAccessTokenClaims, refuseExternalScopeOutsideResource } from "./config";
 import { EXTERNAL_MCP_SCOPE } from "./scopes";
 
 // Deleting an account takes its memberships with it by cascade, so no organization hook runs.
@@ -414,6 +414,20 @@ describe("What Better Auth serves", () => {
 });
 
 describe("the external access-token resource fence", () => {
+	it("leaves an operator token without a resource alone", async () => {
+		await expect(
+			mcpAccessTokenClaims({
+				db,
+				externalMcpResource: "https://track.test/mcp/external",
+				user: { id: "missing-user" },
+				client: { clientId: "missing-client" },
+				scopes: ["track"],
+				resources: undefined,
+				referenceId: undefined,
+			}),
+		).resolves.toEqual({});
+	});
+
 	it("refuses the external scope without exactly the external resource", () => {
 		expect(() =>
 			refuseExternalScopeOutsideResource(

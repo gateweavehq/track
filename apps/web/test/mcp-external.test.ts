@@ -692,6 +692,19 @@ describe("the read-only external MCP façade", () => {
 			error: "invalid_target",
 			error_description: "External read access requires the external MCP resource",
 		});
+		const selfHealAttempt = await refreshExternal(clientId, secondRefresh);
+		expect(selfHealAttempt.status).toBe(400);
+		expect(await selfHealAttempt.json()).toMatchObject({
+			error: "invalid_target",
+			error_description: "External read access requires the external MCP resource",
+		});
+		await track.db
+			.prepare("UPDATE oauth_refresh_token SET resources = ? WHERE token = ?")
+			.bind(
+				JSON.stringify([`${origin}/mcp/external`]),
+				createHash("sha256").update(secondRefresh).digest("base64url"),
+			)
+			.run();
 
 		const refreshRows = await track.db
 			.prepare(
@@ -733,6 +746,35 @@ describe("the read-only external MCP façade", () => {
 		expect(missing.status).toBe(400);
 		expect(track.logs.some((log) => log.message.includes("found no refresh grant"))).toBe(true);
 
+		const repeatedAuthorize = new URLSearchParams({
+			response_type: "code",
+			client_id: "missing-client",
+			scope: "track",
+		});
+		repeatedAuthorize.append("resource", `${origin}/mcp/external`);
+		repeatedAuthorize.append("resource", `${origin}/mcp`);
+		const severalAuthorize = await track.fetch(`${origin}/api/auth/oauth2/authorize`, {
+			method: "POST",
+			headers: { "content-type": "application/x-www-form-urlencoded", origin },
+			body: repeatedAuthorize,
+		});
+		expect(severalAuthorize.status).toBe(400);
+		expect(await severalAuthorize.json()).toMatchObject({ error: "invalid_target" });
+
+		const missingCode = await track.fetch(`${origin}/api/auth/oauth2/token`, {
+			method: "POST",
+			headers: { "content-type": "application/x-www-form-urlencoded", origin },
+			body: new URLSearchParams({
+				grant_type: "authorization_code",
+				client_id: "missing-client",
+				code: `missing-${crypto.randomUUID()}`,
+			}),
+		});
+		expect(missingCode.status).toBe(400);
+		expect(track.logs.some((log) => log.message.includes("found no authorization code"))).toBe(
+			true,
+		);
+
 		const code = `code-${crypto.randomUUID()}`;
 		const identifier = createHash("sha256").update(code).digest("base64url");
 		const now = Date.now();
@@ -760,6 +802,70 @@ describe("the read-only external MCP façade", () => {
 		});
 		expect(exchanged.status).toBe(400);
 		expect(await exchanged.json()).toMatchObject({
+			error: "invalid_target",
+			error_description: "External read access requires the external MCP resource",
+		});
+	});
+
+	it("enforces the access-token resource fence through real token issuance", async () => {
+		const looseResource = `${origin}/loose`;
+		const clientId = `machine-${crypto.randomUUID()}`;
+		const secret = `secret-${crypto.randomUUID()}`;
+		const secretHash = createHash("sha256").update(secret).digest("base64url");
+		const now = Date.now();
+		await track.db.batch([
+			track.db
+				.prepare(
+					"INSERT INTO oauth_resource(id,identifier,name,allowed_scopes,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+				)
+				.bind(
+					`resource-${crypto.randomUUID()}`,
+					looseResource,
+					"Loose test resource",
+					null,
+					now,
+					now,
+				),
+			track.db
+				.prepare(
+					`INSERT INTO oauth_client (
+						id, client_id, client_secret, redirect_uris, token_endpoint_auth_method,
+						grant_types, response_types, scopes, client_credentials_scopes, created_at, updated_at
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				)
+				.bind(
+					`oauth-client-${crypto.randomUUID()}`,
+					clientId,
+					secretHash,
+					JSON.stringify([]),
+					"client_secret_post",
+					JSON.stringify(["client_credentials"]),
+					JSON.stringify([]),
+					JSON.stringify(["track:external-read"]),
+					JSON.stringify(["track:external-read"]),
+					now,
+					now,
+				),
+			track.db
+				.prepare(
+					"INSERT INTO oauth_client_resource(id,client_id,resource_id,created_at) VALUES(?,?,?,?)",
+				)
+				.bind(`client-resource-${crypto.randomUUID()}`, clientId, looseResource, now),
+		]);
+
+		const issued = await track.fetch(`${origin}/api/auth/oauth2/token`, {
+			method: "POST",
+			headers: { "content-type": "application/x-www-form-urlencoded", origin },
+			body: new URLSearchParams({
+				grant_type: "client_credentials",
+				client_id: clientId,
+				client_secret: secret,
+				scope: "track:external-read",
+				resource: looseResource,
+			}),
+		});
+		expect(issued.status).toBe(400);
+		expect(await issued.json()).toMatchObject({
 			error: "invalid_target",
 			error_description: "External read access requires the external MCP resource",
 		});

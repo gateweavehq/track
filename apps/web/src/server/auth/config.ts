@@ -197,6 +197,15 @@ async function requestResourceValues(
 	return optionalResourceList(body.resource);
 }
 
+function refuseSeveralResources(resources: readonly string[]) {
+	if (resources.length <= 1) return;
+	throw new APIError("BAD_REQUEST", {
+		error: "invalid_target",
+		error_description: "External access accepts exactly one resource",
+		message: "External access accepts exactly one resource",
+	});
+}
+
 /**
  * Repeats the audience rule before Better Auth consumes or rotates a grant. The access-token
  * claims extension is a second fence, but it never runs for a legacy grant with no audience.
@@ -209,13 +218,7 @@ async function refuseInvalidExternalGrant(
 ) {
 	if (!externalResource || !body) return;
 	const requestResources = (await requestResourceValues(request, body)) ?? [];
-	if (requestResources.length > 1) {
-		throw new APIError("BAD_REQUEST", {
-			error: "invalid_target",
-			error_description: "External access accepts exactly one resource",
-			message: "External access accepts exactly one resource",
-		});
-	}
+	refuseSeveralResources(requestResources);
 	if (body.grant_type === "refresh_token" && typeof body.refresh_token === "string") {
 		const stored = await db
 			.select({
@@ -234,9 +237,7 @@ async function refuseInvalidExternalGrant(
 		const storedScopes = storedScopeList(stored.scopes) ?? [];
 		refuseExternalScopeOutsideResource(
 			body.scope === undefined ? storedScopes : scopeList(body.scope),
-			requestResources.length === 1
-				? requestResources
-				: (storedResourceList(stored.resources) ?? []),
+			storedResourceList(stored.resources) ?? [],
 			externalResource,
 		);
 		if (
@@ -281,12 +282,52 @@ async function refuseInvalidExternalGrant(
 			optionalResourceList(parsed.data.query.resource);
 		refuseExternalScopeOutsideResource(
 			scopeList(parsed.data.query.scope),
-			requestResources.length === 1 ? requestResources : (storedResources ?? []),
+			storedResources ?? [],
 			externalResource,
 		);
 	} catch (error) {
 		if (error instanceof APIError) throw error;
 	}
+}
+
+export async function mcpAccessTokenClaims({
+	db,
+	externalMcpResource,
+	user,
+	client,
+	scopes,
+	resources,
+	referenceId,
+}: {
+	db: Database;
+	externalMcpResource: string | undefined;
+	user: { id: string } | null | undefined;
+	client: { clientId: string };
+	scopes: string[];
+	resources: string[] | undefined;
+	referenceId: string | undefined;
+}): Promise<Record<string, string>> {
+	refuseExternalScopeOutsideResource(scopes, resources ?? [], externalMcpResource);
+	if (!user) return {};
+	// A token for the external façade must rest on its narrower approval. When
+	// it is multi-audience, this can make `/mcp` refuse it too: that fails closed.
+	const external =
+		externalMcpResource !== undefined && resources?.includes(externalMcpResource) === true;
+	const scope = external ? EXTERNAL_MCP_SCOPE : MCP_SCOPE;
+	if (!scopes.includes(scope)) return {};
+	if (external && !referenceId) {
+		throw new APIError("BAD_REQUEST", {
+			message: "External access requires an approved workspace",
+		});
+	}
+	const consentId = await findConsentId(
+		db,
+		user.id,
+		client.clientId,
+		scope,
+		external ? referenceId : undefined,
+	);
+	return consentId ? { consent_id: consentId } : {};
 }
 
 function storedJsonList(
@@ -499,12 +540,13 @@ export function createAuth(config: AuthConfig) {
 						| undefined;
 					if (input) {
 						const scopes = scopeList(input.scope);
+						const resources =
+							ctx.method === "POST"
+								? ((await requestResourceValues(ctx.request, input)) ?? [])
+								: resourceList(input.resource);
+						refuseSeveralResources(resources);
 						refuseMixedExternalScopes(scopes);
-						refuseExternalScopeOutsideResource(
-							scopes,
-							resourceList(input.resource),
-							config.externalMcpResource,
-						);
+						refuseExternalScopeOutsideResource(scopes, resources, config.externalMcpResource);
 						if (input.scope === undefined) {
 							const defaultScopes = await operatorDefaultScopes(config.db, input.client_id);
 							const withDefaultScope = { ...input, scope: defaultScopes.join(" ") };
@@ -825,34 +867,16 @@ export function createAuth(config: AuthConfig) {
 								{ clientDiscovery: trackClientDiscovery(config.mcpClientMetadata) },
 								{
 									claims: {
-										accessToken: async ({ user, client, scopes, resources, referenceId }) => {
-											if (!user) return {};
-											refuseExternalScopeOutsideResource(
+										accessToken: async ({ user, client, scopes, resources, referenceId }) =>
+											mcpAccessTokenClaims({
+												db: config.db,
+												externalMcpResource: config.externalMcpResource,
+												user,
+												client,
 												scopes,
-												resources ?? [],
-												config.externalMcpResource,
-											);
-											// A token for the external façade must rest on its narrower approval. When
-											// it is multi-audience, this can make `/mcp` refuse it too: that fails closed.
-											const external =
-												config.externalMcpResource !== undefined &&
-												resources?.includes(config.externalMcpResource) === true;
-											const scope = external ? EXTERNAL_MCP_SCOPE : MCP_SCOPE;
-											if (!scopes.includes(scope)) return {};
-											if (external && !referenceId) {
-												throw new APIError("BAD_REQUEST", {
-													message: "External access requires an approved workspace",
-												});
-											}
-											const consentId = await findConsentId(
-												config.db,
-												user.id,
-												client.clientId,
-												scope,
-												external ? referenceId : undefined,
-											);
-											return consentId ? { consent_id: consentId } : {};
-										},
+												resources,
+												referenceId,
+											}),
 									},
 								},
 							],

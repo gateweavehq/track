@@ -1,7 +1,69 @@
 // Revokes external MCP refresh grants stored without their exact resource. Dry-run by default:
-//   node scripts/external-grant-cleanup.mjs --database DB --resource https://track.example.com/mcp/external
-// Add --execute only after the dry run has been reviewed. Never runs anywhere unless those flags name it.
+//   node scripts/external-grant-cleanup.mjs --database gateweave-track-staging-eu --env staging
+// Add --execute --confirm staging only after the dry run has been reviewed. Never runs anywhere
+// unless those flags name it.
 import { spawnSync } from "node:child_process";
+import { parseArgs } from "node:util";
+
+export const CLEANUP_ENVIRONMENTS = {
+	staging: {
+		database: "gateweave-track-staging-eu",
+		resource: "https://track-staging.gateweave.com/mcp/external",
+	},
+	cloud: {
+		database: "gateweave-track-eu",
+		resource: "https://track.gateweave.com/mcp/external",
+	},
+};
+
+function textOption(values, name) {
+	const value = values[name];
+	if (typeof value !== "string" || value.length === 0 || value.startsWith("--")) {
+		throw new Error(`--${name} needs a value`);
+	}
+	return value;
+}
+
+export function parseCleanupArgs(argv) {
+	for (const name of ["database", "env", "resource", "confirm"]) {
+		const flag = `--${name}`;
+		if (argv.filter((arg) => arg === flag || arg.startsWith(`${flag}=`)).length > 1) {
+			throw new Error(`${flag} may only be given once`);
+		}
+	}
+	const { values } = parseArgs({
+		args: argv,
+		strict: true,
+		allowPositionals: false,
+		options: {
+			database: { type: "string" },
+			env: { type: "string" },
+			resource: { type: "string" },
+			confirm: { type: "string" },
+			execute: { type: "boolean", default: false },
+		},
+	});
+	const database = textOption(values, "database");
+	const environment = textOption(values, "env");
+	const deployment = CLEANUP_ENVIRONMENTS[environment];
+	if (!deployment) throw new Error("--env must be staging or cloud");
+	if (database !== deployment.database) {
+		throw new Error(`--database must be ${deployment.database} for ${environment}`);
+	}
+	const resource =
+		values.resource === undefined ? deployment.resource : textOption(values, "resource");
+	if (resource !== deployment.resource) {
+		throw new Error(`--resource must be ${deployment.resource} for ${environment}`);
+	}
+	if (!resource.startsWith("https://") || !resource.endsWith("/mcp/external")) {
+		throw new Error("--resource must be an https URL ending in /mcp/external");
+	}
+	const execute = values.execute === true;
+	if (execute && values.confirm !== environment) {
+		throw new Error(`--execute needs --confirm ${environment}`);
+	}
+	return { database, environment, resource, execute };
+}
 
 export function jsonStrings(value) {
 	let current = value;
@@ -25,10 +87,14 @@ function scopeStrings(value) {
 		.filter(Boolean);
 }
 
+function externalRow(row) {
+	return scopeStrings(row.scopes).includes("track:external-read");
+}
+
 export function resourcelessExternalRows(rows, externalResource) {
 	return rows.filter(
 		(row) =>
-			scopeStrings(row.scopes).includes("track:external-read") &&
+			externalRow(row) &&
 			!(
 				jsonStrings(row.resources).length === 1 &&
 				jsonStrings(row.resources)[0] === externalResource
@@ -41,6 +107,7 @@ export function cleanupPlan(rows, externalResource, execute = false) {
 	return {
 		execute,
 		count: stale.length,
+		kept: rows.filter(externalRow).length - stale.length,
 		ids: stale.map((row) => row.id),
 		statements: execute ? revokeStatements(stale) : [],
 	};
@@ -61,42 +128,57 @@ export function revokeStatements(rows) {
 }
 
 function wrangler(args) {
-	const result = spawnSync("pnpm", ["wrangler", ...args], { encoding: "utf8" });
+	const command = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+	const result = spawnSync(command, ["wrangler", ...args], { encoding: "utf8" });
 	if (result.status !== 0) throw new Error(result.stderr || result.stdout);
 	return result.stdout;
 }
 
-async function main() {
-	const args = process.argv.slice(2);
-	const value = (name) => args[args.indexOf(name) + 1];
-	const database = value("--database");
-	const resource = value("--resource");
-	const environment = value("--env");
-	const execute = args.includes("--execute");
-	if (!database || !resource)
-		throw new Error("Usage: --database <d1> --resource <external-url> [--env <name>] [--execute]");
-	const envArgs = environment ? ["--env", environment] : [];
+function readRows(options) {
 	const out = wrangler([
 		"d1",
 		"execute",
-		database,
+		options.database,
 		"--remote",
 		"--yes",
 		"--json",
-		...envArgs,
+		"--env",
+		options.environment,
 		"--command",
 		"SELECT id, scopes, resources FROM oauth_refresh_token",
 	]);
-	const parsed = JSON.parse(out);
-	const rows = parsed.flatMap((part) => part.results ?? []);
-	const plan = cleanupPlan(rows, resource, execute);
-	console.log(
-		`${execute ? "revoking" : "dry run: would revoke"} ${plan.count} resource-less external grant(s)`,
+	return JSON.parse(out).flatMap((part) => part.results ?? []);
+}
+
+function writeStatement(statement, options) {
+	wrangler([
+		"d1",
+		"execute",
+		options.database,
+		"--remote",
+		"--yes",
+		"--env",
+		options.environment,
+		"--command",
+		statement,
+	]);
+}
+
+export async function main(
+	argv = process.argv.slice(2),
+	io = { readRows, writeStatement, log: console.log },
+) {
+	const options = parseCleanupArgs(argv);
+	const rows = await io.readRows(options);
+	const plan = cleanupPlan(rows, options.resource, options.execute);
+	io.log(
+		`${options.execute ? "revoking" : "dry run: would revoke"} ${plan.count} resource-less external grant(s); keeping ${plan.kept} external grant(s) with the exact resource`,
 	);
-	if (plan.ids.length > 0) console.log(`grant ids: ${plan.ids.join(", ")}`);
+	if (plan.ids.length > 0) io.log(`grant ids: ${plan.ids.join(", ")}`);
 	for (const statement of plan.statements) {
-		wrangler(["d1", "execute", database, "--remote", "--yes", ...envArgs, "--command", statement]);
+		await io.writeStatement(statement, options);
 	}
+	return plan;
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replaceAll("\\", "/"))) {

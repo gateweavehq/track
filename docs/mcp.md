@@ -122,7 +122,10 @@ The external contract is deliberately small:
 
 Do not point clients at `/mcp/external` in production yet. The first rollout proof is the
 staging compatibility matrix: fresh connect, reconnect, refresh, revoke and rollback
-for each intended client.
+for each intended client. The production order is deliberate: deploy the hardened issuer with
+`EXTERNAL_MCP` still off, review the external-grant cleanup dry run and execute it for that
+environment, then turn `EXTERNAL_MCP` on and deploy the façade. Legacy grants that have already
+refreshed with the exact external resource are valid and are left alone by the cleanup script.
 
 ## Tools
 
