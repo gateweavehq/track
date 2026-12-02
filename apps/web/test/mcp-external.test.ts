@@ -197,6 +197,8 @@ describe("the read-only external MCP façade", () => {
 			resource: `${origin}/mcp/external`,
 			authorization_servers: [`${origin}/api/auth`],
 			scopes_supported: ["track:external-read"],
+			dpop_signing_alg_values_supported: ["EdDSA", "ES256", "ES512", "PS256", "RS256"],
+			dpop_bound_access_tokens_required: false,
 		});
 		const operatorMetadata = await track.fetch(
 			`${origin}/.well-known/oauth-protected-resource/mcp`,
@@ -520,34 +522,17 @@ describe("the read-only external MCP façade", () => {
 		const owner = await signUp("Rhea Rate", "rhea.rate@example.com");
 		const limited = await workspace(owner, "Rate Limited", "rate-limited");
 		const { client, provider } = await connectExternal(owner, limited.id);
-		let last: unknown;
-		for (let n = 0; n < 30; n++) {
-			last = await client.callTool({
+		for (let n = 0; n < 25; n++) {
+			const listed = await client.callTool({
 				name: "search_issues",
 				arguments: { workspace: "rate-limited", limit: 1 },
 			});
+			expect((listed as { isError?: unknown }).isError).not.toBe(true);
 		}
-		expect((last as { isError?: unknown }).isError).not.toBe(true);
-		const over = await client.callTool({
-			name: "search_issues",
-			arguments: { workspace: "rate-limited", limit: 1 },
-		});
-		expect(over.isError).toBe(true);
-		expect(JSON.stringify(over.content)).toContain("Rate limit exceeded");
-		const repeated = await client.callTool({
-			name: "search_issues",
-			arguments: { workspace: "rate-limited", limit: 1 },
-		});
-		expect(repeated.isError).toBe(true);
-		const refused = await track.db
-			.prepare(
-				"SELECT count(*) AS n FROM external_mcp_audit WHERE client_id = ? AND tool = 'search_issues' AND outcome = 'refused'",
-			)
-			.bind(provider.client?.client_id ?? "")
-			.first<{ n: number }>();
-		expect(refused?.n).toBe(1);
 
-		const hidden = Array.from({ length: 12 }, (_, n) => ({
+		// Hidden calls consume quota like visible ones: 25 accepted plus 10 hidden pass the
+		// 30-a-minute workspace quota, so the next visible call only fails when they count.
+		const hidden = Array.from({ length: 10 }, (_, n) => ({
 			jsonrpc: "2.0",
 			id: n + 100,
 			method: "tools/call",
@@ -570,6 +555,61 @@ describe("the read-only external MCP façade", () => {
 			.bind(provider.client?.client_id ?? "")
 			.first<{ n: number }>();
 		expect(hiddenRows?.n).toBe(1);
+
+		const over = await client.callTool({
+			name: "search_issues",
+			arguments: { workspace: "rate-limited", limit: 1 },
+		});
+		expect(over.isError).toBe(true);
+		expect(JSON.stringify(over.content)).toContain("Rate limit exceeded");
+		const repeated = await client.callTool({
+			name: "search_issues",
+			arguments: { workspace: "rate-limited", limit: 1 },
+		});
+		expect(repeated.isError).toBe(true);
+		const refused = await track.db
+			.prepare(
+				"SELECT count(*) AS n FROM external_mcp_audit WHERE client_id = ? AND tool = 'search_issues' AND outcome = 'refused'",
+			)
+			.bind(provider.client?.client_id ?? "")
+			.first<{ n: number }>();
+		expect(refused?.n).toBe(1);
+
+		// A cross-workspace refusal is a different kind, so it is audited even though this
+		// caller's rate-limit and hidden-tool refusal audits for the minute are already used.
+		await workspace(owner, "Rate Other", "rate-other");
+		const firstProbe = await client.callTool({
+			name: "search_issues",
+			arguments: { workspace: "rate-other", limit: 1 },
+		});
+		expect(firstProbe.isError).toBe(true);
+		const workspaceRows = async (clientId: string) =>
+			track.db
+				.prepare(
+					"SELECT count(*) AS n FROM external_mcp_audit WHERE client_id = ? AND outcome = 'refused' AND workspace_slug = 'rate-other'",
+				)
+				.bind(clientId)
+				.first<{ n: number }>();
+		expect((await workspaceRows(provider.client?.client_id ?? ""))?.n).toBe(1);
+
+		// A second probe by the same caller in the same minute leaves no second row.
+		const secondProbe = await client.callTool({
+			name: "search_issues",
+			arguments: { workspace: "rate-other", limit: 1 },
+		});
+		expect(secondProbe.isError).toBe(true);
+		expect((await workspaceRows(provider.client?.client_id ?? ""))?.n).toBe(1);
+
+		// A second client approved for the same workspace still gets its own refusal row.
+		const second = await connectExternal(owner, limited.id);
+		expect(second.provider.client?.client_id).not.toBe(provider.client?.client_id);
+		const otherProbe = await second.client.callTool({
+			name: "search_issues",
+			arguments: { workspace: "rate-other", limit: 1 },
+		});
+		expect(otherProbe.isError).toBe(true);
+		expect((await workspaceRows(second.provider.client?.client_id ?? ""))?.n).toBe(1);
+		await second.client.close();
 		await client.close();
 	});
 });
