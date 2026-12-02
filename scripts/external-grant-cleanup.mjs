@@ -3,6 +3,8 @@
 // Add --execute --confirm staging only after the dry run has been reviewed. Never runs anywhere
 // unless those flags name it.
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 
 export const CLEANUP_ENVIRONMENTS = {
@@ -127,10 +129,18 @@ export function revokeStatements(rows) {
 	});
 }
 
-function wrangler(args) {
-	const command = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-	const result = spawnSync(command, ["wrangler", ...args], { encoding: "utf8" });
-	if (result.status !== 0) throw new Error(result.stderr || result.stdout);
+const requireFromWeb = createRequire(new URL("../apps/web/package.json", import.meta.url));
+const wranglerEntry = join(
+	dirname(requireFromWeb.resolve("wrangler/package.json")),
+	"bin",
+	"wrangler.js",
+);
+
+export function wrangler(args, spawn = spawnSync) {
+	const result = spawn(process.execPath, [wranglerEntry, ...args], { encoding: "utf8" });
+	if (result.status !== 0) {
+		throw new Error(result.stderr || result.stdout || result.error?.message || "wrangler failed");
+	}
 	return result.stdout;
 }
 

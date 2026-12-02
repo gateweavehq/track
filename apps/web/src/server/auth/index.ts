@@ -163,8 +163,8 @@ async function checkedAuthorizeBody(request: Request): Promise<Request | Respons
 	return Response.json(
 		{
 			error: "invalid_target",
-			error_description: "External access accepts exactly one resource",
-			message: "External access accepts exactly one resource",
+			error_description: "OAuth requests accept exactly one resource",
+			message: "OAuth requests accept exactly one resource",
 		},
 		{ status: 400 },
 	);

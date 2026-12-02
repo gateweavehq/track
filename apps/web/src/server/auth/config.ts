@@ -201,8 +201,8 @@ function refuseSeveralResources(resources: readonly string[]) {
 	if (resources.length <= 1) return;
 	throw new APIError("BAD_REQUEST", {
 		error: "invalid_target",
-		error_description: "External access accepts exactly one resource",
-		message: "External access accepts exactly one resource",
+		error_description: "OAuth requests accept exactly one resource",
+		message: "OAuth requests accept exactly one resource",
 	});
 }
 

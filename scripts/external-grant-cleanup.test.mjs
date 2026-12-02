@@ -8,6 +8,7 @@ import {
 	parseCleanupArgs,
 	resourcelessExternalRows,
 	revokeStatements,
+	wrangler,
 } from "./external-grant-cleanup.mjs";
 
 const staging = CLEANUP_ENVIRONMENTS.staging;
@@ -130,6 +131,14 @@ test("external grant cleanup requires the matching confirmation before executing
 	});
 	assert.equal(plan.execute, true);
 	assert.equal(writes.length, 2);
+});
+
+test("external grant cleanup reports a spawn failure with a non-empty message", () => {
+	assert.throws(
+		() => wrangler([], () => ({ status: null, error: new Error("spawn unavailable") })),
+		/spawn unavailable/,
+	);
+	assert.throws(() => wrangler([], () => ({ status: 1 })), /wrangler failed/);
 });
 
 test("external grant cleanup dry-run plan has no statements", () => {

@@ -760,6 +760,17 @@ describe("the read-only external MCP façade", () => {
 		});
 		expect(severalAuthorize.status).toBe(400);
 		expect(await severalAuthorize.json()).toMatchObject({ error: "invalid_target" });
+		const repeatedGet = new URL(`${origin}/api/auth/oauth2/authorize`);
+		repeatedGet.search = new URLSearchParams({
+			response_type: "code",
+			client_id: "missing-client",
+			scope: "track",
+		}).toString();
+		repeatedGet.searchParams.append("resource", `${origin}/mcp/external`);
+		repeatedGet.searchParams.append("resource", `${origin}/mcp`);
+		const severalGet = await track.fetch(repeatedGet, { headers: { origin } });
+		expect(severalGet.status).toBe(400);
+		expect(await severalGet.json()).toMatchObject({ error: "invalid_target" });
 
 		const missingCode = await track.fetch(`${origin}/api/auth/oauth2/token`, {
 			method: "POST",
