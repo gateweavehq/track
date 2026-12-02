@@ -14,6 +14,7 @@ test("the deploy preflight sees the selected environment's vars", () => {
 	assert.doesNotThrow(() => assertNoConfiguredTestKeys({ ...staging.vars }));
 
 	const cloud = readDeployConfig(root, "cloud");
+	assert.equal(cloud.vars.GATEWEAVE_ENVIRONMENT, "cloud");
 	assert.throws(() =>
 		assertNoConfiguredTestKeys({
 			...cloud.vars,

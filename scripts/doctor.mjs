@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
+import { parseEnv } from "node:util";
 
 const root = join(import.meta.dirname, "..");
 const web = join(root, "apps", "web");
@@ -64,8 +65,12 @@ if (existsSync(join(root, "node_modules", ".pnpm"))) pass("Dependencies installe
 else fail("Dependencies are not installed", "Run: pnpm install");
 
 const devVars = join(root, ".dev.vars");
-const hasSecret =
-	existsSync(devVars) && /^BETTER_AUTH_SECRET=\S+/m.test(readFileSync(devVars, "utf8"));
+const devValues = existsSync(devVars) ? parseEnv(readFileSync(devVars, "utf8")) : {};
+const devValue = (name) => {
+	const value = devValues[name];
+	return value?.trim() ? value : undefined;
+};
+const hasSecret = Boolean(devValue("BETTER_AUTH_SECRET"));
 if (hasSecret) pass(".dev.vars has BETTER_AUTH_SECRET");
 else if (existsSync(join(web, ".dev.vars"))) {
 	fail(
@@ -74,8 +79,6 @@ else if (existsSync(join(web, ".dev.vars"))) {
 	);
 } else fail(".dev.vars is missing or has no BETTER_AUTH_SECRET", "Run: pnpm dev:setup");
 
-const devVarsText = existsSync(devVars) ? readFileSync(devVars, "utf8") : "";
-const devValue = (name) => new RegExp(`^${name}\\s*=\\s*(\\S+)`, "m").exec(devVarsText)?.[1];
 const turnstileSite = devValue("TURNSTILE_SITE_KEY");
 const turnstileSecret = devValue("TURNSTILE_SECRET_KEY");
 const passPair =
