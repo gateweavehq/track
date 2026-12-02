@@ -168,32 +168,41 @@ test("an admin turns the team's request form on, shares its link, and turns it o
 });
 
 test("a visitor files a request through the public form's real always-pass widget", async ({
-	page,
+	page: visitor,
+	browser,
+	baseURL,
 }) => {
-	const { slug } = await startWorkspace(page);
-	await page.goto(`/${slug}/team/ENG/intake`);
-	await page.getByRole("button", { name: "Form and email" }).click();
-	const dialog = page.getByRole("dialog", { name: "Intake for Engineering" });
-	const form = dialog.getByRole("region", { name: "Request form" });
-	await form.getByRole("button", { name: "Turn on" }).click();
-	const input = form.getByLabel("Form link");
-	await expect(input).toHaveValue(/\/request\/[\w-]+\/[0-9a-f]{32}$/);
-	const link = await input.inputValue();
-	await expect
-		.poll(async () => (await page.request.get(link)).status(), { timeout: 5_000 })
-		.toBe(200);
+	// The default context keeps the fixture's CSP checks on the public page.
+	const ownerContext = await newBrowserContext(browser, { baseURL });
+	try {
+		const owner = await ownerContext.newPage();
+		const { slug } = await startWorkspace(owner);
+		await owner.goto(`/${slug}/team/ENG/intake`);
+		await owner.getByRole("button", { name: "Form and email" }).click();
+		const dialog = owner.getByRole("dialog", { name: "Intake for Engineering" });
+		const form = dialog.getByRole("region", { name: "Request form" });
+		await form.getByRole("button", { name: "Turn on" }).click();
+		const input = form.getByLabel("Form link");
+		await expect(input).toHaveValue(/\/request\/[\w-]+\/[0-9a-f]{32}$/);
+		const link = await input.inputValue();
+		await expect
+			.poll(async () => (await owner.request.get(link)).status(), { timeout: 5_000 })
+			.toBe(200);
 
-	await page.goto(link);
-	await expect(page.getByRole("heading", { name: "Request for Engineering" })).toBeVisible();
-	const token = page.locator('input[name="cf-turnstile-response"]');
-	await expect(token).toHaveValue(/.+/, { timeout: 15_000 });
+		expect(await visitor.context().cookies()).toEqual([]);
+		await visitor.goto(link);
+		await expect(visitor.getByRole("heading", { name: "Request for Engineering" })).toBeVisible();
+		const token = visitor.locator('input[name="cf-turnstile-response"]');
+		await expect(token).toHaveValue(/.+/, { timeout: 15_000 });
 
-	const title = unique("Sent through the public form");
-	await page.getByLabel("Title").fill(title);
-	await page.getByLabel(/Description/).fill("Filed by the browser test.");
-	await page.getByRole("button", { name: "Send request" }).click();
-	await expect(page.getByRole("heading", { name: "Request sent" })).toBeVisible();
+		await visitor.getByLabel("Title").fill(unique("Sent through the public form"));
+		await visitor.getByLabel(/Description/).fill("Filed by the browser test.");
+		await visitor.getByRole("button", { name: "Send request" }).click();
+		await expect(visitor.getByRole("heading", { name: "Request sent" })).toBeVisible();
 
-	await page.goto(`/${slug}/team/ENG`);
-	await expect(page.getByRole("link", { name: "Engineering intake, 1 request" })).toBeVisible();
+		await owner.goto(`/${slug}/team/ENG`);
+		await expect(owner.getByRole("link", { name: "Engineering intake, 1 request" })).toBeVisible();
+	} finally {
+		await ownerContext.close();
+	}
 });

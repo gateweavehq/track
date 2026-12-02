@@ -1,6 +1,6 @@
 import type { BrowserContext, Page } from "@playwright/test";
 import { expect, newBrowserContext, test } from "./fixtures";
-import { newPerson, signUp, unique, waitForHydration } from "./helpers";
+import { newPerson, signUp, startWorkspace, syncBadge, unique, waitForHydration } from "./helpers";
 
 // Signing in through an OpenID Connect provider, in a browser: the button, the trip to the provider
 // (`e2e/provider.mjs`) and back, and what the page says when that fails. The Worker tests hold what
@@ -65,6 +65,58 @@ test("signing in through the provider ends up where they were going", async ({ p
 	await pressButton(page, "/login?redirect=%2Finvite%2Fnone-such");
 
 	await expect(page).toHaveURL(/\/invite\/none-such$/);
+});
+
+test("an invited person signs in through the provider and joins the workspace", async ({
+	page,
+	context,
+	browser,
+	baseURL,
+}) => {
+	const person = someone();
+	await providerKnows(context, person);
+	const ownerContext = await newBrowserContext(browser, { baseURL });
+	try {
+		const owner = await ownerContext.newPage();
+		const workspace = await startWorkspace(owner);
+		await owner.goto(`/${workspace.slug}/settings/members`);
+		await owner.getByLabel("Email address").fill(person.email);
+		await owner.getByRole("button", { name: "Create invite link" }).click();
+		const link = await owner.getByLabel("Invite link").inputValue();
+		expect(link).toContain("/invite#");
+		const invitationId = decodeURIComponent(new URL(link).hash.slice(1));
+		const requestUrls: string[] = [];
+		context.on("request", (request) => requestUrls.push(request.url()));
+
+		await page.goto(link);
+		await waitForHydration(page);
+		await expect(page.getByRole("heading", { name: `Join ${workspace.name}` })).toBeVisible();
+		await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
+		expect(new URL(page.url()).hash).toBe("");
+		expect(requestUrls.some((url) => url.includes(invitationId))).toBe(false);
+		expect(
+			await page.evaluate(() => localStorage.getItem("gateweave.track.pendingInvitation")),
+		).toContain(invitationId);
+
+		await page.getByRole("link", { name: "Sign in" }).click();
+		await waitForHydration(page);
+		const callback = page.waitForRequest(/\/api\/auth\/callback\/oidc\?/);
+		await page.getByRole("button", { name: BUTTON }).click();
+		expect(new URL((await callback).url()).origin).toBe(new URL(link).origin);
+
+		await expect(page).toHaveURL(/\/invite\?flow=[^#]+$/);
+		await expect(page.getByRole("button", { name: `Join ${workspace.name}` })).toBeEnabled();
+		expect(new URL(page.url()).hash).toBe("");
+		await page.getByRole("button", { name: `Join ${workspace.name}` }).click();
+		await expect(page).toHaveURL(new RegExp(`/${workspace.slug}(/team/ENG)?$`));
+		await expect(syncBadge(page)).toHaveText("Live");
+		expect(
+			await page.evaluate(() => localStorage.getItem("gateweave.track.pendingInvitation")),
+		).toBeNull();
+		expect(requestUrls.some((url) => url.includes(invitationId))).toBe(false);
+	} finally {
+		await ownerContext.close();
+	}
 });
 
 test("someone whose address has an account is told why, and can still use their password", async ({

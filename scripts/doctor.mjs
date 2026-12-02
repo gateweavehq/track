@@ -63,48 +63,54 @@ console.log("\nProject");
 if (existsSync(join(root, "node_modules", ".pnpm"))) pass("Dependencies installed");
 else fail("Dependencies are not installed", "Run: pnpm install");
 
-const devVars = join(root, ".dev.vars");
-const hasSecret =
-	existsSync(devVars) && /^BETTER_AUTH_SECRET=\S+/m.test(readFileSync(devVars, "utf8"));
-if (hasSecret) pass(".dev.vars has BETTER_AUTH_SECRET");
-else if (existsSync(join(web, ".dev.vars"))) {
-	fail(
-		".dev.vars is still in apps/web; it now lives at the repository root",
-		"Run: pnpm dev:setup",
-	);
-} else fail(".dev.vars is missing or has no BETTER_AUTH_SECRET", "Run: pnpm dev:setup");
+// Some older Node versions lack parseEnv, but doctor still needs to report the upgrade advice.
+if (nodeMajor >= 22) {
+	const { parseEnv } = await import("node:util");
+	const devVars = join(root, ".dev.vars");
+	const devValues = existsSync(devVars) ? parseEnv(readFileSync(devVars, "utf8")) : {};
+	const devValue = (name) => {
+		const value = devValues[name];
+		return value?.trim() ? value : undefined;
+	};
+	const hasSecret = Boolean(devValue("BETTER_AUTH_SECRET"));
+	if (hasSecret) pass(".dev.vars has BETTER_AUTH_SECRET");
+	else if (existsSync(join(web, ".dev.vars"))) {
+		fail(
+			".dev.vars is still in apps/web; it now lives at the repository root",
+			"Run: pnpm dev:setup",
+		);
+	} else fail(".dev.vars is missing or has no BETTER_AUTH_SECRET", "Run: pnpm dev:setup");
 
-const devVarsText = existsSync(devVars) ? readFileSync(devVars, "utf8") : "";
-const devValue = (name) => new RegExp(`^${name}\\s*=\\s*(\\S+)`, "m").exec(devVarsText)?.[1];
-const turnstileSite = devValue("TURNSTILE_SITE_KEY");
-const turnstileSecret = devValue("TURNSTILE_SECRET_KEY");
-const passPair =
-	turnstileSite === turnstileTestKeys.alwaysPass.siteKey &&
-	turnstileSecret === turnstileTestKeys.alwaysPass.secretKey;
-const failureTestKey = [
-	turnstileTestKeys.alwaysFail.siteKey,
-	turnstileTestKeys.alwaysFail.secretKey,
-	turnstileTestKeys.timeoutOrDuplicate.secretKey,
-].some((key) => turnstileSite === key || turnstileSecret === key);
-if (passPair) {
-	pass("Turnstile uses Cloudflare's always-pass test pair locally");
-} else if (failureTestKey) {
-	warn(
-		"Turnstile uses a published failing test key locally",
-		"Use the always-pass pair from .dev.vars.example locally; production must use real keys, never test keys.",
-	);
-} else if (turnstileSite && turnstileSecret) {
-	warn(
-		"Turnstile uses real-looking keys in local development",
-		"Use Cloudflare's always-pass test pair locally and keep real keys for production; do not turn the check off.",
-	);
-} else if (turnstileSite || turnstileSecret) {
-	warn(
-		"Only one Turnstile key is set",
-		"Set the always-pass pair from .dev.vars.example together, or comment both out.",
-	);
-} else {
-	pass("Turnstile forms are off locally");
+	const turnstileSite = devValue("TURNSTILE_SITE_KEY");
+	const turnstileSecret = devValue("TURNSTILE_SECRET_KEY");
+	const passPair =
+		turnstileSite === turnstileTestKeys.alwaysPass.siteKey &&
+		turnstileSecret === turnstileTestKeys.alwaysPass.secretKey;
+	const failureTestKey = [
+		turnstileTestKeys.alwaysFail.siteKey,
+		turnstileTestKeys.alwaysFail.secretKey,
+		turnstileTestKeys.timeoutOrDuplicate.secretKey,
+	].some((key) => turnstileSite === key || turnstileSecret === key);
+	if (passPair) {
+		pass("Turnstile uses Cloudflare's always-pass test pair locally");
+	} else if (failureTestKey) {
+		warn(
+			"Turnstile uses a published failing test key locally",
+			"Use the always-pass pair from .dev.vars.example locally; production must use real keys, never test keys.",
+		);
+	} else if (turnstileSite && turnstileSecret) {
+		warn(
+			"Turnstile uses real-looking keys in local development",
+			"Use Cloudflare's always-pass test pair locally and keep real keys for production; do not turn the check off.",
+		);
+	} else if (turnstileSite || turnstileSecret) {
+		warn(
+			"Only one Turnstile key is set",
+			"Set the always-pass pair from .dev.vars.example together, or comment both out.",
+		);
+	} else {
+		pass("Turnstile forms are off locally");
+	}
 }
 
 const d1 = join(web, ".wrangler", "state", "v3", "d1");

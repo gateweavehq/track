@@ -1,5 +1,7 @@
+import { join } from "node:path";
 import type { Snapshot } from "@gateweave/track-protocol";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { unstable_readConfig } from "wrangler";
 import turnstileTestKeys from "../src/lib/turnstile-test-keys.json";
 import { solveTurnstileOn, startTrack, TURNSTILE_PASS, TURNSTILE_SITE_KEY } from "./track-worker";
 
@@ -7,6 +9,12 @@ import { solveTurnstileOn, startTrack, TURNSTILE_PASS, TURNSTILE_SITE_KEY } from
 // session, that files requests into the team's intake once Turnstile has passed the person.
 
 const origin = "https://track.test";
+const cloudEnvironment = unstable_readConfig(
+	{ config: join(import.meta.dirname, "../../../wrangler.jsonc"), env: "cloud" },
+	{ hideWarnings: true },
+).vars.GATEWEAVE_ENVIRONMENT;
+if (cloudEnvironment !== "cloud") throw new Error("The cloud fixture needs production mode");
+const cloudMode = { GATEWEAVE_ENVIRONMENT: cloudEnvironment };
 
 let track: Awaited<ReturnType<typeof startTrack>>;
 let workspaceId: string;
@@ -197,6 +205,48 @@ describe("request form", () => {
 		expect((await snapshot()).issues.some((issue) => issue.title === "From elsewhere")).toBe(false);
 	});
 
+	it("keeps hostname checking with a synthetic real key and the obsolete test-mode flag", async () => {
+		const production = await setUpTrack({
+			...cloudMode,
+			TURNSTILE_TEST_MODE: "1",
+			TURNSTILE_SITE_KEY: "fake-non-test-site-key",
+			TURNSTILE_SECRET_KEY: "turnstile-test-secret",
+		});
+		try {
+			const key = await turnOnFor(production.instance, production.workspace, production.owner);
+			solveTurnstileOn("track.test");
+			const accepted = await submitTo(production.instance, production.workspace, key, {
+				title: "Correct hostname",
+				"cf-turnstile-response": TURNSTILE_PASS,
+			});
+			expect(accepted.status).toBe(201);
+			await accepted.text();
+
+			solveTurnstileOn("elsewhere.test");
+			try {
+				const response = await submitTo(production.instance, production.workspace, key, {
+					title: "Wrong host despite old flag",
+					"cf-turnstile-response": TURNSTILE_PASS,
+				});
+				expect(response.status).toBe(403);
+				await response.text();
+			} finally {
+				solveTurnstileOn("track.test");
+			}
+			const snapshot = await production.instance.rpc<Snapshot>(
+				production.workspace,
+				"snapshot",
+				production.owner,
+			);
+			expect(snapshot.issues.some((issue) => issue.title === "Correct hostname")).toBe(true);
+			expect(snapshot.issues.some((issue) => issue.title === "Wrong host despite old flag")).toBe(
+				false,
+			);
+		} finally {
+			await production.instance.dispose();
+		}
+	});
+
 	it("accepts the always-pass test pair locally without weakening real-key host checks", async () => {
 		const local = await setUpTrack({
 			TURNSTILE_SITE_KEY: turnstileTestKeys.alwaysPass.siteKey,
@@ -307,7 +357,7 @@ describe("request form", () => {
 		],
 	])("refuses to answer in production on published Turnstile %s test key", async (_name, vars) => {
 		const production = await startTrack(origin, {
-			vars: { GATEWEAVE_ENVIRONMENT: "cloud", ...vars },
+			vars: { ...cloudMode, ...vars },
 		});
 		try {
 			const response = await production.fetch(`${origin}/login`);
@@ -321,7 +371,7 @@ describe("request form", () => {
 	it("still answers in production with correctly configured real keys", async () => {
 		const production = await startTrack(origin, {
 			vars: {
-				GATEWEAVE_ENVIRONMENT: "cloud",
+				...cloudMode,
 				TURNSTILE_SITE_KEY: "real-production-site-key",
 				TURNSTILE_SECRET_KEY: "turnstile-test-secret",
 			},
