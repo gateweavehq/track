@@ -207,6 +207,7 @@ describe("email verification", () => {
 		const email = await emailTo("ravi@example.com", "Verify your email for Gateweave Track");
 		const link = /https:\/\/track\.test\/api\/auth\/verify-email\?\S+/.exec(email.text)?.[0];
 		if (!link) throw new Error(`No verification link in: ${email.text}`);
+		expect(link).not.toContain(invitationId);
 
 		// Email often opens in another tab of the same browser, which carries the session cookie.
 		const opened = await track.fetch(link, {
