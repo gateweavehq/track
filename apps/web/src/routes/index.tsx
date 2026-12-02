@@ -7,6 +7,7 @@ import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { authClient } from "#/lib/auth-client";
 import { lastWorkspace, withOfflineFallback } from "#/lib/offline";
+import { clearPendingInvitations } from "#/lib/pending-invitation";
 import { forgetEverything } from "#/lib/replica";
 import { getHome } from "#/lib/session";
 import { slugify, slugProblem } from "#/lib/slug";
@@ -51,6 +52,7 @@ function WorkspacesPage() {
 						size="sm"
 						onClick={async () => {
 							await authClient.signOut();
+							clearPendingInvitations();
 							// Workspace replicas are cached per user; leave nothing behind on a shared device.
 							await forgetEverything();
 							await router.invalidate();
