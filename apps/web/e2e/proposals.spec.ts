@@ -257,6 +257,7 @@ test("a person confirms a selected agent edit chain offline and sees its batch r
 	await expect(originals).toHaveCount(2);
 	await originals.first().click();
 	await expect(page).toHaveURL(/#activity-/);
+	await expect(activity.locator(":target")).toContainText("Reverted");
 });
 
 test("selected agent edits expire while the confirmation is open", async ({ page, network }) => {

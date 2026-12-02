@@ -149,7 +149,7 @@ function ActivitySection({
 		actorId: string;
 		ids: string[];
 	} | null>(null);
-	const [confirmBatch, setConfirmBatch] = useState(false);
+	const [confirmedIds, setConfirmedIds] = useState<string[] | null>(null);
 	const [observedTime, setObservedTime] = useState(0);
 	const queuedIds = new Set<string>();
 	let batchPending = false;
@@ -195,11 +195,14 @@ function ActivitySection({
 		candidates.filter((row) => (candidateCounts.get(row.actorId) ?? 0) >= 2).map((row) => row.id),
 	);
 	const selectedIds = selected?.ids.filter((id) => candidateIds.has(id)) ?? [];
+	const confirmationMatches =
+		confirmedIds?.length === selectedIds.length &&
+		confirmedIds.every((id, index) => id === selectedIds[index]);
 	useEffect(() => {
-		if (selectedIds.length < 2) setConfirmBatch(false);
-	}, [selectedIds.length]);
+		if (!confirmationMatches) setConfirmedIds(null);
+	}, [confirmationMatches]);
 	const toggle = (entry: Activity) => {
-		setConfirmBatch(false);
+		setConfirmedIds(null);
 		setSelection((current) => {
 			const ids =
 				current?.actorId === entry.actorId ? current.ids.filter((id) => candidateIds.has(id)) : [];
@@ -222,7 +225,7 @@ function ActivitySection({
 						variant="outline"
 						onClick={() => {
 							setSelection(selected ? null : { actorId: "", ids: [] });
-							setConfirmBatch(false);
+							setConfirmedIds(null);
 						}}
 					>
 						{selected ? "Cancel selection" : "Select agent edits"}
@@ -235,7 +238,7 @@ function ActivitySection({
 							<Button
 								size="sm"
 								disabled={selectedIds.length < 2 || batchPending}
-								onClick={() => setConfirmBatch(true)}
+								onClick={() => setConfirmedIds(selectedIds)}
 							>
 								Undo selected
 							</Button>
@@ -248,17 +251,17 @@ function ActivitySection({
 					Batch undo queued
 				</p>
 			)}
-			{canUndo && confirmBatch && selected && selectedIds.length >= 2 && (
+			{canUndo && confirmedIds && confirmationMatches && (
 				<ConfirmDialog
-					title={`Undo ${selectedIds.length} agent edits?`}
+					title={`Undo ${confirmedIds.length} agent edits?`}
 					confirmLabel="Undo selected"
-					onClose={() => setConfirmBatch(false)}
+					onClose={() => setConfirmedIds(null)}
 					onConfirm={() => {
 						send(client, {
 							name: "activity.undoBatch",
-							args: { issueId: issue.id, activityIds: selectedIds },
+							args: { issueId: issue.id, activityIds: confirmedIds },
 						});
-						setConfirmBatch(false);
+						setConfirmedIds(null);
 						setSelection(null);
 					}}
 				>
