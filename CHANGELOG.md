@@ -8,11 +8,193 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
-## Unreleased
+## [0.52.0] - 2026-12-02
+
+Workspace rules answer the workspace's own writes, a person can undo an agent's priority or
+estimate change from the issue's activity, and machine clients of Gateweave ID can read a
+workspace over MCP. Webhook signing secrets can be sealed at rest, and reset and invitation links
+keep their tokens out of URLs. The sync protocol goes from 31 to 33, and there are four workspace
+migrations and three D1 migrations.
+
+### Added
+
+- **Workspace rules.** A rule watches the workspace's writes and answers them: when an issue is
+  created, changed or commented on, and its conditions hold, it acts.
+  - **What a rule can do:** set status or priority, assign (an agent member is how a rule puts an
+    agent to work), add or remove a label, comment from a template, move to a cycle, or create a
+    linked issue from a template. Conditions are ANDed: status, priority, assignee, team, label,
+    text, and who acted or their role.
+  - **How it runs:** inside the same transaction as the write that caused it, as the rule's own
+    actor, so the issue's activity says "Rule Triage bugs" rather than a person. A firing applies
+    whole or not at all, and a failure inside it is logged without undoing the person's write.
+    Writes Track makes itself (cycle automation, recurring templates, GitHub deliveries) do not
+    trigger rules.
+  - **Brakes:** chains stop at depth 3. A rule that fires 50 times in an hour pauses itself, and a
+    workspace whose rules fire 500 times in an hour pauses them all; a person switches them back on.
+  - **Settings, Rules** lists each rule as a sentence. Admins create, edit, pause and delete rules
+    there, with two starting recipes (team triage and bug priority); members read them. Each rule
+    has a log of what it did and why it did not, the newest 100 entries.
+  - **Preview:** before saving, an admin can try a draft rule on a current issue and see which
+    checks pass, the actions in order and the rendered comment. A preview writes nothing.
+  - **References that went away**, such as a removed member, a deleted label or template, or a
+    completed cycle, are asked for again in the editor instead of losing the edit.
+
+  ([#407](https://github.com/gateweavehq/track/pull/407),
+  [#408](https://github.com/gateweavehq/track/pull/408),
+  [#409](https://github.com/gateweavehq/track/pull/409),
+  [#410](https://github.com/gateweavehq/track/pull/410),
+  [#411](https://github.com/gateweavehq/track/pull/411),
+  [#412](https://github.com/gateweavehq/track/pull/412))
+- **Undo an agent's edit from the issue's activity.** When a workspace agent changes an issue's
+  priority or estimate directly, Track keeps the value before and after. A person can undo that
+  one field from the activity entry, after confirming. The undo is recorded as their own edit,
+  works offline like any other, and is refused if the field has changed since. The original
+  activity stays in the history. ([#463](https://github.com/gateweavehq/track/pull/463),
+  [#464](https://github.com/gateweavehq/track/pull/464))
+- **Machine readers over MCP.** A machine client of Gateweave ID can read a workspace without
+  becoming a member. An admin adds the client's public id under Settings, Agents, "Machine
+  readers". Its token must carry `track:read` for this Track's `/mcp` address; it sees only read
+  tools, a write is refused with `403`, and removing the id ends access at once, even while a
+  token is still valid. Off unless `ID_ISSUER` is set.
+  ([#406](https://github.com/gateweavehq/track/pull/406))
+- **Ready starting prompts over MCP.** The server offers three prompts, `triage_inbox`,
+  `what_changed_this_week` and `plan_issue`, that point an agent at the existing tools. They hold
+  no workspace data. ([#417](https://github.com/gateweavehq/track/pull/417))
+- **`search_issues` pages.** It takes an `offset` and returns `nextOffset`, so an agent can read
+  past the first 200 results without skipping or repeating an issue.
+  ([#399](https://github.com/gateweavehq/track/pull/399))
+- **Videos play in place.** An attached MP4 or WebM file plays inline in a description or a
+  comment, including while it waits to upload offline.
+  ([#403](https://github.com/gateweavehq/track/pull/403))
+- **A "Copy issue link" button** beside the branch copy on the issue page.
+  ([#414](https://github.com/gateweavehq/track/pull/414)), thanks @Theda7136
+- **`X` and `Shift+X` in tables.** `X` selects the focused row, and `Shift+X` selects a range.
+  ([#435](https://github.com/gateweavehq/track/pull/435)), thanks @Theda7136
+- **A read-only MCP endpoint for outside AI clients, on staging only.** `/mcp/external` offers
+  only `list_workspaces`, `search_issues` and `get_issue`, pinned to one workspace chosen at
+  approval, with member email addresses redacted, per-client limits and an audit row per call.
+  It is off unless `EXTERNAL_MCP` is `1`, and Gateweave Cloud keeps it off. Its approval, token,
+  refresh and audit paths were hardened before it can leave staging, and
+  `scripts/external-grant-cleanup.mjs` revokes older grants stored without its exact address.
+  ([#427](https://github.com/gateweavehq/track/pull/427),
+  [#428](https://github.com/gateweavehq/track/pull/428),
+  [#434](https://github.com/gateweavehq/track/pull/434),
+  [#441](https://github.com/gateweavehq/track/pull/441),
+  [#442](https://github.com/gateweavehq/track/pull/442),
+  [#447](https://github.com/gateweavehq/track/pull/447),
+  [#454](https://github.com/gateweavehq/track/pull/454),
+  [#457](https://github.com/gateweavehq/track/pull/457),
+  [#458](https://github.com/gateweavehq/track/pull/458),
+  [#460](https://github.com/gateweavehq/track/pull/460),
+  [#462](https://github.com/gateweavehq/track/pull/462),
+  [#465](https://github.com/gateweavehq/track/pull/465))
+- **A pilot of MCP client metadata documents.** An operator can approve exact Client ID Metadata
+  Document URLs next to dynamic client registration. It is off unless `MCP_CIMD_CLIENT_IDS` and a
+  private `MCP_CIMD_TRANSPORT` binding are both set, and the consent page shows the client's host.
+  ([#426](https://github.com/gateweavehq/track/pull/426))
+- **Docs:** automation recipes and n8n, Zapier and Make workflow templates
+  ([#422](https://github.com/gateweavehq/track/pull/422)), where D1 and workspace sync serve
+  reads and what to measure before trying read replicas
+  ([#421](https://github.com/gateweavehq/track/pull/421)), and a link to the sponsors page
+  ([#439](https://github.com/gateweavehq/track/pull/439)).
+
+### Changed
+
+- **Opening a large workspace no longer holds up its writes.** The first snapshot is taken in one
+  storage transaction and streamed to the browser, so writes continue while it is read. A second
+  device of the same member may see a short retry while a large snapshot is still being read.
+  ([#424](https://github.com/gateweavehq/track/pull/424))
+- **Claiming an issue rechecks your pull requests.** After a successful `/claim`, the claimant's
+  open pull requests that mention the issue are checked again at once, not at the nightly
+  sweep, and the bot explains a `/claim` written with extra text or on a pull request.
+  ([#437](https://github.com/gateweavehq/track/pull/437))
+- **Dependencies:** Better Auth 1.7.29, TanStack Start 1.170 and 14 other updates.
+  ([#445](https://github.com/gateweavehq/track/pull/445))
+
+### Fixed
+
+- **Suggested team keys keep accented letters.** "Ürün" now suggests `URU` instead of `RN`, and
+  "Öğrenci İşleri" `OI`. ([#438](https://github.com/gateweavehq/track/pull/438)), thanks
+  @victorvlr
+- **Keyboard shortcut labels and the sidebar's team key have enough contrast**, and the sign-in
+  page and issue list are checked with axe on every pull request.
+  ([#416](https://github.com/gateweavehq/track/pull/416)), thanks @Theda7136
+- **An offline attachment notice no longer covers the Comment button.**
+  ([#419](https://github.com/gateweavehq/track/pull/419))
+- **`pnpm doctor` reads common `.dev.vars` syntax correctly** and checks the Turnstile setup.
+  ([#459](https://github.com/gateweavehq/track/pull/459))
+
+### Security
+
+- **Webhook signing secrets can be sealed at rest.** With `SECRETS_KEY` set, each workspace's
+  database keeps a webhook's signing secret sealed with AES-GCM and only its first characters for
+  display. Plaintext rows are sealed when the workspace wakes. Without the key nothing
+  changes. ([#467](https://github.com/gateweavehq/track/pull/467))
+- **Password reset links carry their token in the fragment.** The email links to
+  `/reset-password#<token>`, which the browser never sends to the server, and a page with two
+  links in turn submits and shows the answer for the one it shows now. Older `?token=` links work
+  until they expire. ([#418](https://github.com/gateweavehq/track/pull/418),
+  [#448](https://github.com/gateweavehq/track/pull/448),
+  [#450](https://github.com/gateweavehq/track/pull/450),
+  [#456](https://github.com/gateweavehq/track/pull/456))
+- **Invitation links carry their id in the fragment.** New links are `/invite#<id>`; the id is
+  kept in the browser through sign-in, sign-up and email verification, one handoff per
+  invitation, and never sent in a URL. Older `/invite/<id>` links work until they expire.
+  ([#423](https://github.com/gateweavehq/track/pull/423),
+  [#451](https://github.com/gateweavehq/track/pull/451),
+  [#461](https://github.com/gateweavehq/track/pull/461))
+- **MCP credentials are bound to their approval.** A token names the approval it was issued
+  under, so taking an approval back and approving the same client again ends the old token.
+  ([#401](https://github.com/gateweavehq/track/pull/401))
+- **Agent upload addresses are checked again when used.** The upload token travels in an
+  `X-Track-Upload` header instead of the URL, and an upload is refused once the asking agent key
+  or grant is gone. Addresses handed out before the update stop working; they last ten minutes.
+  ([#395](https://github.com/gateweavehq/track/pull/395),
+  [#400](https://github.com/gateweavehq/track/pull/400))
+- **Turnstile's published test keys cannot run in production.** Any deployment whose
+  `GATEWEAVE_ENVIRONMENT` is not `local` or `staging`, including one where it is unset, refuses
+  every request while a test key is set, and the deploy script refuses a test key it can see in
+  `wrangler.jsonc`. ([#420](https://github.com/gateweavehq/track/pull/420),
+  [#455](https://github.com/gateweavehq/track/pull/455))
+- **Patched `ws` and `cross-spawn`** for two dependency advisories.
+  ([#444](https://github.com/gateweavehq/track/pull/444))
 
 ### If you run your own
 
-Set `SECRETS_KEY` (`openssl rand -base64 32`, as a secret) so webhook signing secrets are sealed in each workspace's database. Keep a replaced key as `SECRETS_KEY_PREVIOUS` until workspaces have woken and been sealed again. Without `SECRETS_KEY`, Track keeps the previous plaintext-at-rest behavior. Secrets stored before this change remain in older backups, so rotate webhook secrets if those backups are not trusted.
+- **The protocol goes from 31 to 33.** Open tabs reload and sync again. Unsent changes survive
+  and are sent after the reload.
+- **Four workspace migrations** run on their own when each workspace wakes:
+  - `0043_rules`: the `rules` and `rule_logs` tables.
+  - `0044_agent_issue_edits`: the journal of agents' direct edits that an undo reads.
+  - `0045_activity_undo`: an `undo` column on activities.
+  - `0046_webhook-secret-start`: a `secret_start` column on webhooks, filled from each secret.
+- **Three D1 migrations.** `pnpm run deploy` applies them before the new code goes live:
+  - `0018_tired_sandman`: the `machine_client` table of machine readers.
+  - `0019_external-mcp-audit`: the `external_mcp_audit` table and its indexes.
+  - `0020_external-mcp-audit-prune-index`: an index on `external_mcp_audit` by time.
+- **Check your Turnstile keys before you update.** If `TURNSTILE_SITE_KEY` or
+  `TURNSTILE_SECRET_KEY` is one of Cloudflare's published test keys, this version refuses every
+  request. Put a real widget's keys there, or remove both, which closes the request forms.
+- **Set `SECRETS_KEY`** (optional; `openssl rand -base64 32`, as a secret) so webhook signing
+  secrets are sealed in each workspace's database. Keep a replaced key as `SECRETS_KEY_PREVIOUS`
+  until workspaces have woken and been sealed again. Without `SECRETS_KEY`, Track keeps the
+  previous plaintext-at-rest behavior. Secrets stored before this change remain in older backups,
+  so rotate webhook secrets if those backups are not trusted. Keep the key: if it is lost or
+  removed, sealed secrets cannot be opened, and each webhook needs a new secret.
+- **New optional settings**, all off when unset:
+  - `ID_ISSUER`: Gateweave ID's issuer; turns on machine readers, with `BETTER_AUTH_URL`.
+  - `MCP_CIMD_CLIENT_IDS`, `MCP_CIMD_ADVERTISE` and the `MCP_CIMD_TRANSPORT` binding: the client
+    metadata pilot. See `docs/self-hosting.md`.
+  - `EXTERNAL_MCP`: `1` serves `/mcp/external`. Leave it unset outside staging.
+  - `GATEWEAVE_ENVIRONMENT`: `local` and `staging` allow Turnstile's test keys; anything else,
+    including unset, is production. Leave it unset on your own deployment.
+- **The `/mcp/external` grant cleanup** matters only before you turn `EXTERNAL_MCP` on. Review
+  the dry run of `scripts/external-grant-cleanup.mjs` first, then run it again with
+  `--execute --confirm <env>`. See `docs/mcp.md`.
+- **Rolling back to 0.51.1** works for the database, since it ignores the new tables and columns,
+  but rules stop firing and the undo goes away. Once `SECRETS_KEY` has sealed a workspace's
+  webhook secrets, 0.51.1 signs deliveries with the sealed text and receivers refuse them; roll
+  forward instead, or give each webhook a new secret after rolling back.
 
 ## [0.51.1] - 2026-11-27
 
