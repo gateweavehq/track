@@ -8,6 +8,7 @@ import type {
 	RelationKind,
 	WorkflowStatus,
 } from "@gateweave/track-protocol";
+import { MAX_BATCH_UNDO_ACTIVITIES } from "@gateweave/track-protocol";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import { useSyncClient, useSyncStatus } from "@gateweave/track-sync-client/react";
 import {
@@ -35,6 +36,7 @@ import { Markdown } from "#/components/markdown";
 import { MemberAvatar } from "#/components/members/member-avatar";
 import { useMentions } from "#/components/mention-menu";
 import { Button } from "#/components/ui/button";
+import { Checkbox } from "#/components/ui/checkbox";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -95,7 +97,7 @@ function timeline(issue: Issue, activity: Activity[], comments: Comment[]): Entr
 export function IssueActivity({ issue }: { issue: Issue }) {
 	const activity = useIssueActivity(issue.id);
 	const comments = useIssueComments(issue.id);
-	return <ActivitySection issue={issue} activity={activity} comments={comments} />;
+	return <ActivitySection key={issue.id} issue={issue} activity={activity} comments={comments} />;
 }
 
 /**
@@ -129,18 +131,147 @@ function ActivitySection({
 	const role = useMyRole();
 	const canUndo = !readOnly && issue.archivedAt === null && role !== "agent";
 	const reverted = useMemo(
-		() => new Set(activity.map((entry) => entry.undoOfActivityId)),
+		() =>
+			new Set(
+				activity.flatMap((entry) =>
+					entry.change.type === "undoBatch"
+						? entry.change.activityIds
+						: entry.undoOfActivityId
+							? [entry.undoOfActivityId]
+							: [],
+				),
+			),
 		[activity],
 	);
+	const client = useSyncClient();
+	useSyncStatus();
+	const [selected, setSelection] = useState<{
+		actorId: string;
+		ids: string[];
+	} | null>(null);
+	const [confirmedIds, setConfirmedIds] = useState<string[] | null>(null);
+	const [observedTime, setObservedTime] = useState(0);
+	const queuedIds = new Set<string>();
+	let batchPending = false;
+	for (const { mutation } of client.getPending()) {
+		if (mutation.name === "activity.undo" && mutation.args.issueId === issue.id) {
+			queuedIds.add(mutation.args.activityId);
+		}
+		if (mutation.name === "activity.undoBatch" && mutation.args.issueId === issue.id) {
+			batchPending = true;
+			for (const id of mutation.args.activityIds) queuedIds.add(id);
+		}
+	}
+	const now = Math.max(observedTime, Date.now());
+	const candidates = activity.filter(
+		(row) =>
+			canUndo &&
+			row.undoUntil !== undefined &&
+			row.undoUntil > now &&
+			(row.change.type === "priority" || row.change.type === "estimate") &&
+			!reverted.has(row.id) &&
+			!queuedIds.has(row.id),
+	);
+	const nextDeadline = candidates.reduce(
+		(deadline, row) => Math.min(deadline, row.undoUntil ?? Infinity),
+		Infinity,
+	);
+	useEffect(() => {
+		if (!Number.isFinite(nextDeadline)) return;
+		const delay = () => Math.max(0, Math.min(nextDeadline - Date.now(), 2_147_483_647));
+		function checkDeadline() {
+			const time = Date.now();
+			if (time >= nextDeadline) setObservedTime(time);
+			else timer = setTimeout(checkDeadline, delay());
+		}
+		let timer = setTimeout(checkDeadline, delay());
+		return () => clearTimeout(timer);
+	}, [nextDeadline]);
+	const candidateCounts = new Map<string, number>();
+	for (const { actorId } of candidates) {
+		candidateCounts.set(actorId, (candidateCounts.get(actorId) ?? 0) + 1);
+	}
+	const candidateIds = new Set(
+		candidates.filter((row) => (candidateCounts.get(row.actorId) ?? 0) >= 2).map((row) => row.id),
+	);
+	const selectedIds = selected?.ids.filter((id) => candidateIds.has(id)) ?? [];
+	const confirmationMatches =
+		confirmedIds?.length === selectedIds.length &&
+		confirmedIds.every((id, index) => id === selectedIds[index]);
+	useEffect(() => {
+		if (!confirmationMatches) setConfirmedIds(null);
+	}, [confirmationMatches]);
+	const toggle = (entry: Activity) => {
+		setConfirmedIds(null);
+		setSelection((current) => {
+			const ids =
+				current?.actorId === entry.actorId ? current.ids.filter((id) => candidateIds.has(id)) : [];
+			return {
+				actorId: entry.actorId,
+				ids: ids.includes(entry.id) ? ids.filter((id) => id !== entry.id) : [...ids, entry.id],
+			};
+		});
+	};
 
 	return (
 		<section aria-labelledby="activity-heading" className="space-y-4 border-t pt-6">
 			<h2 id="activity-heading" className="text-sm font-medium">
 				Activity
 			</h2>
+			{canUndo && (candidateIds.size >= 2 || selected) && (
+				<div className="flex items-center gap-2 text-xs">
+					<Button
+						size="sm"
+						variant="outline"
+						onClick={() => {
+							setSelection(selected ? null : { actorId: "", ids: [] });
+							setConfirmedIds(null);
+						}}
+					>
+						{selected ? "Cancel selection" : "Select agent edits"}
+					</Button>
+					{selected && (
+						<>
+							<span>
+								{selectedIds.length} selected (2–{MAX_BATCH_UNDO_ACTIVITIES})
+							</span>
+							<Button
+								size="sm"
+								disabled={selectedIds.length < 2 || batchPending}
+								onClick={() => setConfirmedIds(selectedIds)}
+							>
+								Undo selected
+							</Button>
+						</>
+					)}
+				</div>
+			)}
+			{batchPending && (
+				<p role="status" className="text-muted-foreground text-xs">
+					Batch undo queued
+				</p>
+			)}
+			{canUndo && confirmedIds && confirmationMatches && (
+				<ConfirmDialog
+					title={`Undo ${confirmedIds.length} agent edits?`}
+					confirmLabel="Undo selected"
+					onClose={() => setConfirmedIds(null)}
+					onConfirm={() => {
+						send(client, {
+							name: "activity.undoBatch",
+							args: { issueId: issue.id, activityIds: confirmedIds },
+						});
+						setConfirmedIds(null);
+						setSelection(null);
+					}}
+				>
+					Track will check the original edits and restore any safe field. A field with an incomplete
+					or stale chain may be skipped.
+				</ConfirmDialog>
+			)}
 			<ol className="space-y-3">
 				{entries.map((entry) => (
-					<li key={entry.key}>
+					<li key={entry.key} id={entry.kind === "activity" ? `activity-${entry.key}` : undefined}>
 						{entry.kind === "comment" ? (
 							<CommentItem comment={entry.comment} readOnly={readOnly} />
 						) : (
@@ -153,13 +284,41 @@ function ActivitySection({
 								reversal={entry.kind === "activity" && !!entry.activity.undoOfActivityId}
 								at={entry.at}
 							>
+								{entry.kind === "activity" && entry.activity.change.type === "undoBatch" && (
+									<div className="flex flex-wrap gap-2 text-xs">
+										{entry.activity.change.activityIds.map((id, index) => (
+											<a key={id} href={`#activity-${id}`} className="underline underline-offset-2">
+												Original edit {index + 1}
+											</a>
+										))}
+									</div>
+								)}
 								{canUndo && entry.kind === "activity" && entry.activity.undoUntil !== undefined && (
-									<UndoActivityAction
-										activity={entry.activity}
-										until={entry.activity.undoUntil}
-										fieldVersions={issue.undoFieldVersions}
-										reverted={reverted.has(entry.key)}
-									/>
+									<>
+										{selected && candidateIds.has(entry.activity.id) && (
+											<span className="flex items-center gap-1 text-xs">
+												<Checkbox
+													aria-label={`Select ${entry.activity.change.type} edit`}
+													checked={selectedIds.includes(entry.activity.id)}
+													disabled={
+														(selectedIds.length >= MAX_BATCH_UNDO_ACTIVITIES &&
+															!selectedIds.includes(entry.activity.id)) ||
+														(selectedIds.length > 0 && selected.actorId !== entry.activity.actorId)
+													}
+													onCheckedChange={() => toggle(entry.activity)}
+												/>
+												Select
+											</span>
+										)}
+										<UndoActivityAction
+											activity={entry.activity}
+											fieldVersions={issue.undoFieldVersions}
+											reverted={reverted.has(entry.key)}
+											pending={queuedIds.has(entry.key)}
+											expired={now >= entry.activity.undoUntil}
+											allowUndo={!selected}
+										/>
+									</>
 								)}
 							</HistoryItem>
 						)}
@@ -265,33 +424,22 @@ function estimateValue(value: number | null): string {
 
 function UndoActivityAction({
 	activity,
-	until,
 	fieldVersions,
 	reverted,
+	pending,
+	expired,
+	allowUndo,
 }: {
 	activity: Activity;
-	until: number;
 	fieldVersions: Issue["undoFieldVersions"];
 	reverted: boolean;
+	pending: boolean;
+	expired: boolean;
+	allowUndo: boolean;
 }) {
 	const { id, issueId, change } = activity;
 	const client = useSyncClient();
-	useSyncStatus();
-	const pending = client
-		.getPending()
-		.some(({ mutation }) => mutation.name === "activity.undo" && mutation.args.activityId === id);
 	const [confirming, setConfirming] = useState(false);
-	const [expired, setExpired] = useState(() => Date.now() >= until);
-	useEffect(() => {
-		if (reverted || expired) return;
-		const delay = () => Math.max(0, Math.min(until - Date.now(), 2_147_483_647));
-		function checkDeadline() {
-			if (Date.now() >= until) setExpired(true);
-			else timer = setTimeout(checkDeadline, delay());
-		}
-		let timer = setTimeout(checkDeadline, delay());
-		return () => clearTimeout(timer);
-	}, [expired, reverted, until]);
 
 	if (change.type !== "priority" && change.type !== "estimate") return null;
 	if (reverted) return <span className="leading-5">Reverted</span>;
@@ -305,6 +453,7 @@ function UndoActivityAction({
 	if (fieldVersions[field] !== activity.undoVersion) {
 		return <span className="leading-5">Undo unavailable. The {field} changed.</span>;
 	}
+	if (!allowUndo) return null;
 	const value =
 		field === "priority" ? PRIORITY_META[change.from].label : estimateValue(change.from);
 	return (
@@ -357,6 +506,18 @@ function describe(
 	if (!change) return plain(Plus, "created the issue");
 
 	switch (change.type) {
+		case "undoBatch": {
+			const outcomes = {
+				restored: "restored",
+				unchanged: "already at the restored value",
+				expired: "undo expired",
+				stale: "changed or has a gap",
+			} as const;
+			const summary = Object.entries(change.fields)
+				.map(([field, result]) => `${field} ${outcomes[result as keyof typeof outcomes]}`)
+				.join(", ");
+			return plain(IterationCcw, `undid selected agent edits (${summary})`);
+		}
 		case "signal":
 			return plain(Pencil, `marked the signal ${change.to}`);
 		case "status":

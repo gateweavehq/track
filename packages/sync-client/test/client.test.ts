@@ -122,6 +122,48 @@ describe("connecting", () => {
 });
 
 describe("mutations", () => {
+	it("queues batch undo offline without predicting state or audit and replays it on reconnect", async () => {
+		const ws = setup();
+		const alice = await ws.live("alice");
+		const agent = await ws.live("triage");
+		const team = make.team();
+		await alice.mutate(team);
+		await alice.mutate(make.issue(team.args.id, "Batch issue"));
+		await waitForConvergence(alice, agent);
+		const created = issueBy(agent, "Batch issue");
+		await agent.mutate({
+			name: "issue.update",
+			args: { id: created.id, baseVersion: created.version, patch: { priority: 2, estimate: 5 } },
+		});
+		const network = ws.network("bob");
+		const key = `batch-undo-${ws.id}`;
+		const bob = await ws.live("bob", { network, persistence: openIdbPersistence(key) });
+		const issue = issueBy(bob, "Batch issue");
+		const ids = [...bob.getState().activities.values()]
+			.filter((row) => row.undoUntil)
+			.map((row) => row.id);
+		expect(ids).toHaveLength(2);
+		const before = [...bob.getState().activities.values()];
+		network.offline();
+		await waitFor(() => bob.getStatus().connection === "offline");
+		void bob.mutate({ name: "activity.undoBatch", args: { issueId: issue.id, activityIds: ids } });
+		expect(issueBy(bob, "Batch issue")).toMatchObject({ priority: 2, estimate: 5 });
+		expect([...bob.getState().activities.values()]).toEqual(before);
+		const pending = bob.getPending();
+		await bob.close();
+		const reopened = ws.client("bob", { network, persistence: openIdbPersistence(key) });
+		await waitFor(() => reopened.getStatus().loaded);
+		expect(reopened.getPending()).toEqual(pending);
+		network.online();
+		await waitForLive(reopened);
+		await waitForConvergence(alice, reopened);
+		expect(issueBy(reopened, "Batch issue")).toMatchObject({ priority: 0, estimate: null });
+		expect(
+			[...reopened.getState().activities.values()].find((row) => row.change.type === "undoBatch")
+				?.change,
+		).toMatchObject({ type: "undoBatch", fields: { priority: "restored", estimate: "restored" } });
+	});
+
 	it("replays an offline activity undo before the next edit, using the persisted mutation IDs", async () => {
 		const ws = setup();
 		const alice = await ws.live("alice");

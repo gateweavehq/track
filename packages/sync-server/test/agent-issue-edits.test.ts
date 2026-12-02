@@ -35,6 +35,283 @@ function undo(activityId: string, issueId = ISSUE_ID) {
 	return { name: "activity.undo", args: { activityId, issueId } } satisfies MutationInput;
 }
 
+function batch(...activityIds: string[]) {
+	return {
+		name: "activity.undoBatch",
+		args: { issueId: ISSUE_ID, activityIds },
+	} satisfies MutationInput;
+}
+
+it("restores priority and estimate together with the same human write stamp", async () => {
+	const { workspace, update, ok } = await setup();
+	expect(await update(agent, "both-fields", { priority: 1, estimate: 5 })).toMatchObject({
+		ok: true,
+	});
+	const priority = await target(workspace, "priority");
+	const estimate = await target(workspace, "estimate");
+	await ok(owner, "restore-both", batch(estimate.id, priority.id));
+	const { issue } = await stored(workspace, "restore-both");
+	expect(issue).toMatchObject({ priority: 3, estimate: null });
+	expect(issue?.fieldStamps).toMatchObject({
+		priority: { version: issue?.version, clientId: "client-owner" },
+		estimate: { version: issue?.version, clientId: "client-owner" },
+	});
+	const summary = (await workspace.snapshot(owner)).activities.find(
+		(row) => row.change.type === "undoBatch",
+	);
+	expect(summary).toMatchObject({
+		actorId: owner.id,
+		change: {
+			type: "undoBatch",
+			activityIds: [priority.id, estimate.id],
+			fields: { priority: "restored", estimate: "restored" },
+		},
+	});
+});
+
+it("restores the estimate independently when the priority journal expires", async () => {
+	const { workspace, update, ok } = await setup();
+	expect(await update(agent, "old-priority", { priority: 1 })).toMatchObject({ ok: true });
+	expect(await update(agent, "fresh-estimate", { estimate: 5 })).toMatchObject({ ok: true });
+	const priority = await target(workspace, "priority");
+	const estimate = await target(workspace, "estimate");
+	await runInDurableObject(workspace, (_, state) => {
+		const db = drizzle(state.storage, { schema });
+		db.update(schema.appliedMutations)
+			.set({ at: Date.now() - MUTATION_ID_RETENTION_MS - 1 })
+			.where(eq(schema.appliedMutations.id, "old-priority"))
+			.run();
+	});
+	await ok(owner, "restore-fresh", batch(priority.id, estimate.id));
+	expect((await stored(workspace, "restore-fresh")).issue).toMatchObject({
+		priority: 1,
+		estimate: null,
+	});
+	const summary = (await workspace.snapshot(owner)).activities.find(
+		(row) => row.change.type === "undoBatch",
+	);
+	expect(summary?.change).toEqual({
+		type: "undoBatch",
+		activityIds: [estimate.id],
+		fields: { priority: "expired", estimate: "restored" },
+	});
+});
+
+it("restores a consecutive agent priority chain once and leaves both original rows", async () => {
+	const { workspace, ok, update } = await setup();
+	await ok(agent, "batch-a", {
+		name: "issue.update",
+		args: {
+			id: ISSUE_ID,
+			baseVersion: (await stored(workspace, "batch-a")).issue?.version ?? 0,
+			patch: { priority: 1 },
+		},
+	});
+	const first = await target(workspace, "priority");
+	await ok(agent, "batch-b", {
+		name: "issue.update",
+		args: {
+			id: ISSUE_ID,
+			baseVersion: (await stored(workspace, "batch-b")).issue?.version ?? 0,
+			patch: { priority: 2 },
+		},
+	});
+	const second = await target(workspace, "priority");
+	const result = await ok(owner, "batch-undo", batch(first.id, second.id));
+	expect((await stored(workspace, "batch-undo")).issue?.priority).toBe(3);
+	const history = (await workspace.snapshot(owner)).activities;
+	expect(history.find((row) => row.change.type === "undoBatch")?.change).toEqual({
+		type: "undoBatch",
+		activityIds: [second.id, first.id],
+		fields: { priority: "restored" },
+	});
+	expect(history.map((row) => row.id)).toEqual(expect.arrayContaining([first.id, second.id]));
+	expect(
+		await workspace.mutate(owner, "client-owner", "batch-undo", batch(first.id, second.id)),
+	).toEqual(result);
+	expect(
+		await workspace.mutate(agent, "client-owner", "batch-undo", batch(first.id, second.id)),
+	).toMatchObject({ ok: false, reason: "forbidden" });
+	// A later id with the same selected originals cannot restore them again.
+	expect(await update(agent, "batch-after", { estimate: 5 })).toMatchObject({ ok: true });
+	expect(
+		await workspace.mutate(owner, "client-owner", "batch-again", batch(first.id, second.id)),
+	).toMatchObject({ ok: false, reason: "conflict" });
+});
+
+it("rejects incomplete chains and agent callers before applying a batch", async () => {
+	const { workspace, ok } = await setup();
+	const write = async (id: string, priority: 1 | 2 | 3) => {
+		const version = (await stored(workspace, id)).issue?.version ?? 0;
+		await ok(agent, id, {
+			name: "issue.update",
+			args: { id: ISSUE_ID, baseVersion: version, patch: { priority } },
+		});
+		return target(workspace, "priority");
+	};
+	const first = await write("chain-1", 1);
+	await write("chain-2", 2);
+	const third = await write("chain-3", 3);
+	expect(
+		await workspace.mutate(owner, "client-owner", "missing-link", batch(first.id, third.id)),
+	).toMatchObject({ ok: false, reason: "conflict" });
+	expect(
+		await workspace.mutate(owner, "client-owner", "missing-target", batch(first.id, "missing")),
+	).toMatchObject({ ok: false, reason: "not_found" });
+	expect(
+		await workspace.mutate(agent, "client-triage", "forbidden-batch", batch(first.id, third.id)),
+	).toMatchObject({ ok: false, reason: "forbidden" });
+	expect((await stored(workspace, "missing-link")).issue?.priority).toBe(3);
+});
+
+it("does not infer a missing predecessor link from public activity order", async () => {
+	const { workspace, ok } = await setup();
+	const write = async (id: string, priority: 1 | 2) => {
+		await ok(agent, id, {
+			name: "issue.update",
+			args: {
+				id: ISSUE_ID,
+				baseVersion: (await stored(workspace, id)).issue?.version ?? 0,
+				patch: { priority },
+			},
+		});
+		return target(workspace, "priority");
+	};
+	const first = await write("old-link", 1);
+	const second = await write("new-link", 2);
+	await runInDurableObject(workspace, (_, state) => {
+		const db = drizzle(state.storage, { schema });
+		const row = db
+			.select()
+			.from(schema.agentIssueEdits)
+			.where(eq(schema.agentIssueEdits.mutationId, "new-link"))
+			.get();
+		if (!row?.edit.priority) throw new Error("Missing journal entry");
+		const { previousStamp: _previousStamp, ...priority } = row.edit.priority;
+		db.update(schema.agentIssueEdits)
+			.set({ edit: { ...row.edit, priority } })
+			.where(eq(schema.agentIssueEdits.mutationId, "new-link"))
+			.run();
+	});
+	expect(
+		await workspace.mutate(
+			owner,
+			"client-owner",
+			"missing-predecessor",
+			batch(first.id, second.id),
+		),
+	).toMatchObject({ ok: false, reason: "conflict" });
+	expect((await stored(workspace, "missing-predecessor")).issue?.priority).toBe(2);
+});
+
+it("commits a safe estimate when priority is stale and links only the restored original", async () => {
+	const { workspace, ok } = await setup();
+	await ok(agent, "both-fields", {
+		name: "issue.update",
+		args: {
+			id: ISSUE_ID,
+			baseVersion: (await stored(workspace, "both-fields")).issue?.version ?? 0,
+			patch: { priority: 1, estimate: 5 },
+		},
+	});
+	const priority = await target(workspace, "priority");
+	const estimate = await target(workspace, "estimate");
+	await ok(owner, "human-priority", {
+		name: "issue.update",
+		args: {
+			id: ISSUE_ID,
+			baseVersion: (await stored(workspace, "human-priority")).issue?.version ?? 0,
+			patch: { priority: 2 },
+		},
+	});
+	await ok(owner, "human-priority-back", {
+		name: "issue.update",
+		args: {
+			id: ISSUE_ID,
+			baseVersion: (await stored(workspace, "human-priority-back")).issue?.version ?? 0,
+			patch: { priority: 1 },
+		},
+	});
+	await ok(owner, "partial-batch", batch(priority.id, estimate.id));
+	expect((await stored(workspace, "partial-batch")).issue).toMatchObject({
+		priority: 1,
+		estimate: null,
+	});
+	const history = (await workspace.snapshot(owner)).activities;
+	expect(history.find((row) => row.change.type === "undoBatch")?.change).toEqual({
+		type: "undoBatch",
+		activityIds: [estimate.id],
+		fields: { priority: "stale", estimate: "restored" },
+	});
+	expect(history.find((row) => row.id === priority.id)?.undoUntil).toEqual(expect.any(Number));
+});
+
+it("rejects a net no-change chain without marking its originals reverted", async () => {
+	const { workspace, ok } = await setup();
+	const write = async (id: string, priority: 1 | 3) => {
+		await ok(agent, id, {
+			name: "issue.update",
+			args: {
+				id: ISSUE_ID,
+				baseVersion: (await stored(workspace, id)).issue?.version ?? 0,
+				patch: { priority },
+			},
+		});
+		return target(workspace, "priority");
+	};
+	const first = await write("round-out", 1);
+	const second = await write("round-back", 3);
+	expect(
+		await workspace.mutate(owner, "client-owner", "no-change-batch", batch(first.id, second.id)),
+	).toMatchObject({ ok: false, reason: "invalid" });
+	expect(
+		(await workspace.snapshot(owner)).activities.find((row) => row.change.type === "undoBatch"),
+	).toBeUndefined();
+	expect((await stored(workspace, "no-change-batch")).issue?.priority).toBe(3);
+});
+
+it("rejects mixed agents and cross-issue targets", async () => {
+	const { workspace, ok } = await setup();
+	const otherAgent = { ...agent, id: "other-agent", name: "Other agent" };
+	await workspace.syncMember(otherAgent);
+	await ok(agent, "agent-one", {
+		name: "issue.update",
+		args: {
+			id: ISSUE_ID,
+			baseVersion: (await stored(workspace, "agent-one")).issue?.version ?? 0,
+			patch: { priority: 1 },
+		},
+	});
+	const first = await target(workspace, "priority");
+	await ok(otherAgent, "agent-two", {
+		name: "issue.update",
+		args: {
+			id: ISSUE_ID,
+			baseVersion: (await stored(workspace, "agent-two")).issue?.version ?? 0,
+			patch: { estimate: 5 },
+		},
+	});
+	const second = await target(workspace, "estimate");
+	expect(
+		await workspace.mutate(owner, "client-owner", "mixed-batch", batch(first.id, second.id)),
+	).toMatchObject({ ok: false, reason: "invalid" });
+	await ok(agent, "other-issue", {
+		name: "issue.create",
+		args: { id: "issue-2", teamId: "team-1", title: "Other", sortOrder: "a1" },
+	});
+	await ok(agent, "other-edit", {
+		name: "issue.update",
+		args: { id: "issue-2", baseVersion: 0, patch: { priority: 2 } },
+	});
+	const other = (await workspace.snapshot(owner)).activities.find(
+		(row) => row.issueId === "issue-2" && row.change.type === "priority",
+	);
+	if (!other) throw new Error("Missing other activity");
+	expect(
+		await workspace.mutate(owner, "client-owner", "cross-issue", batch(first.id, other.id)),
+	).toMatchObject({ ok: false, reason: "not_found" });
+});
+
 async function target(workspace: Workspace, field: "priority" | "estimate") {
 	const activity = (await workspace.snapshot(owner)).activities
 		.filter((row) => row.change.type === field)

@@ -187,6 +187,7 @@ export function applyOptimistic(draft: Draft, pending: PendingMutation, userId: 
 			return;
 		}
 		case "activity.undo":
+		case "activity.undoBatch":
 			// Only the server can verify the original value and exact field stamp.
 			return;
 		case "issue.archive": {
