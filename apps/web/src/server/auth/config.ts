@@ -832,11 +832,7 @@ export function createAuth(config: AuthConfig) {
 									consentReferenceId: async ({ user, session, scopes }) => {
 										refuseMixedExternalScopes(scopes);
 										if (!scopes.includes(EXTERNAL_MCP_SCOPE)) return undefined;
-										const reference = await externalWorkspaceReference(
-											config.db,
-											user.id,
-											session.activeOrganizationId,
-										);
+										const reference = await externalWorkspaceReference(config.db, user.id, session);
 										if (!reference) throw new Error("Choose a workspace for external access");
 										return reference;
 									},
@@ -844,11 +840,7 @@ export function createAuth(config: AuthConfig) {
 										refuseMixedExternalScopes(scopes);
 										if (!scopes.includes(EXTERNAL_MCP_SCOPE)) return false;
 										if (!isContinuation) return true;
-										return !(await externalWorkspaceReference(
-											config.db,
-											user.id,
-											session.activeOrganizationId,
-										));
+										return !(await externalWorkspaceReference(config.db, user.id, session));
 									},
 								},
 							}),
@@ -899,12 +891,21 @@ export function createAuth(config: AuthConfig) {
 	});
 }
 
-/** The active workspace, when the person really belongs to it. OAuth post-login continuity is client-controlled, so this membership check is the proof. */
-async function externalWorkspaceReference(
+/** The request-local workspace the external consent hook pinned on this session object. */
+function requestLocalExternalWorkspaceOf(session: unknown): unknown {
+	const record = session as
+		| { externalWorkspaceId?: unknown; session?: Record<string, unknown> }
+		| undefined;
+	return record?.externalWorkspaceId ?? record?.session?.externalWorkspaceId;
+}
+
+/** The request-local pinned workspace, when the person really belongs to it. Never the row's active workspace: without the consent hook's own value the request must fail closed. */
+export async function externalWorkspaceReference(
 	db: Database,
 	userId: string,
-	workspaceId: unknown,
+	session: unknown,
 ): Promise<string | undefined> {
+	const workspaceId = requestLocalExternalWorkspaceOf(session);
 	if (typeof workspaceId !== "string" || !workspaceId) return undefined;
 	const membership = await db
 		.select({ id: schema.member.id })

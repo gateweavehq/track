@@ -107,11 +107,104 @@ it("records both changed fields and their direct stamp once across retries", asy
 			mutationId: "edit",
 			agentMemberId: agent.id,
 			issueId: ISSUE_ID,
-			edit: { version, priority: { before: 3, after: 1 }, estimate: { before: null, after: 5 } },
+			edit: {
+				version,
+				priority: { before: 3, after: 1, previousStamp: null },
+				estimate: { before: null, after: 5, previousStamp: null },
+			},
 		},
 	]);
 	expect(await update(agent, "edit", { priority: 1, estimate: 5 })).toEqual(result);
 	expect(await stored(workspace, "edit")).toEqual(written);
+});
+
+it.each([
+	{
+		field: "priority",
+		first: { priority: 1 },
+		second: { priority: 2 },
+		away: { priority: 3 },
+	},
+	{
+		field: "estimate",
+		first: { estimate: 5 },
+		second: { estimate: 3 },
+		away: { estimate: null },
+	},
+] as const)(
+	"records the actual previous $field writer across consecutive and intervening edits",
+	async ({ field, first, second, away }) => {
+		const { workspace, ok } = await setup();
+		await workspace.syncMember(human);
+		const write = async (
+			member: MemberProfile,
+			id: string,
+			patch: MutationArgs<"issue.update">["patch"],
+		) => {
+			const before = (await stored(workspace, id)).issue;
+			if (!before) throw new Error("Missing issue");
+			await ok(member, id, {
+				name: "issue.update",
+				args: { id: ISSUE_ID, baseVersion: before.version, patch },
+			});
+			return stored(workspace, id);
+		};
+		const firstWrite = await write(agent, "first", first);
+		const firstStamp = firstWrite.issue?.fieldStamps[field];
+		expect(firstStamp).toEqual({
+			version: firstWrite.issue?.version,
+			clientId: `client-${agent.id}`,
+		});
+		expect(
+			firstWrite.journal.find((row) => row.mutationId === "first")?.edit[field]?.previousStamp,
+		).toBeNull();
+		const secondWrite = await write(agent, "second", second);
+		const secondEdit = secondWrite.journal.find((row) => row.mutationId === "second")?.edit[field];
+		expect(secondEdit).toMatchObject({ before: first[field], previousStamp: firstStamp });
+		const humanAway = await write(human, "human-away", away);
+		const humanBack = await write(human, "human-back", second);
+		expect(humanAway.journal).toHaveLength(2);
+		expect(humanBack.journal).toHaveLength(2);
+		const humanStamp = humanBack.issue?.fieldStamps[field];
+		expect(humanStamp).toEqual({
+			version: humanBack.issue?.version,
+			clientId: `client-${human.id}`,
+		});
+		const thirdWrite = await write(agent, "third", first);
+		const thirdEdit = thirdWrite.journal.find((row) => row.mutationId === "third")?.edit[field];
+		expect(thirdEdit).toMatchObject({
+			before: second[field],
+			after: first[field],
+			previousStamp: humanStamp,
+		});
+		expect(humanStamp).not.toEqual(secondWrite.issue?.fieldStamps[field]);
+	},
+);
+
+it("uses an older journal row without a previous stamp for single-action undo", async () => {
+	const { workspace, update, ok } = await setup();
+	expect(await update(agent, "old", { priority: 1 })).toMatchObject({ ok: true });
+	const activity = await target(workspace, "priority");
+	await runInDurableObject(workspace, (_, state) => {
+		const db = drizzle(state.storage, { schema });
+		const row = db
+			.select()
+			.from(schema.agentIssueEdits)
+			.where(eq(schema.agentIssueEdits.mutationId, "old"))
+			.get();
+		if (!row?.edit.priority) throw new Error("Missing priority journal item");
+		const { previousStamp: _previousStamp, ...priority } = row.edit.priority;
+		db.update(schema.agentIssueEdits)
+			.set({ edit: { ...row.edit, priority } })
+			.where(eq(schema.agentIssueEdits.mutationId, "old"))
+			.run();
+	});
+	expect((await stored(workspace, "old")).journal[0]?.edit.priority).toEqual({
+		before: 3,
+		after: 1,
+	});
+	expect(await ok(owner, "undo-old", undo(activity.id))).toMatchObject({ ok: true });
+	expect((await stored(workspace, "undo-old")).issue?.priority).toBe(3);
 });
 
 it("keeps no journal for creation, human edits, no-ops, other fields or fully rejected edits", async () => {
@@ -142,7 +235,10 @@ it("records only the estimate when the priority conflicts", async () => {
 			mutationId: "partial",
 			agentMemberId: agent.id,
 			issueId: ISSUE_ID,
-			edit: { version: written.issue?.version, estimate: { before: null, after: 5 } },
+			edit: {
+				version: written.issue?.version,
+				estimate: { before: null, after: 5, previousStamp: null },
+			},
 		},
 	]);
 });
@@ -171,7 +267,10 @@ it("records only the estimate when priority becomes a proposal", async () => {
 			mutationId: "partial",
 			agentMemberId: agent.id,
 			issueId: ISSUE_ID,
-			edit: { version: written.issue?.version, estimate: { before: null, after: 5 } },
+			edit: {
+				version: written.issue?.version,
+				estimate: { before: null, after: 5, previousStamp: null },
+			},
 		},
 	]);
 	await ok(owner, "accept-proposal", { name: "proposal.accept", args: { id: proposal.id } });
@@ -210,8 +309,8 @@ it("keeps the original write when a rule edits the same field", async () => {
 			issueId: ISSUE_ID,
 			edit: {
 				version: direct?.version,
-				priority: { before: 3, after: 1 },
-				estimate: { before: null, after: 5 },
+				priority: { before: 3, after: 1, previousStamp: null },
+				estimate: { before: null, after: 5, previousStamp: null },
 			},
 		},
 	]);
