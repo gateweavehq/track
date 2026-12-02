@@ -321,8 +321,27 @@ async function target(workspace: Workspace, field: IssueUndoField) {
 	return activity;
 }
 
+it("keeps an agent creator's first draft rename out of Activity", async () => {
+	const { workspace, update } = await setup();
+	expect(await update(agent, "draft-rename", { title: "Working title" })).toMatchObject({
+		ok: true,
+	});
+	const draft = await workspace.snapshot(owner);
+	expect(draft.issues[0]?.title).toBe("Working title");
+	expect(draft.activities).toEqual([]);
+
+	expect(await update(agent, "triage", { priority: 1 })).toMatchObject({ ok: true });
+	expect(await update(agent, "tracked-rename", { title: "Reviewed title" })).toMatchObject({
+		ok: true,
+	});
+	expect(await target(workspace, "title")).toMatchObject({
+		change: { type: "title", from: "Working title", to: "Reviewed title" },
+		undoUntil: expect.any(Number),
+	});
+});
+
 it("restores a direct agent title edit as a person and keeps the original Activity", async () => {
-	const { workspace, update, ok } = await setup();
+	const { workspace, update, ok } = await setup(owner);
 	await workspace.syncMember(human);
 	expect(await update(agent, "rename", { title: "Renamed by Triage" })).toMatchObject({ ok: true });
 	const original = await target(workspace, "title");
@@ -366,7 +385,7 @@ it("restores a direct agent title edit as a person and keeps the original Activi
 it.each([false, true])(
 	"undoes independent fields in a title chain batch (human rewrite: %s)",
 	async (rewrite) => {
-		const { workspace, update, ok } = await setup();
+		const { workspace, update, ok } = await setup(owner);
 		await workspace.syncMember(human);
 		expect(await update(agent, "first-title", { title: "First title", estimate: 5 })).toMatchObject(
 			{
@@ -456,7 +475,7 @@ it.each([false, true])(
 	},
 );
 
-async function setup() {
+async function setup(creator: MemberProfile = agent) {
 	const workspace = freshWorkspace();
 	await workspace.syncMember(owner);
 	await workspace.syncMember(agent);
@@ -471,7 +490,7 @@ async function setup() {
 		name: "team.create",
 		args: { id: "team-1", key: "ENG", name: "Engineering" },
 	});
-	const created = await ok(agent, "create-issue", {
+	const created = await ok(creator, "create-issue", {
 		name: "issue.create",
 		args: { id: ISSUE_ID, teamId: "team-1", title: "Triage me", sortOrder: "a0", priority: 3 },
 	});
@@ -1082,7 +1101,7 @@ it.each(["deadline", "compaction"])("reports an expired target after %s", async 
 });
 
 it("does not offer undo for a mixed patch or retrofit legacy activity with a matching journal", async () => {
-	const { workspace, update } = await setup();
+	const { workspace, update } = await setup(owner);
 	expect(
 		await update(agent, "mixed", {
 			priority: 1,

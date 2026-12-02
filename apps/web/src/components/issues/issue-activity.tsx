@@ -481,7 +481,7 @@ function UndoActivityAction({
 						setConfirming(false);
 					}}
 				>
-					{`Restore the ${field} to ${value}.`}
+					<span className="wrap-anywhere">{`Restore the ${field} to ${value}.`}</span>
 				</ConfirmDialog>
 			)}
 		</>

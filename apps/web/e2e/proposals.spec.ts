@@ -156,7 +156,7 @@ test("a person confirms an activity undo offline and it reaches the server befor
 
 test("a person restores the previous title after a direct agent rename", async ({ page }) => {
 	const { slug } = await startWorkspace(page);
-	const priorTitle = unique("Review <draft> & notes");
+	const priorTitle = unique(`Review <draft> & ${"A".repeat(480)}`);
 	const agentTitle = "Ready for review";
 	await createIssue(page, priorTitle);
 	await expect(syncBadge(page)).toHaveText("Live");
@@ -183,9 +183,13 @@ test("a person restores the previous title after a direct agent rename", async (
 		.filter({ hasText: `Triage renamed the issue to “${agentTitle}”` });
 	await original.getByRole("button", { name: "Undo title change", exact: true }).click();
 	const confirmation = page.getByRole("dialog", { name: "Revert title?" });
+	await page.setViewportSize({ width: 390, height: 844 });
 	await expect(
 		confirmation.getByText(`Restore the title to “${priorTitle}”.`, { exact: true }),
 	).toBeVisible();
+	await expect
+		.poll(() => confirmation.evaluate((dialog) => dialog.scrollWidth - dialog.clientWidth))
+		.toBeLessThanOrEqual(1);
 	await confirmation.getByRole("button", { name: "Revert", exact: true }).click();
 	await expect(title).toHaveValue(priorTitle);
 	await expect(activity.getByText(`reverted the title to “${priorTitle}”`)).toBeVisible();

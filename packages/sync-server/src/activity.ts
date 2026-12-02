@@ -33,6 +33,19 @@ interface IssueOrigin {
 	createdAt: number;
 }
 
+function isDraftingChange(
+	issue: IssueOrigin,
+	actorId: string,
+	change: ActivityChange,
+	now: number,
+): boolean {
+	return (
+		(change.type === "title" || change.type === "description") &&
+		actorId === issue.creatorId &&
+		now - issue.createdAt <= ACTIVITY_MERGE_WINDOW_MS
+	);
+}
+
 /**
  * Decides how a change joins an issue's history, given its latest entry. Saving as you type,
  * clicking through statuses or toggling a label then reads as one change, and a change that is
@@ -52,11 +65,7 @@ export function mergeActivity(
 ): MergeDecision {
 	if (proposedBy !== null || source !== null) return append;
 	if (!latest) {
-		const drafting =
-			actorId === issue.creatorId &&
-			now - issue.createdAt <= ACTIVITY_MERGE_WINDOW_MS &&
-			(change.type === "title" || change.type === "description");
-		return drafting ? { kind: "skip" } : { kind: "append" };
+		return isDraftingChange(issue, actorId, change, now) ? { kind: "skip" } : append;
 	}
 	if (
 		latest.actorId !== actorId ||
@@ -146,15 +155,24 @@ export function recordActivity(
 	source: ActivitySource | null = null,
 	history?: ActivityRecording,
 ): void {
-	const latest = history
-		? undefined
-		: db
-				.select()
-				.from(schema.activities)
-				.where(eq(schema.activities.issueId, issue.id))
-				.orderBy(sql`rowid desc`)
-				.limit(1)
-				.get();
+	// Undo candidates need their own entries, but the creator's initial drafting still has no entry.
+	const possibleDraft =
+		history &&
+		"candidates" in history &&
+		proposedBy === null &&
+		source === null &&
+		isDraftingChange(issue, actorId, change, changes.now);
+	const latest =
+		history && !possibleDraft
+			? undefined
+			: db
+					.select()
+					.from(schema.activities)
+					.where(eq(schema.activities.issueId, issue.id))
+					.orderBy(sql`rowid desc`)
+					.limit(1)
+					.get();
+	if (possibleDraft && !latest) return;
 
 	const decision = history
 		? append
