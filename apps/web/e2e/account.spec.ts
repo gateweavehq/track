@@ -251,6 +251,38 @@ test("a reset response for a replaced token does not end the new link", async ({
 	await expect(page.getByRole("heading", { name: "Password changed" })).toBeVisible();
 });
 
+test("a reset success for a replaced token does not complete the new link", async ({ page }) => {
+	const posts: unknown[] = [];
+	let releaseFirst!: () => void;
+	const firstAnswered = new Promise<void>((resolve) => {
+		releaseFirst = resolve;
+	});
+	await page.route("**/api/auth/reset-password", async (route) => {
+		const body = route.request().postDataJSON();
+		posts.push(body);
+		if (body.token === "replaced-success-token") await firstAnswered;
+		await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+	});
+
+	await page.goto("/reset-password#replaced-success-token");
+	await waitForHydration(page);
+	await page.getByLabel("New password", { exact: true }).fill("a-new-password");
+	await page.getByLabel("Repeat it").fill("a-new-password");
+	await page.getByRole("button", { name: "Change password" }).click();
+	await expect.poll(() => posts.length).toBe(1);
+
+	await page.evaluate(() => {
+		window.location.hash = "fresh-fragment-token";
+	});
+	const firstResponse = page.waitForResponse("**/api/auth/reset-password");
+	releaseFirst();
+	await firstResponse;
+
+	// The held success belongs to the replaced link; the new link must not inherit it.
+	await expect(page.getByRole("heading", { name: "Password changed" })).not.toBeVisible();
+	await expect(page.getByLabel("New password", { exact: true })).toBeVisible();
+});
+
 test("the reset form submits the current fragment, not a query token", async ({ page }) => {
 	const posts: unknown[] = [];
 	await page.route("**/api/auth/reset-password", async (route) => {

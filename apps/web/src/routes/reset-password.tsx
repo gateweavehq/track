@@ -66,7 +66,9 @@ function ResetPasswordPage() {
 		}
 		setPending(true);
 		setError(null);
-		const submittedToken = token;
+		// The fragment can move on before React re-renders; the ref is what the browser shows now.
+		const submittedToken = currentToken.current;
+		if (!submittedToken) return;
 		const result = await authClient.resetPassword({ newPassword: password, token: submittedToken });
 		if (currentToken.current !== submittedToken) return;
 		setPending(false);
