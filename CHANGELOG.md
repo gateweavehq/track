@@ -8,6 +8,45 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.52.1] - 2026-12-02
+
+Sealing webhook signing secrets fails closed: a `SECRETS_KEY` that is set but unusable no longer
+leaves secrets in plaintext, and it never takes a workspace down. The self-hosting guide covers
+making, setting and rotating the key. There is no sync protocol change (it stays at 33), and there
+are no migrations.
+
+### Fixed
+
+- **An unusable sealing key no longer means plaintext.** In 0.52.0, a `SECRETS_KEY` or
+  `SECRETS_KEY_PREVIOUS` that was not base64 or decoded to fewer than 32 bytes was treated as
+  unset, so webhook secrets stayed in plaintext without a word. Now such a key is refused:
+  - **The workspace keeps working.** Issues, sync and everything else go on as before, and the
+    reason is logged with the setting's name, never its value.
+  - **Webhooks wait.** Creating a webhook or rotating its secret answers that the key is invalid,
+    and deliveries stay pending, retried each minute, until the key is fixed. Nothing is sealed or
+    delivered with plaintext meanwhile.
+
+  ([#472](https://github.com/gateweavehq/track/pull/472))
+- **Seals are always bound to their workspace.** A workspace object reached without its name, as
+  an alarm set by an older version can be, no longer seals under a shared fallback scope. With a
+  key set, it skips only webhook deliveries, which go out once the workspace is reached by name
+  again. ([#472](https://github.com/gateweavehq/track/pull/472))
+
+### If you run your own
+
+- **The protocol stays at 33**, and there is no workspace or D1 migration.
+- **`SECRETS_KEY` is still optional.** Without it nothing changes: webhook secrets are stored in
+  plaintext as before 0.52.0, and deliveries work as usual.
+- **If you set it**, use 32 random bytes as base64 (`openssl rand -base64 32`). A malformed or
+  short `SECRETS_KEY` or `SECRETS_KEY_PREVIOUS` now stops sealing with a clear error in the logs,
+  instead of keeping plaintext: webhook create and rotate refuse, and deliveries wait until you
+  fix the key. Seals made under 0.52.0 still open.
+- **Rotating the key:** put the current key in `SECRETS_KEY_PREVIOUS` before or together with the
+  new `SECRETS_KEY` (each `secret put` deploys on its own), wait at least 24 hours so every
+  workspace wakes and seals again, then delete `SECRETS_KEY_PREVIOUS`. A lost key means rotating
+  every webhook's secret. See "Sealing webhook signing secrets" in `docs/self-hosting.md`.
+- **Rolling back to 0.52.0** works, but there a malformed key counts as unset again.
+
 ## [0.52.0] - 2026-12-02
 
 Workspace rules answer the workspace's own writes, a person can undo an agent's priority or
