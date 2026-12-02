@@ -77,6 +77,12 @@ describe("a server that sends no email", () => {
 		expect(fromGuide(LIST)).not.toContain("@");
 	});
 
+	it("prints the token only in the fragment of the link", () => {
+		expect(fromGuide(/echo "(https:\/\/your-server\/reset-password[^"]*)"/)).toBe(
+			"https://your-server/reset-password#$TOKEN",
+		);
+	});
+
 	it("lets whoever runs it help someone back in, as the guide says, once", async () => {
 		const email = "locked-out@reset.test";
 		const entered = await post("/sign-up/email", { name: "Ada", email, password: PASSWORD });
