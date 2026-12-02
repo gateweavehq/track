@@ -14,7 +14,7 @@ import * as schema from "../src/db/schema";
 import { freshWorkspace, type Workspace, whole } from "./client";
 
 /** The oplog rows of one entity, as the workspace stores them. */
-function oplogActors(workspace: Workspace, entity: string, entityId: string) {
+function oplogActors(workspace: Workspace, entityId: string) {
 	return runInDurableObject(workspace, (_, state) =>
 		drizzle(state.storage, { schema })
 			.select({ actorId: schema.oplog.actorId })
@@ -278,7 +278,7 @@ describe("rules", () => {
 	});
 
 	it("fails as a whole when an action does not fit the issue's team", async () => {
-		const { as, ok, createIssue, issue, ruleLogs } = await setup();
+		const { ok, createIssue, issue, ruleLogs } = await setup();
 		await ok(owner, {
 			name: "rule.create",
 			args: {
@@ -409,7 +409,7 @@ describe("rules", () => {
 		const { workspace, ok, createIssue } = await setup();
 		await ok(owner, assignOnBug(coder.id));
 		await createIssue("i-1", { labelIds: ["bug"] });
-		const actors = await oplogActors(workspace, "issue", "i-1");
+		const actors = await oplogActors(workspace, "i-1");
 		expect(actors).toContain(ruleActorId("rule-1"));
 		// The person's own write is still theirs.
 		expect(actors).toContain(alice.id);

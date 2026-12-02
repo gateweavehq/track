@@ -9,7 +9,6 @@ import {
 	MAX_LABELS_PER_ISSUE,
 	MAX_REQUESTER_QUOTE_LENGTH,
 	MAX_RULE_DEPTH,
-	MAX_RULE_LOG_ENTRIES,
 	MAX_VIEWS,
 	type Mutation,
 	type MutationArgs,
