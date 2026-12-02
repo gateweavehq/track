@@ -211,11 +211,14 @@ import {
 	reserveFileStorage,
 	type StorageReservation,
 } from "./storage";
+import { type SecretsKeySettings, type WebhookSealer, webhookSealer } from "./webhook-secrets";
 import {
 	createWebhook,
 	deleteWebhook,
 	deliverDue,
 	listWebhooks,
+	maintainWebhookSecrets,
+	newWebhookSecret,
 	nextDeliveryAt,
 	pruneDeliveries,
 	queueTest,
@@ -349,6 +352,8 @@ interface SocketState {
 /** One instance per workspace. Owns the workspace's data and fans changes out to clients. */
 export class WorkspaceDO extends DurableObject {
 	readonly #db: Db;
+	readonly #env: Cloudflare.Env;
+	#sealer: Promise<WebhookSealer | null> | null = null;
 	#activeSnapshotCaptures = new Map<
 		symbol,
 		{ memberId: string; capture: ReturnType<typeof readSnapshotResponse> }
@@ -361,6 +366,7 @@ export class WorkspaceDO extends DurableObject {
 
 	constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
 		super(ctx, env);
+		this.#env = env;
 		this.#db = drizzle(ctx.storage, { schema });
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
 		void ctx.blockConcurrencyWhile(async () => {
@@ -383,8 +389,13 @@ export class WorkspaceDO extends DurableObject {
 				return;
 			}
 			// A half-filled copy runs nothing either, until the move that fills it starts it.
-			if (this.#move === null && (await ctx.storage.getAlarm()) === null) {
-				await ctx.storage.setAlarm(Date.now() + COMPACTION_INTERVAL_MS);
+			if (this.#move === null) {
+				await maintainWebhookSecrets(this.#db, await this.#webhookSealer(), (fn) =>
+					ctx.storage.transactionSync(fn),
+				);
+				if ((await ctx.storage.getAlarm()) === null) {
+					await ctx.storage.setAlarm(Date.now() + COMPACTION_INTERVAL_MS);
+				}
 			}
 		});
 	}
@@ -826,15 +837,17 @@ export class WorkspaceDO extends DurableObject {
 	}
 
 	/** Adds a webhook. Its secret is in the result, and never again. */
-	createWebhook(
+	async createWebhook(
 		member: MemberProfile,
 		link: WorkspaceLink,
 		input: WebhookInput,
-	): WebhookResult<{ webhook: Webhook; secret: string }> {
+	): Promise<WebhookResult<{ webhook: Webhook; secret: string }>> {
+		const secret = newWebhookSecret();
+		const storedSecret = await this.#storedWebhookSecret(secret);
 		return this.#manage(member, () => {
 			saveLink(this.#db, link);
 			const now = Date.now();
-			const created = createWebhook(this.#db, link, input, now);
+			const created = createWebhook(this.#db, link, input, now, secret, storedSecret);
 			this.#audit(member, "webhook.created", webhookTarget(created.webhook), now);
 			return created;
 		});
@@ -890,10 +903,12 @@ export class WorkspaceDO extends DurableObject {
 		});
 	}
 
-	rotateWebhookSecret(member: MemberProfile, id: string): WebhookResult<string> {
+	async rotateWebhookSecret(member: MemberProfile, id: string): Promise<WebhookResult<string>> {
+		const secret = newWebhookSecret();
+		const storedSecret = await this.#storedWebhookSecret(secret);
 		return this.#manage(member, () => {
 			const now = Date.now();
-			const secret = rotateSecret(this.#db, shortId.parse(id), now);
+			rotateSecret(this.#db, shortId.parse(id), now, secret, storedSecret);
 			const webhook = findWebhookRow(this.#db, shortId.parse(id));
 			if (webhook) this.#audit(member, "webhook.secretRotated", webhookTarget(webhook), now);
 			return secret;
@@ -1513,7 +1528,7 @@ export class WorkspaceDO extends DurableObject {
 			),
 		);
 		const transact: Transact = (fn) => this.ctx.storage.transactionSync(fn);
-		const more = await deliverDue(this.#db, transact);
+		const more = await deliverDue(this.#db, transact, await this.#webhookSealer());
 		const digests = this.ctx.storage.transactionSync(() => takeDueDigests(this.#db, Date.now()));
 		await Promise.all(
 			digests.map((digest) =>
@@ -1615,6 +1630,21 @@ export class WorkspaceDO extends DurableObject {
 			if (!(error instanceof MutationRejected)) throw error;
 			send(ws, { type: "reject", id, reason: error.reason, message: error.message });
 		}
+	}
+
+	/** The deployment's secret-sealing settings. Tests and the app may narrow what the object gets. */
+	protected secretsKeySettings(): SecretsKeySettings {
+		return this.#env as unknown as SecretsKeySettings;
+	}
+
+	async #webhookSealer(): Promise<WebhookSealer | null> {
+		this.#sealer ??= webhookSealer(this.secretsKeySettings(), this.ctx.id.name ?? "workspace");
+		return this.#sealer;
+	}
+
+	async #storedWebhookSecret(secret: string): Promise<string> {
+		const sealer = await this.#webhookSealer();
+		return sealer ? sealer.seal(secret) : secret;
 	}
 
 	/** Runs an admin's change to the workspace's settings in a transaction. Anyone else is refused. */

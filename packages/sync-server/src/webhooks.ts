@@ -19,6 +19,13 @@ import { z } from "zod";
 import * as schema from "./db/schema";
 import { MutationRejected } from "./rejected";
 import { type Db, toComment, toIssue, toProject, toProjectUpdate, toProposal } from "./state";
+import {
+	fromBase64,
+	isSealedSecret,
+	sealedKeyId,
+	toBase64,
+	type WebhookSealer,
+} from "./webhook-secrets";
 
 /**
  * Webhooks, delivered by the workspace's own Durable Object. A change queues its deliveries in
@@ -431,6 +438,8 @@ export function createWebhook(
 	link: WorkspaceLink,
 	input: WebhookInput,
 	now: number,
+	secret = newSecret(),
+	storedSecret = secret,
 ): { webhook: Webhook; secret: string } {
 	const fields = parse(webhookInput, input);
 	checkUrl(fields.url, link);
@@ -443,11 +452,11 @@ export function createWebhook(
 	}
 	checkTargets(db, fields);
 
-	const secret = newSecret();
 	const row: schema.WebhookRow = {
 		id: crypto.randomUUID(),
 		...fields,
-		secret,
+		secret: storedSecret,
+		secretStart: secret.slice(0, SECRET_PREFIX.length + 4),
 		active: true,
 		createdAt: now,
 		updatedAt: now,
@@ -490,11 +499,20 @@ export function deleteWebhook(db: Db, id: string): void {
 }
 
 /** Replaces the secret. Deliveries signed with the old one fail until the receiver has the new. */
-export function rotateSecret(db: Db, id: string, now: number): string {
+export function rotateSecret(
+	db: Db,
+	id: string,
+	now: number,
+	secret = newSecret(),
+	storedSecret = secret,
+): string {
 	const webhook = findWebhook(db, id);
-	const secret = newSecret();
 	db.update(schema.webhooks)
-		.set({ secret, updatedAt: now })
+		.set({
+			secret: storedSecret,
+			secretStart: secret.slice(0, SECRET_PREFIX.length + 4),
+			updatedAt: now,
+		})
 		.where(eq(schema.webhooks.id, webhook.id))
 		.run();
 	return secret;
@@ -631,12 +649,54 @@ function dropUnwanted(db: Db, webhook: schema.WebhookRow, now: number): void {
 	}
 }
 
-function newSecret(): string {
+export function newWebhookSecret(): string {
 	return SECRET_PREFIX + toBase64(crypto.getRandomValues(new Uint8Array(24)));
 }
 
-function toWebhook({ secret, ...row }: schema.WebhookRow): Webhook {
-	return { ...row, secretStart: secret.slice(0, SECRET_PREFIX.length + 4) };
+function newSecret(): string {
+	return newWebhookSecret();
+}
+
+/**
+ * Seals plaintext rows and reseals rows under the previous key when the object wakes. Rows no
+ * key opens are left alone; delivery reports them without exposing what is stored.
+ */
+export async function maintainWebhookSecrets(
+	db: Db,
+	sealer: WebhookSealer | null,
+	transact: <T>(fn: () => T) => T = (fn) => fn(),
+): Promise<void> {
+	if (!sealer) return;
+	const rows = db
+		.select({ id: schema.webhooks.id, secret: schema.webhooks.secret })
+		.from(schema.webhooks)
+		.all();
+	const sealed: { id: string; secret: string }[] = [];
+	for (const row of rows) {
+		try {
+			const plaintext = isSealedSecret(row.secret) ? await sealer.open(row.secret) : row.secret;
+			if (isSealedSecret(row.secret) && sealedKeyId(row.secret) === sealer.currentId) continue;
+			sealed.push({ id: row.id, secret: await sealer.seal(plaintext) });
+		} catch {
+			// Delivery gives the actionable failure; a bad row must not keep the workspace asleep.
+		}
+	}
+	// Encryption is asynchronous, so the write itself happens only after every value is ready.
+	transact(() => {
+		for (const row of sealed) {
+			db.update(schema.webhooks)
+				.set({ secret: row.secret })
+				.where(eq(schema.webhooks.id, row.id))
+				.run();
+		}
+	});
+}
+
+function toWebhook({ secret, secretStart, ...row }: schema.WebhookRow): Webhook {
+	return {
+		...row,
+		secretStart: secretStart ?? secret.slice(0, SECRET_PREFIX.length + 4),
+	};
 }
 
 function toDelivery({ payload: _, ...row }: schema.WebhookDeliveryRow): WebhookDelivery {
@@ -659,7 +719,11 @@ type Outcome = { ok: boolean; responseStatus: number | null; error: string | nul
 export type Transact = <T>(fn: () => T) => T;
 
 /** Sends the deliveries that are due. Returns whether more were due than one round sends. */
-export async function deliverDue(db: Db, transact: Transact): Promise<boolean> {
+export async function deliverDue(
+	db: Db,
+	transact: Transact,
+	sealer: WebhookSealer | null = null,
+): Promise<boolean> {
 	const claims = transact(() => claimDue(db, Date.now()));
 	let next = 0;
 	const worker = async () => {
@@ -670,7 +734,7 @@ export async function deliverDue(db: Db, transact: Transact): Promise<boolean> {
 			// changed or deleted, or someone it names can delete their account. It goes as they are now.
 			const current = stillToSend(db, claim.id);
 			if (current === undefined) continue;
-			const outcome = await attempt({ ...claim, ...current });
+			const outcome = await attempt({ ...claim, ...current }, sealer);
 			transact(() => recordOutcome(db, claim, outcome, Date.now()));
 		}
 	};
@@ -753,7 +817,21 @@ function stillToSend(db: Db, id: string): Pick<Claim, "payload" | "url" | "secre
 		.get();
 }
 
-async function attempt(claim: Claim): Promise<Outcome> {
+async function attempt(claim: Claim, sealer: WebhookSealer | null): Promise<Outcome> {
+	let secret = claim.secret;
+	if (isSealedSecret(claim.secret)) {
+		try {
+			if (!sealer) throw new Error("no key");
+			secret = await sealer.open(claim.secret);
+		} catch {
+			console.error("webhook: signing secret could not be opened", { deliveryId: claim.id });
+			return {
+				ok: false,
+				responseStatus: null,
+				error: "The signing secret cannot be opened. Make a new secret for this webhook.",
+			};
+		}
+	}
 	const timestamp = Math.floor(Date.now() / 1000);
 	try {
 		const response = await fetch(claim.url, {
@@ -763,7 +841,7 @@ async function attempt(claim: Claim): Promise<Outcome> {
 				"User-Agent": "Gateweave-Track-Webhooks/1",
 				"webhook-id": claim.id,
 				"webhook-timestamp": String(timestamp),
-				"webhook-signature": await sign(claim.secret, claim.id, timestamp, claim.payload),
+				"webhook-signature": await sign(secret, claim.id, timestamp, claim.payload),
 			},
 			body: claim.payload,
 			// A redirect could lead anywhere, so it counts as a failure.
@@ -830,14 +908,6 @@ export async function sign(
 		new TextEncoder().encode(`${id}.${timestamp}.${body}`),
 	);
 	return `v1,${toBase64(new Uint8Array(mac))}`;
-}
-
-function toBase64(bytes: Uint8Array): string {
-	return btoa(String.fromCharCode(...bytes));
-}
-
-function fromBase64(text: string): Uint8Array<ArrayBuffer> {
-	return Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
 }
 
 function describe(error: unknown): string {

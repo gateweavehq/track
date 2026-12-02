@@ -44,6 +44,7 @@ import m0042 from "./0042_panels.sql";
 import m0043 from "./0043_rules.sql";
 import m0044 from "./0044_agent_issue_edits.sql";
 import m0045 from "./0045_activity_undo.sql";
+import m0046 from "./0046_webhook-secret-start.sql";
 import journal from "./meta/_journal.json";
 
 export default {
@@ -95,5 +96,6 @@ export default {
 		m0043,
 		m0044,
 		m0045,
+		m0046,
 	},
 };

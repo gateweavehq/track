@@ -151,6 +151,8 @@ updating. A site key missing there means the request forms were not open.
 | ----------------------------- | ----------------------------------------------------------------------------- |
 | `BETTER_AUTH_SECRET`          | Signs sessions. Required.                                                     |
 | `BETTER_AUTH_URL`             | The address people use, such as `https://track.example.com`. Turns on MCP.    |
+| `SECRETS_KEY`                 | Seals webhook signing secrets. Base64, at least 32 bytes.                     |
+| `SECRETS_KEY_PREVIOUS`        | The replaced `SECRETS_KEY`, while rows sealed under it are sealed again.      |
 | `ID_ISSUER`                   | Gateweave ID's issuer. Turns on machine readers, with `BETTER_AUTH_URL`.      |
 | `GITHUB_CLIENT_ID`            | Turns on "Sign in with GitHub", with `GITHUB_CLIENT_SECRET`.                  |
 | `GITHUB_CLIENT_SECRET`        | The client secret of the same GitHub OAuth app.                               |

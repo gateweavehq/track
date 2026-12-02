@@ -8,6 +8,12 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## Unreleased
+
+### If you run your own
+
+Set `SECRETS_KEY` (`openssl rand -base64 32`, as a secret) so webhook signing secrets are sealed in each workspace's database. Keep a replaced key as `SECRETS_KEY_PREVIOUS` until workspaces have woken and been sealed again. Without `SECRETS_KEY`, Track keeps the previous plaintext-at-rest behavior. Secrets stored before this change remain in older backups, so rotate webhook secrets if those backups are not trusted.
+
 ## [0.51.1] - 2026-11-27
 
 This release adds docs: a quickstart, an MCP reference page and three recipes for working Track

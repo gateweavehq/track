@@ -322,6 +322,7 @@ describe("statuses", () => {
 			db.run(sql`drop table rule_logs`);
 			db.run(sql`drop table rules`);
 			db.run(sql`alter table activities drop column undo`);
+			db.run(sql`alter table webhooks drop column secret_start`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${first.when}`);
 			await migrate(db, migrations);
 		});

@@ -503,8 +503,10 @@ export const webhooks = sqliteTable("webhooks", {
 	events: text("events", { mode: "json" }).$type<WebhookEventType[]>().notNull(),
 	teamId: text("team_id"),
 	agentId: text("agent_id"),
-	/** `whsec_` and base64. Kept as is, since signing needs it. */
+	/** `whsec_` and base64 when unsealed, or the deployment-sealed form of it. */
 	secret: text("secret").notNull(),
+	/** The plaintext secret's first characters, kept apart so the sealed secret stays hidden. */
+	secretStart: text("secret_start"),
 	active: integer("active", { mode: "boolean" }).notNull(),
 	createdAt: integer("created_at").notNull(),
 	updatedAt: integer("updated_at").notNull(),
