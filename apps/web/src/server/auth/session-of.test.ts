@@ -13,11 +13,13 @@ import { DELETE_ACCOUNT } from "./delete-account";
 
 let real: D1Database;
 let dispose: () => Promise<void>;
+let invitationFixture: Awaited<ReturnType<typeof invitationReadFixture>>;
 
 beforeAll(async () => {
 	({ d1: real, dispose } = await migratedD1("session-of-test"));
 	// As the Worker tests do, so that a test can make people at will.
 	await real.prepare("UPDATE deployment SET sign_up = 'open' WHERE id = 1").run();
+	invitationFixture = await invitationReadFixture();
 });
 
 afterAll(async () => {
@@ -84,6 +86,13 @@ async function signedUp(email: string, settings: Partial<AuthConfig> = {}) {
 }
 
 type Person = Awaited<ReturnType<typeof signedUp>>;
+
+/** Each invitation read gets its own auth context and fault counters over the signed fixture. */
+function invitationReader({ id, email, cookie }: Pick<Person, "id" | "email" | "cookie">): Person {
+	const { database, state } = faulty(real);
+	const { db, auth } = authOn(database);
+	return { id, email, cookie, db, auth, state };
+}
 
 async function send(
 	person: Pick<Person, "auth">,
@@ -156,6 +165,15 @@ async function workspaceWithInvitation(owner: Person, member: Person, slug: stri
 	};
 }
 
+/** Better Auth refreshes sessions after a day, so these fresh read-only fixtures stay unchanged. */
+async function invitationReadFixture() {
+	const owner = await signedUp("invitation-owner@guards.test");
+	const member = await signedUp("invitation-member@guards.test");
+	const outsider = await signedUp("invitation-outsider@guards.test");
+	const workspace = await workspaceWithInvitation(owner, member, "invitation-reads");
+	return { owner, member, outsider, ...workspace };
+}
+
 async function passwordOf({ db, id }: Person) {
 	const row = await db
 		.select({ password: schema.account.password })
@@ -191,13 +209,8 @@ function tampered(cookie: string) {
 
 describe.each(FAILED_READS)("when the read of a session fails %s", (_how, failures, message) => {
 	it("a workspace's invitations are not listed", async () => {
-		const owner = await signedUp(`owner-${failures}@guards.test`);
-		const member = await signedUp(`member-${failures}@guards.test`);
-		const { list, invitationId, invited } = await workspaceWithInvitation(
-			owner,
-			member,
-			`failed-${failures}`,
-		);
+		const member = invitationReader(invitationFixture.member);
+		const { list, invitationId, invited } = invitationFixture;
 		const failed = failTheSessionRead(member, failures, message);
 
 		const answer = await send(member, list, { cookie: member.cookie });
@@ -259,9 +272,8 @@ describe.each(FAILED_READS)("when the read of a session fails %s", (_how, failur
 
 describe("when the session cannot be read at all", () => {
 	it("a hook answers 500 before the endpoint can answer", async () => {
-		const owner = await signedUp("owner-gone@guards.test");
-		const member = await signedUp("member-gone@guards.test");
-		const { list, invitationId } = await workspaceWithInvitation(owner, member, "gone");
+		const member = invitationReader(invitationFixture.member);
+		const { list, invitationId } = invitationFixture;
 		member.state.only = SESSION_READ;
 		member.state.failures = 100;
 
@@ -276,10 +288,10 @@ describe("when the session cannot be read at all", () => {
 // someone with no session gets the endpoint's own answer.
 describe("when the database answers", () => {
 	it("invitations are listed for someone who may invite, and for nobody else", async () => {
-		const owner = await signedUp("owner@guards.test");
-		const member = await signedUp("member@guards.test");
-		const stranger = await signedUp("stranger@guards.test");
-		const { list, invitationId } = await workspaceWithInvitation(owner, member, "answers");
+		const owner = invitationReader(invitationFixture.owner);
+		const member = invitationReader(invitationFixture.member);
+		const stranger = invitationReader(invitationFixture.outsider);
+		const { list, invitationId } = invitationFixture;
 		member.state.sent.length = 0;
 
 		const refused = await send(member, list, { cookie: member.cookie });
