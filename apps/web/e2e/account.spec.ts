@@ -177,10 +177,29 @@ test("someone signs out everywhere with no password, and a copy of their cookie 
 		const account = await context.newPage();
 		await account.goto("/settings/account");
 		await waitForHydration(account);
+		await account.evaluate(() => {
+			window.localStorage.setItem(
+				"gateweave.track.pendingInvitation",
+				JSON.stringify({
+					invitations: {
+						"pending-invitation": {
+							expiresAt: Date.now() + 60_000,
+							updatedAt: Date.now(),
+							flow: "pending-flow",
+						},
+					},
+				}),
+			);
+		});
 		await account.getByRole("button", { name: "Sign out everywhere" }).click();
 		await expect(
 			account.getByRole("heading", { name: "You are signed out everywhere" }),
 		).toBeVisible();
+		expect(
+			await account.evaluate(() =>
+				window.localStorage.getItem("gateweave.track.pendingInvitation"),
+			),
+		).toBeNull();
 
 		// The other device hears at once, and this browser's other tab goes with its local copy.
 		await expect(elsewhere.getByRole("heading", { name: "Your session has ended" })).toBeVisible();

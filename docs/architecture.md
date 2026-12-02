@@ -224,10 +224,16 @@ so it refuses to invite anyone as an agent or to give the role to anyone; only t
 plugin does. Code that decides what a role may do asks `isAdminRole` (in `packages/protocol`)
 rather than comparing with `member`, so an agent can never be taken for an admin.
 
-An invitation is for one email address and lasts seven days. Its link is `/invite/:id`. When email
-is on and the admin has verified their own address, Track emails the link (see
-[Email](#email)). Otherwise, the admin copies the link and sends it themselves. Accepting requires
-being signed in with the invited address; Better Auth checks that.
+An invitation is for one email address and lasts seven days. Its link is `/invite#id`: the bearer
+id stays in the fragment, which no request carries. The browser keeps one short-lived handoff per
+invitation in local storage while sign-in or verification leaves the page, binds that return with a
+random flow name rather than the bearer id, and clears only the matching handoff when the invitation
+is answered.
+An ordinary sign-out, signing out everywhere or deleting the account clears every handoff; the
+invite page's account-switch sign-out keeps them so the invited person can come back. Links made
+before this form, `/invite/:id`, still open until their invitations expire. When email is on and the admin has verified their own address, Track emails the
+link (see [Email](#email)). Otherwise, the admin copies the link and sends it themselves. Accepting
+requires being signed in with the invited address; Better Auth checks that.
 
 Where sign-up is open, which is the default, anyone can sign up with any address, so being signed
 in with the invited address proves nothing by itself. Where email is on, accepting also requires a verified address
@@ -773,8 +779,10 @@ tools. Registration is the enforcement point for tool visibility, and the tools 
 their own schemas and pagination caps. A wrapping WorkspaceAccess pseudonymizes member email
 addresses before the shared read tools format them. Each accepted call is pre-written to D1's
 `external_mcp_audit` table and then marked success, error or refused; the row carries actor,
-client, consent, workspace, tool, canonical-input hash, outcome and timestamps, never payloads.
-The durable rate limiter applies per-client/person and per-client/workspace quotas. OAuth client,
+client, consent, the verified pinned workspace, a fixed tool category, canonical-input hash,
+outcome and timestamps, never payloads. Unregistered tools are only the fixed `hidden-tool`
+category, even when their requested input names another workspace. The durable rate limiter
+applies per-client/person and per-client/workspace quotas. OAuth client,
 grant, key and sync internals remain authoritative in their existing tables; the façade adds no
 second source of truth.
 

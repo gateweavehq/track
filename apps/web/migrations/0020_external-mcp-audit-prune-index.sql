@@ -1,0 +1,1 @@
+CREATE INDEX `externalMcpAudit_created_idx` ON `external_mcp_audit` (`created_at`);
