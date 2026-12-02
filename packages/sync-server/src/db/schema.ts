@@ -477,8 +477,9 @@ export const appliedMutations = sqliteTable(
 interface AgentIssueEdit {
 	/** The direct issue write's version. Its client id is in applied_mutations. */
 	version: number;
-	priority?: { before: IssuePriority; after: IssuePriority };
-	estimate?: { before: number | null; after: number | null };
+	// Older rows omit previousStamp. Null records a field with no prior stamp.
+	priority?: { before: IssuePriority; after: IssuePriority; previousStamp?: FieldStamp | null };
+	estimate?: { before: number | null; after: number | null; previousStamp?: FieldStamp | null };
 }
 
 /** Direct edits by an agent member, retained for as long as the mutation id. */
