@@ -88,6 +88,18 @@ describe("pending invitation storage", () => {
 		expect(values.get(STORAGE_KEY)).not.toContain("invitation-2");
 	});
 
+	it("keeps the flow already in flight when the same invitation opens again", () => {
+		stubStorage();
+		rememberPendingInvitation("invitation-1", "flow-1", 1_000);
+		rememberPendingInvitation("invitation-1", "flow-2", 2_000);
+
+		expect(readPendingInvitationForFlow("flow-1", 2_001)).toEqual({
+			invitationId: "invitation-1",
+			flow: "flow-1",
+		});
+		expect(readPendingInvitationForFlow("flow-2", 2_001)).toBeUndefined();
+	});
+
 	it("finds exactly the invitation a sign-in or verification return names", () => {
 		stubStorage();
 		rememberPendingInvitation("invitation-1", "flow-1", 1_000);
@@ -98,6 +110,25 @@ describe("pending invitation storage", () => {
 			flow: "flow-1",
 		});
 		expect(readPendingInvitationForFlow("missing-flow", 2_001)).toBeUndefined();
+	});
+
+	it("drops malformed entries without dropping a valid one", () => {
+		const values = stubStorage();
+		values.set(
+			STORAGE_KEY,
+			JSON.stringify({
+				invitations: {
+					"bad/id": { expiresAt: 9_000, updatedAt: 3_000, flow: "bad-flow" },
+					"missing-fields": { updatedAt: 4_000, flow: "bad-flow" },
+					"valid-invitation": { expiresAt: 9_000, updatedAt: 2_000, flow: "valid-flow" },
+				},
+			}),
+		);
+
+		expect(readPendingInvitation(5_000)).toEqual({
+			invitationId: "valid-invitation",
+			flow: "valid-flow",
+		});
 	});
 
 	it("reads a handoff written in the original single-entry shape", () => {

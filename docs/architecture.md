@@ -229,9 +229,9 @@ id stays in the fragment, which no request carries. The browser keeps one short-
 invitation in local storage while sign-in or verification leaves the page, binds that return with a
 random flow name rather than the bearer id, and clears only the matching handoff when the invitation
 is answered.
-An ordinary sign-out clears every handoff; the invite page's account-switch sign-out keeps them so
-the invited person can come back. Links made before this form, `/invite/:id`, still open until their
-invitations expire. When email is on and the admin has verified their own address, Track emails the
+An ordinary sign-out, signing out everywhere or deleting the account clears every handoff; the
+invite page's account-switch sign-out keeps them so the invited person can come back. Links made
+before this form, `/invite/:id`, still open until their invitations expire. When email is on and the admin has verified their own address, Track emails the
 link (see [Email](#email)). Otherwise, the admin copies the link and sends it themselves. Accepting
 requires being signed in with the invited address; Better Auth checks that.
 

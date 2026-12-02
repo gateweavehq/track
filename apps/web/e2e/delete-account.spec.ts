@@ -35,10 +35,29 @@ test("someone deletes their account, and their name goes from what the team sees
 		await guestPage.getByRole("button", { name: "Delete my account" }).click();
 		await expect(guestPage.getByRole("alert")).toHaveText("That password is not right.");
 
+		await guestPage.evaluate(() => {
+			window.localStorage.setItem(
+				"gateweave.track.pendingInvitation",
+				JSON.stringify({
+					invitations: {
+						"pending-invitation": {
+							expiresAt: Date.now() + 60_000,
+							updatedAt: Date.now(),
+							flow: "pending-flow",
+						},
+					},
+				}),
+			);
+		});
 		await guestPage.getByLabel("Your password").fill(guest.password);
 		await guestPage.getByRole("button", { name: "Delete my account" }).click();
 		await expect(guestPage.getByRole("heading", { name: "Your account is deleted" })).toBeVisible();
 		expect(await guestPage.evaluate(async () => (await indexedDB.databases()).length)).toBe(0);
+		expect(
+			await guestPage.evaluate(() =>
+				window.localStorage.getItem("gateweave.track.pendingInvitation"),
+			),
+		).toBeNull();
 
 		// The owner, who never reloaded, sees it as it happens.
 		await expect(posted.getByText("@Deleted member", { exact: true })).toBeVisible();

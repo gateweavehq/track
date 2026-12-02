@@ -121,7 +121,7 @@ export function rememberPendingInvitation(id: string, flow: string, now = Date.n
 	if (!store) return false;
 	try {
 		const entries = readEntries(store, now);
-		entries[id] = { expiresAt: now + LIFETIME_MS, updatedAt: now, flow };
+		entries[id] = { expiresAt: now + LIFETIME_MS, updatedAt: now, flow: entries[id]?.flow ?? flow };
 		writeEntries(store, entries);
 		return true;
 	} catch {

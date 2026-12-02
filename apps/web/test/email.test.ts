@@ -214,6 +214,7 @@ describe("email verification", () => {
 		});
 		expect(opened.status).toBe(302);
 		expect(opened.headers.get("location")).toBe("/invite?flow=invitation-flow");
+		expect(opened.headers.get("location")).not.toContain(invitationId);
 		const verified = cookieOf(opened) || ravi;
 
 		const accepted = await authApi("/organization/accept-invitation", {
