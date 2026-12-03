@@ -148,6 +148,7 @@ function ActivitySection({
 	const [selected, setSelection] = useState<{
 		actorId: string;
 		ids: string[];
+		group?: string;
 	} | null>(null);
 	const [confirmedIds, setConfirmedIds] = useState<string[] | null>(null);
 	const [observedTime, setObservedTime] = useState(0);
@@ -188,13 +189,28 @@ function ActivitySection({
 		return () => clearTimeout(timer);
 	}, [nextDeadline]);
 	const candidateCounts = new Map<string, number>();
-	for (const { actorId } of candidates) {
+	const groups = new Map<string, string[]>();
+	for (const { actorId, id, undoGroup } of candidates) {
 		candidateCounts.set(actorId, (candidateCounts.get(actorId) ?? 0) + 1);
+		if (!undoGroup) continue;
+		const ids = groups.get(undoGroup);
+		if (ids) ids.push(id);
+		else groups.set(undoGroup, [id]);
 	}
 	const candidateIds = new Set(
 		candidates.filter((row) => (candidateCounts.get(row.actorId) ?? 0) >= 2).map((row) => row.id),
 	);
-	const selectedIds = selected?.ids.filter((id) => candidateIds.has(id)) ?? [];
+	const groupStarts = new Set(
+		[...groups.values()]
+			.filter((ids) => ids.length >= 2 && ids.length <= MAX_BATCH_UNDO_ACTIVITIES)
+			.map(([first]) => first),
+	);
+	const idsOf = (selection: typeof selected) =>
+		selection?.group
+			? (groups.get(selection.group) ?? [])
+			: (selection?.ids.filter((id) => candidateIds.has(id)) ?? []);
+	const selectedIds = idsOf(selected);
+	const canConfirm = selectedIds.length >= 2 && selectedIds.length <= MAX_BATCH_UNDO_ACTIVITIES;
 	const confirmationMatches =
 		confirmedIds?.length === selectedIds.length &&
 		confirmedIds.every((id, index) => id === selectedIds[index]);
@@ -204,8 +220,7 @@ function ActivitySection({
 	const toggle = (entry: Activity) => {
 		setConfirmedIds(null);
 		setSelection((current) => {
-			const ids =
-				current?.actorId === entry.actorId ? current.ids.filter((id) => candidateIds.has(id)) : [];
+			const ids = current?.actorId === entry.actorId ? idsOf(current) : [];
 			return {
 				actorId: entry.actorId,
 				ids: ids.includes(entry.id) ? ids.filter((id) => id !== entry.id) : [...ids, entry.id],
@@ -237,7 +252,7 @@ function ActivitySection({
 							</span>
 							<Button
 								size="sm"
-								disabled={selectedIds.length < 2 || batchPending}
+								disabled={!canConfirm || batchPending}
 								onClick={() => setConfirmedIds(selectedIds)}
 							>
 								Undo selected
@@ -251,7 +266,7 @@ function ActivitySection({
 					Batch undo queued
 				</p>
 			)}
-			{canUndo && confirmedIds && confirmationMatches && (
+			{canUndo && canConfirm && confirmedIds && confirmationMatches && (
 				<ConfirmDialog
 					title={`Undo ${confirmedIds.length} agent edits?`}
 					confirmLabel="Undo selected"
@@ -295,6 +310,21 @@ function ActivitySection({
 								)}
 								{canUndo && entry.kind === "activity" && entry.activity.undoUntil !== undefined && (
 									<>
+										{!selected && groupStarts.has(entry.activity.id) && (
+											<Button
+												size="sm"
+												variant="ghost"
+												onClick={() =>
+													setSelection({
+														actorId: entry.activity.actorId,
+														ids: [],
+														group: entry.activity.undoGroup,
+													})
+												}
+											>
+												Select edits from this run
+											</Button>
+										)}
 										{selected && candidateIds.has(entry.activity.id) && (
 											<span className="flex items-center gap-1 text-xs">
 												<Checkbox

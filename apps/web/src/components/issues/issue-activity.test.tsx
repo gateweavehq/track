@@ -1,15 +1,16 @@
 // @vitest-environment happy-dom
-import type { Activity, Issue } from "@gateweave/track-protocol";
+import { type Activity, type Issue, MAX_BATCH_UNDO_ACTIVITIES } from "@gateweave/track-protocol";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { WorkspaceProvider } from "#/components/workspace/context";
 import { CommentEditDescription, IssueActivity } from "./issue-activity";
 
-const activities: Activity[] = [];
+let activities: Activity[] = [];
+const mutate = vi.hoisted(() => vi.fn());
 
 vi.mock("@gateweave/track-sync-client/react", () => ({
-	useSyncClient: () => ({ getPending: () => [] }),
+	useSyncClient: () => ({ getPending: () => [], mutate }),
 	useSyncStatus: () => undefined,
 }));
 
@@ -32,12 +33,13 @@ vi.mock("#/lib/queries", () => {
 
 afterEach(() => {
 	cleanup();
-	activities.length = 0;
+	activities = [];
+	mutate.mockReset();
 	vi.useRealTimers();
 });
 
-function renderActivity(issue: Issue) {
-	return render(
+function activityPage(issue: Issue) {
+	return (
 		<WorkspaceProvider
 			workspace={{
 				id: "ws",
@@ -49,8 +51,12 @@ function renderActivity(issue: Issue) {
 			}}
 		>
 			<IssueActivity issue={issue} />
-		</WorkspaceProvider>,
+		</WorkspaceProvider>
 	);
+}
+
+function renderActivity(issue: Issue) {
+	return render(activityPage(issue));
 }
 
 it("renders the first previous text and its truncation mark in comment history", () => {
@@ -176,4 +182,59 @@ it("renders title selection, plain confirmation text and per-field batch results
 	expect(page.getByRole("link", { name: "Original edit 1" }).getAttribute("href")).toBe(
 		"#activity-older-title",
 	);
+});
+
+it("selects only the bounded run and asks again when a new edit arrives", () => {
+	const now = Date.now();
+	const issue = {
+		id: "issue-1",
+		teamId: "team-1",
+		creatorId: "owner",
+		createdAt: now,
+		archivedAt: null,
+	} as Issue;
+	function edit(id: string, undoGroup: string): Activity {
+		return {
+			id,
+			undoGroup,
+			issueId: issue.id,
+			actorId: "triage",
+			change: { type: "priority", from: 3, to: 1 },
+			proposedBy: null,
+			source: null,
+			undoUntil: now + 60_000,
+			createdAt: now,
+			updatedAt: now,
+		};
+	}
+	activities = [
+		edit("a1", "run-a"),
+		edit("b1", "run-b"),
+		edit("a2", "run-a"),
+		edit("b2", "run-b"),
+		...Array.from({ length: MAX_BATCH_UNDO_ACTIVITIES + 1 }, (_, index) =>
+			edit(`large-${index}`, "large-run"),
+		),
+	];
+	const page = renderActivity(issue);
+	const selectRun = page.getAllByRole("button", { name: "Select edits from this run" });
+	expect(selectRun).toHaveLength(2);
+	const [first] = selectRun;
+	if (!first) throw new Error("Missing first run");
+	fireEvent.click(first);
+	fireEvent.click(page.getByRole("button", { name: "Undo selected" }));
+	expect(page.getByRole("dialog", { name: "Undo 2 agent edits?" })).toBeTruthy();
+
+	activities = [...activities, edit("a3", "run-a")];
+	page.rerender(activityPage(issue));
+	expect(page.queryByRole("dialog")).toBeNull();
+	expect(mutate).not.toHaveBeenCalled();
+
+	fireEvent.click(page.getByRole("button", { name: "Undo selected" }));
+	const dialog = within(page.getByRole("dialog", { name: "Undo 3 agent edits?" }));
+	fireEvent.click(dialog.getByRole("button", { name: "Undo selected" }));
+	expect(mutate).toHaveBeenCalledExactlyOnceWith({
+		name: "activity.undoBatch",
+		args: { issueId: issue.id, activityIds: ["a1", "a2", "a3"] },
+	});
 });

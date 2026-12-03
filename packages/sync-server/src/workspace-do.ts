@@ -803,6 +803,7 @@ export class WorkspaceDO extends DurableObject {
 		clientId: string,
 		mutationId: string,
 		body: unknown,
+		undoGroup?: string,
 	): Promise<MutateResult> {
 		const profile = memberProfile.parse(member);
 		shortId.parse(clientId);
@@ -816,7 +817,11 @@ export class WorkspaceDO extends DurableObject {
 			return { ok: false, reason: "invalid", message: z.prettifyError(mutation.error) };
 		}
 		try {
-			const result = await this.#enqueueMutation(row, clientId, mutationId, mutation.data);
+			const group =
+				profile.role === "agent" && undoGroup && /^[a-f0-9]{64}$/.test(undoGroup)
+					? undoGroup
+					: undefined;
+			const result = await this.#enqueueMutation(row, clientId, mutationId, mutation.data, group);
 			return { ok: true, version: result.version, proposed: result.proposed ?? [] };
 		} catch (error) {
 			if (!(error instanceof MutationRejected)) throw error;
@@ -1919,6 +1924,7 @@ export class WorkspaceDO extends DurableObject {
 		clientId: string,
 		mutationId: string,
 		mutation: Mutation,
+		undoGroup?: string,
 	): Promise<WriteResult> {
 		const task = this.#mutationQueue.then(async () => {
 			const preparation = await this.#prepareMutation(mutation);
@@ -1928,7 +1934,7 @@ export class WorkspaceDO extends DurableObject {
 					// The member the caller was read as can outlive a role or membership change
 					// while the write awaited preparation: what the transaction grants is the
 					// row as it stands inside it.
-					{ member: revalidateMember(this.#db, member), clientId },
+					{ member: revalidateMember(this.#db, member), clientId, undoGroup },
 					mutationId,
 					mutation,
 					Date.now(),

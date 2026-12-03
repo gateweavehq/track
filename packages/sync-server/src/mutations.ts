@@ -95,6 +95,7 @@ import { type ChangeEvent, queueDeliveries, queuesIssueUpdate } from "./webhooks
 export interface Actor {
 	member: schema.MemberRow;
 	clientId: string;
+	undoGroup?: string;
 }
 
 /**
@@ -356,6 +357,7 @@ export function applyMutation(
 			mutationId,
 			until: now + MUTATION_ID_RETENTION_MS,
 			version: agentIssueEdit.edit.version,
+			...(actor.undoGroup && { group: actor.undoGroup }),
 		};
 		for (const row of candidates) {
 			db.update(schema.activities).set({ undo }).where(eq(schema.activities.id, row.id)).run();

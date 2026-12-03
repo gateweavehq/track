@@ -233,7 +233,7 @@ export const comments = sqliteTable(
 );
 
 export type ActivityUndo =
-	| { mutationId: string; until: number; version?: number }
+	| { mutationId: string; until: number; version?: number; group?: string }
 	| { undoOfActivityId: string };
 
 /**

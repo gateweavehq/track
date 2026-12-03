@@ -444,6 +444,8 @@ export interface Activity {
 	undoUntil?: number;
 	/** The version that wrote the field, for comparison in the live replica. */
 	undoVersion?: number;
+	/** An opaque reference shared by eligible edits that the agent reported as one run. */
+	undoGroup?: string;
 	/** The original activity this entry reverts. */
 	undoOfActivityId?: string;
 	createdAt: number;

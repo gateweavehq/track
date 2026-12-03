@@ -115,9 +115,12 @@ export function toActivity({ undo, ...activity }: schema.ActivityRow): Activity 
 export function toReplicaActivity(row: schema.ActivityRow): Activity {
 	const activity = toActivity(row);
 	const undo = row.undo;
-	return undo && "until" in undo && undo.version !== undefined
-		? { ...activity, undoVersion: undo.version }
-		: activity;
+	if (!undo || !("until" in undo)) return activity;
+	return {
+		...activity,
+		...(undo.version !== undefined && { undoVersion: undo.version }),
+		...(undo.group !== undefined && { undoGroup: undo.group }),
+	};
 }
 
 export const toProposal = ({

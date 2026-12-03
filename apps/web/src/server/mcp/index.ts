@@ -21,6 +21,7 @@ import {
 	verifyMachineToken,
 } from "./machine";
 import { protectResource } from "./protect";
+import { agentRunGroup } from "./run-group";
 import {
 	createTrackServer,
 	type TrackAccess,
@@ -94,7 +95,7 @@ function protect(resource: string) {
 		if (typeof userId !== "string" || !authInfo?.clientId) {
 			throw new Error("MCP request without verified credentials");
 		}
-		const { workspaceId, slug, keyId } = authInfo.extra ?? {};
+		const { workspaceId, slug, keyId, undoGroup } = authInfo.extra ?? {};
 		const only =
 			typeof workspaceId === "string" && typeof slug === "string" ? { workspaceId, slug } : null;
 		// What an upload address is later checked against: the agent's key, or the one approval the
@@ -113,7 +114,16 @@ function protect(resource: string) {
 				credentialExpires: typeof expires === "number" ? expires : 0,
 			};
 		};
-		return createTrackServer(accessFor(userId, authInfo.clientId, origin, only, asker));
+		return createTrackServer(
+			accessFor(
+				userId,
+				authInfo.clientId,
+				origin,
+				only,
+				asker,
+				typeof undoGroup === "string" ? undoGroup : undefined,
+			),
+		);
 	});
 
 	const serveAgent = async (request: Request, key: string) => {
@@ -148,6 +158,7 @@ function protect(resource: string) {
 					workspaceId: agent.workspaceId,
 					slug: agent.slug,
 					keyId: agent.keyId,
+					undoGroup: await agentRunGroup(request, agent),
 				},
 			},
 		});
@@ -278,6 +289,7 @@ export function accessFor(
 	origin: string,
 	only: { workspaceId: string; slug: string } | null,
 	asker: () => Promise<UploadAsker>,
+	undoGroup?: string,
 ): TrackAccess {
 	// Field-level conflict detection treats a client's own writes as never conflicting, so each
 	// OAuth client gets one stable id. Mutation ids stay unique per call.
@@ -318,7 +330,7 @@ export function accessFor(
 				submitPosition: (input) => stub.submitPosition(membership.profile, input),
 				getPanel: (input) => stub.getPanel(membership.profile, input),
 				mutate: (mutation: MutationInput) =>
-					stub.mutate(membership.profile, clientId, uuidv7(), mutation),
+					stub.mutate(membership.profile, clientId, uuidv7(), mutation, undoGroup),
 			};
 			return access;
 		},

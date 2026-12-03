@@ -86,12 +86,17 @@ function createAgent(client: string, admin: Person, organizationId: string, name
 	);
 }
 
-async function connect(key: string) {
+async function connect(key: string, runId?: string) {
 	const client = new Client({ name: "triage", version: "1.0.0" });
 	await client.connect(
 		new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), {
 			fetch: track.fetch,
-			requestInit: { headers: { authorization: `Bearer ${key}` } },
+			requestInit: {
+				headers: {
+					authorization: `Bearer ${key}`,
+					...(runId && { "X-Gateweave-Run-Id": runId }),
+				},
+			},
 		}),
 	);
 	return client;
@@ -615,6 +620,61 @@ it("WEB-87: an admin reads the current assignment's approval from Track's own pa
 });
 
 describe("agent members, in the Workers runtime", () => {
+	it("groups only eligible edits authenticated in the same reported run", async () => {
+		const client = "203.0.113.15";
+		const owner = await signUp(client, "Group owner", "group-owner@example.com");
+		const slug = "run-group";
+		const workspaceId = await workspace(client, owner, "Run groups", slug);
+		const profile = { ...owner, role: "owner" as const, image: null };
+		const { teams } = await track.rpc<Directory>(workspaceId, "directory");
+		const team = teams[0];
+		if (!team) throw new Error("Missing team");
+		const { key, agent } = await createAgent(client, owner, workspaceId, "Run reporter");
+		expect(
+			await track.mutate(workspaceId, profile, {
+				name: "issue.create",
+				args: { id: "grouped", teamId: team.id, title: "Initial title", sortOrder: "a0" },
+			}),
+		).toMatchObject({ ok: true });
+
+		const runId = crypto.randomUUID();
+		async function edit(run: string | undefined, ...patches: object[]) {
+			const mcp = await connect(key, run);
+			try {
+				for (const patch of patches) {
+					const result = await mcp.callTool({
+						name: "update_issue",
+						arguments: { workspace: slug, key: "ENG-1", ...patch },
+					});
+					expect(result.isError).not.toBe(true);
+				}
+			} finally {
+				await mcp.close();
+			}
+		}
+		await edit(runId, { title: "First run title" }, { estimate: 5 });
+		await edit(crypto.randomUUID(), { priority: "urgent" });
+		await edit("bad-run", { estimate: 8 });
+		await edit(undefined, { title: "Without a run" });
+
+		const { activities } = await track.rpc<Snapshot>(workspaceId, "snapshot", profile);
+		const edits = activities.filter((row) => row.actorId === agent.id && row.undoUntil);
+		expect(edits).toHaveLength(5);
+		const firstTitle = edits.find(
+			(row) => row.change.type === "title" && row.change.to === "First run title",
+		);
+		const firstEstimate = edits.find(
+			(row) => row.change.type === "estimate" && row.change.to === 5,
+		);
+		const secondRun = edits.find((row) => row.change.type === "priority");
+		expect(firstTitle?.undoGroup).toMatch(/^[a-f0-9]{64}$/);
+		expect(firstEstimate?.undoGroup).toBe(firstTitle?.undoGroup);
+		expect(secondRun?.undoGroup).toMatch(/^[a-f0-9]{64}$/);
+		expect(secondRun?.undoGroup).not.toBe(firstTitle?.undoGroup);
+		expect(edits.filter((row) => row.undoGroup === undefined)).toHaveLength(2);
+		expect(JSON.stringify(edits)).not.toContain(runId);
+	});
+
 	it("lets an admin make an agent that works in its workspace over MCP, as itself", async () => {
 		const client = "203.0.113.10";
 		const maya = await signUp(client, "Maya Chen", "maya@example.com");
