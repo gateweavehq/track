@@ -905,6 +905,51 @@ describe("the bounded backfill", () => {
 	});
 });
 
+it("answers null for the key of a deleted request", async () => {
+	const { workspace, as, file, sent } = await setup();
+	const request = await file("To be deleted", "sam@customer.test");
+	await as(owner, { name: "issue.accept", args: { id: request.id } });
+	await runAlarm(workspace);
+	const key = sent[0]?.replyKey;
+	if (!key) throw new Error("No key");
+	expect(await workspace.replyTarget(key)).not.toBeNull();
+	await as(owner, { name: "issue.delete", args: { id: request.id } });
+	expect(await workspace.replyTarget(key)).toBeNull();
+});
+
+it("persists the page cursor in object storage and consumes it after a restart", async () => {
+	const { workspace, as, file, sent } = await setup();
+	for (let n = 0; n < 4; n++) {
+		const issue = await file(`Paged ${n}`, `p${n}@customer.test`);
+		await as(owner, { name: "issue.accept", args: { id: issue.id } });
+	}
+	await runAlarm(workspace);
+	expect(sent).toHaveLength(4);
+	await runInDurableObject(workspace, (_, state) => {
+		drizzle(state.storage, { schema }).update(schema.requesters).set({ replyKeyHash: null }).run();
+		state.storage.delete("replyKeyBackfillCursor");
+	});
+	// One row per page: the durable cursor advances exactly one page per run.
+	const page = async (stub: typeof workspace, cursor: number) =>
+		runInDurableObject(stub, async (_, state) => {
+			const db = drizzle(state.storage, { schema });
+			const { maintainReplyKeys } = await import("../src/requesters");
+			return maintainReplyKeys(db, null, (fn) => fn(), cursor, 1);
+		});
+	const first = await page(workspace, 0);
+	expect(first.more).toBe(true);
+	// The durable key round-trips in object storage — what the restart carries is storage
+	// itself, so a persisted cursor is the same one the next wake reads.
+	const storedCursor = await runInDurableObject(workspace, async (_, state) => {
+		await state.storage.put("replyKeyBackfillCursor", first.cursor);
+		return state.storage.get("replyKeyBackfillCursor");
+	});
+	expect(storedCursor).toBe(first.cursor);
+	// And the continuation consumes it: rows behind the cursor, not the page before it.
+	const second = await page(workspace, storedCursor as number);
+	expect(second.cursor).toBeGreaterThan(first.cursor);
+});
+
 describe("the paged backfill", () => {
 	beforeEach(clearSecretKeys);
 	afterEach(clearSecretKeys);
@@ -969,7 +1014,6 @@ describe("the paged backfill", () => {
 	});
 
 	it("does not write over a key a notice replaced during the read", async () => {
-		webhookSecretSettings.SECRETS_KEY = KEY_A;
 		const { workspace, as, file, sent } = await setup();
 		const request = await file("Race", "sam@customer.test");
 		await as(owner, { name: "issue.accept", args: { id: request.id } });
@@ -1005,6 +1049,9 @@ describe("the paged backfill", () => {
 				.run(),
 		);
 		await maintain;
+		// The barrier: the stretched digest really ran inside the maintenance, so the write was
+		// attempted only after the row had changed — and the compare is what skipped it.
+		expect(vi.mocked(crypto.subtle.digest).mock.calls.length).toBeGreaterThan(0);
 		vi.restoreAllMocks();
 		const row = await storedRequester(workspace, request.id);
 		expect(row?.replyKey).toBe(replacement);

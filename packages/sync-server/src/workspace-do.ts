@@ -406,24 +406,29 @@ export class WorkspaceDO extends DurableObject {
 			if (this.#move === null) {
 				// An object reached only by an id has no name to scope seals to. Webhook operations
 				// refuse it through #webhookSealer; do not break every other use of the object here.
+				// When the first page of the backfill says more, the continuation is prompt — but
+				// never at the cost of an alarm something else already set earlier.
+				let backfillMore = false;
 				if (ctx.id.name) {
 					try {
 						const sealer = await this.#webhookSealer();
 						const transact = <T>(fn: () => T): T => ctx.storage.transactionSync(fn);
 						await maintainWebhookSecrets(this.#db, sealer, transact);
 						await maintainGitHubSecrets(this.#db, sealer, transact);
-						await this.#replyKeyBackfill(sealer, transact);
+						backfillMore = await this.#replyKeyBackfill(sealer, transact);
 					} catch (error) {
 						if (!(error instanceof SecretsKeyError)) throw error;
 						console.error("webhook secrets: sealing key invalid; webhook operations unavailable", {
 							setting: error.setting,
 						});
 						// The digests need no key, so they backfill even while sealing is unavailable.
-						await this.#replyKeyBackfill(null, (fn) => ctx.storage.transactionSync(fn));
+						backfillMore = await this.#replyKeyBackfill(null, (fn) =>
+							ctx.storage.transactionSync(fn),
+						);
 					}
 				}
 				if ((await ctx.storage.getAlarm()) === null) {
-					await ctx.storage.setAlarm(Date.now() + COMPACTION_INTERVAL_MS);
+					await ctx.storage.setAlarm(Date.now() + (backfillMore ? 0 : COMPACTION_INTERVAL_MS));
 				}
 			}
 		});

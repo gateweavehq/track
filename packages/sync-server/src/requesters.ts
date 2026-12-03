@@ -283,6 +283,14 @@ export async function findReplyRequest(
 		}
 	}
 	if (!requester || plaintext === null || requester.replyKey === null) return null;
+	// A deleted request no longer has a reply target at all, so the read answers as the write
+	// guard would — and discloses nothing about the address behind the key.
+	const issue = db
+		.select({ id: schema.issues.id })
+		.from(schema.issues)
+		.where(and(eq(schema.issues.id, requester.issueId), isNull(schema.issues.deletedAt)))
+		.get();
+	if (!issue) return null;
 	return { id: requester.issueId, email: requester.email, storedKey: requester.replyKey };
 }
 
@@ -377,6 +385,8 @@ export async function maintainReplyKeys(
 	cursor = 0,
 	limit = 100,
 ): Promise<{ cursor: number; more: boolean }> {
+	// The page binds before the key filter: at most `limit` rows of the table are read however
+	// sparse the keyed ones are, so a long keyless history cannot widen a single read.
 	const rows = db
 		.select({
 			issueId: schema.requesters.issueId,
@@ -385,7 +395,7 @@ export async function maintainReplyKeys(
 			rowid: sql<number>`rowid`,
 		})
 		.from(schema.requesters)
-		.where(and(isNotNull(schema.requesters.replyKey), sql`rowid > ${cursor}`))
+		.where(sql`rowid > ${cursor}`)
 		.orderBy(sql`rowid`)
 		.limit(limit)
 		.all();
