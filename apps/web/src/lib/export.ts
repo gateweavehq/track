@@ -85,6 +85,49 @@ export interface ExportSource {
 	 * archived, unless the replica has heard of the restore by then and holds them whole itself.
 	 */
 	restored?: ArchivedIssues | null;
+	/**
+	 * The server-derived classification of issues whose contents a portable copy must not carry:
+	 * respondent feedback filed through a protected intake. The ids come from state the server
+	 * writes with the issue itself, never inferred here. A protected issue is omitted whole
+	 * — its comments, history, relations and signal references go with it — and the omission is
+	 * reported as counts, never by key or title.
+	 */
+	protectedIssueIds?: ReadonlySet<string>;
+}
+
+/** How much of each kind an export omitted because it belonged to protected issues. */
+export interface Omissions {
+	issues: number;
+	comments: number;
+	activities: number;
+	relations: number;
+	signals: number;
+}
+
+const NO_OMISSIONS: Omissions = { issues: 0, comments: 0, activities: 0, relations: 0, signals: 0 };
+
+/** What a JSON export says about the protected rows it left out: counts, never keys or titles. */
+export function omissionsNote(omitted: Omissions): string {
+	const parts = [
+		`${omitted.issues} protected ${omitted.issues === 1 ? "issue" : "issues"}`,
+		omitted.comments > 0
+			? `${omitted.comments} ${omitted.comments === 1 ? "comment" : "comments"}`
+			: null,
+		omitted.activities > 0
+			? `${omitted.activities} history ${omitted.activities === 1 ? "entry" : "entries"}`
+			: null,
+		omitted.relations > 0
+			? `${omitted.relations} ${omitted.relations === 1 ? "relation" : "relations"}`
+			: null,
+		omitted.signals > 0
+			? `${omitted.signals} ${omitted.signals === 1 ? "signal" : "signals"}`
+			: null,
+	].filter((part): part is string => part !== null);
+	return (
+		`This export leaves out ${parts.join(", ")} because their contents are protected. ` +
+		"They are respondent feedback a portable copy must not carry, and nothing in this file " +
+		"names them."
+	);
 }
 
 /** The tables of a replica as an export source. Proposals are not exported. */
@@ -131,6 +174,9 @@ interface Slice {
 	activities: Activity[];
 	/** Relations between two issues of the slice, so both ends are in the file. */
 	relations: IssueRelation[];
+	/** What the slice omitted for protected issues, per kind. All zero when nothing is protected. */
+	omitted: Omissions;
+	protectedIds: ReadonlySet<string>;
 	teamsById: Map<string, Team>;
 	membersById: Map<string, Member>;
 	labelsById: Map<string, Label>;
@@ -151,22 +197,35 @@ function sliceOf(source: ExportSource, teamId: string | null): Slice {
 			(rank.get(b.teamId) ?? Number.MAX_SAFE_INTEGER) || a.number - b.number;
 	// The server's archived issues are the ones exported as archived, even one the replica has not
 	// heard was archived yet: each issue is in the file once.
-	const archived = (source.archived?.issues ?? []).filter(inSlice).sort(byTeamAndNumber);
-	const archivedIds = new Set(archived.map((issue) => issue.id));
-	const active = all.filter(
+	const protectedIds = source.protectedIssueIds ?? new Set<string>();
+	const archivedAll = (source.archived?.issues ?? []).filter(inSlice).sort(byTeamAndNumber);
+	const archived = archivedAll.filter((issue) => !protectedIds.has(issue.id));
+	const archivedIds = new Set(archivedAll.map((issue) => issue.id));
+	const activeAll = all.filter(
 		(issue): issue is ActiveIssue =>
 			inSlice(issue) && isActiveIssue(issue) && !archivedIds.has(issue.id),
 	);
 	// Restored on the server while the replica still held them archived: whole from the server,
 	// unless the replica has them whole by now.
-	const activeIds = new Set(active.map((issue) => issue.id));
-	const restored = (source.restored?.issues ?? []).filter(
+	const activeIds = new Set(activeAll.map((issue) => issue.id));
+	const restoredAll = (source.restored?.issues ?? []).filter(
 		(issue): issue is ActiveIssue =>
 			inSlice(issue) &&
 			issue.archivedAt === null &&
 			!archivedIds.has(issue.id) &&
 			!activeIds.has(issue.id),
 	);
+	const active = activeAll.filter((issue) => !protectedIds.has(issue.id));
+	const restored = restoredAll.filter((issue) => !protectedIds.has(issue.id));
+	const omitted = { ...NO_OMISSIONS };
+	const omittedIssueIds = new Set(
+		[
+			...activeAll.filter((issue) => protectedIds.has(issue.id)),
+			...restoredAll.filter((issue) => protectedIds.has(issue.id)),
+			...archivedAll.filter((issue) => protectedIds.has(issue.id)),
+		].map((issue) => issue.id),
+	);
+	omitted.issues = omittedIssueIds.size;
 	const issues = [...active, ...restored].sort(byTeamAndNumber);
 	const archivedLeftOut = source.archived ? 0 : archivedInExport(source, teamId);
 	const issueIds = new Set([...issues, ...archived].map((issue) => issue.id));
@@ -203,18 +262,39 @@ function sliceOf(source: ExportSource, teamId: string | null): Slice {
 			...(source.archived?.comments ?? []),
 			...(source.restored?.comments ?? []),
 		])
-			.filter((comment) => issueIds.has(comment.issueId))
+			.filter((comment) => {
+				if (issueIds.has(comment.issueId)) return true;
+				if (omittedIssueIds.has(comment.issueId)) omitted.comments += 1;
+				return false;
+			})
 			.sort((a, b) => a.createdAt - b.createdAt),
 		activities: unique([
 			...source.activities,
 			...(source.archived?.activities ?? []),
 			...(source.restored?.activities ?? []),
 		])
-			.filter((activity) => issueIds.has(activity.issueId))
+			.filter((activity) => {
+				if (issueIds.has(activity.issueId)) return true;
+				if (omittedIssueIds.has(activity.issueId)) omitted.activities += 1;
+				return false;
+			})
 			.sort((a, b) => a.createdAt - b.createdAt),
 		relations: [...source.relations]
-			.filter((relation) => issueIds.has(relation.issueId) && issueIds.has(relation.relatedIssueId))
+			.filter((relation) => {
+				if (issueIds.has(relation.issueId) && issueIds.has(relation.relatedIssueId)) return true;
+				// Counted as omitted only when both ends would have been in the file but for the
+				// protection: a relation reaching outside the slice was never this export's.
+				if (
+					(omittedIssueIds.has(relation.issueId) || omittedIssueIds.has(relation.relatedIssueId)) &&
+					(issueIds.has(relation.issueId) || omittedIssueIds.has(relation.issueId)) &&
+					(issueIds.has(relation.relatedIssueId) || omittedIssueIds.has(relation.relatedIssueId))
+				)
+					omitted.relations += 1;
+				return false;
+			})
 			.sort((a, b) => a.createdAt - b.createdAt),
+		omitted,
+		protectedIds,
 		teamsById,
 		membersById: new Map(members.map((member) => [member.id, member])),
 		labelsById: new Map(labels.map((label) => [label.id, label])),
@@ -322,6 +402,8 @@ export function issuesToCsv(source: ExportSource, teamId: string | null = null):
 }
 
 function parentKey(slice: Slice, id: string | null): string {
+	// A protected parent is not in the file, and its key must not be either.
+	if (id && slice.protectedIds.has(id)) return "";
 	const parent = id ? slice.issuesById.get(id) : undefined;
 	return parent ? issueKey(slice.teamsById.get(parent.teamId), parent) : "";
 }
@@ -365,6 +447,25 @@ export function workspaceToJson(
 	const slice = sliceOf(source, teamId);
 	const sources = (source.sources ?? []).filter((row) => teamId === null || row.teamId === teamId);
 	const ids = new Set(sources.map((row) => row.id));
+	// A signal filed under a protected issue goes with it: its subject and progress are the
+	// respondent's issue's shadow. One under an ordinary issue stays.
+	const signals = (source.signals ?? []).filter((row) => {
+		if (!ids.has(row.sourceId)) return false;
+		if (row.issueId && slice.protectedIds.has(row.issueId)) {
+			slice.omitted.signals += 1;
+			return false;
+		}
+		return true;
+	});
+	// An ordinary issue's parent or signal reference must not name a protected one. Relations are
+	// already gone with the issue; the parent id on the row itself is blanked here, and the CSV's
+	// parent column through `parentKey`.
+	const portableIssue = <T extends { parentId: string | null }>(issue: T): T =>
+		issue.parentId && slice.protectedIds.has(issue.parentId) ? { ...issue, parentId: null } : issue;
+	const notes = [
+		...(slice.archivedLeftOut > 0 ? [archivedLeftOutNote(slice.archivedLeftOut)] : []),
+		...(slice.omitted.issues > 0 ? [omissionsNote(slice.omitted)] : []),
+	];
 	return JSON.stringify(
 		{
 			format: EXPORT_FORMAT,
@@ -376,9 +477,7 @@ export function workspaceToJson(
 			// row persisted before they left the protocol could still carry.
 			teams: slice.teams.map((row) => portableTeam(row)),
 			sources: sources.map((row) => exportedSourceSchema.parse(row)),
-			signals: (source.signals ?? [])
-				.filter((row) => ids.has(row.sourceId))
-				.map((row) => exportedSignalSchema.parse(row)),
+			signals: signals.map((row) => exportedSignalSchema.parse(row)),
 			statuses: slice.statuses,
 			members: slice.members.map(({ id, name, email, role }) => ({ id, name, email, role })),
 			labels: slice.labels,
@@ -386,15 +485,15 @@ export function workspaceToJson(
 			projectUpdates: slice.projectUpdates,
 			cycles: slice.cycles,
 			issues: slice.issues.map(({ undoFieldVersions: _, ...issue }) => ({
-				...issue,
+				...portableIssue(issue),
 				key: issueKey(slice.teamsById.get(issue.teamId), issue),
 			})),
 			// Whole, from the server. Never left out without a word: `notes` says so when they are.
 			archivedIssues: slice.archived.map(({ undoFieldVersions: _, ...issue }) => ({
-				...issue,
+				...portableIssue(issue),
 				key: issueKey(slice.teamsById.get(issue.teamId), issue),
 			})),
-			notes: slice.archivedLeftOut > 0 ? [archivedLeftOutNote(slice.archivedLeftOut)] : [],
+			notes,
 			comments: slice.comments,
 			activities: slice.activities.map(({ undoVersion: _, ...activity }) => activity),
 			relations: slice.relations,

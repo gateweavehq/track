@@ -583,6 +583,192 @@ describe("workspaceToJson", () => {
 	});
 });
 
+describe("protected omission", () => {
+	const feedback = issue({
+		id: "fb",
+		teamId: "t1",
+		number: 5,
+		title: "Respondent words that must not travel",
+		description: "what the respondent wrote",
+		intake: true,
+	});
+	const ordinary = issue({ id: "ok", teamId: "t1", number: 6, title: "Ordinary", parentId: "fb" });
+	const classified = (extra: Partial<ExportSource> = {}) =>
+		source([feedback, ordinary], {
+			comments: [comment("cf", "fb"), comment("co", "ok")],
+			activities: [activity("af", "fb"), activity("ao", "ok")],
+			relations: [
+				{
+					id: "rf",
+					type: "blocks",
+					issueId: "fb",
+					relatedIssueId: "ok",
+					creatorId: "u1",
+					createdAt: 1,
+				},
+			],
+			protectedIssueIds: new Set(["fb"]),
+			...extra,
+		});
+
+	it("leaves a protected active issue out of both formats, with everything of it", () => {
+		const doc = JSON.parse(workspaceToJson(classified()));
+		expect(doc.issues.map((item: Issue) => item.id)).toEqual(["ok"]);
+		expect(doc.comments.map((item: Comment) => item.id)).toEqual(["co"]);
+		expect(doc.activities.map((item: Activity) => item.id)).toEqual(["ao"]);
+		expect(doc.relations).toEqual([]);
+		const text = workspaceToJson(classified());
+		expect(text).not.toContain("Respondent words");
+		expect(text).not.toContain('"fb"');
+		// The omission is reported as counts, never by key or title.
+		expect(doc.notes).toHaveLength(1);
+		expect(doc.notes[0]).toContain("1 protected issue");
+		expect(doc.notes[0]).toContain("1 comment");
+		expect(doc.notes[0]).toContain("1 history entry");
+		expect(doc.notes[0]).toContain("1 relation");
+		expect(doc.notes[0]).not.toContain("ENG-5");
+		expect(doc.notes[0]).not.toContain("Respondent");
+		const csv = issuesToCsv(classified());
+		expect(csv).not.toContain("ENG-5");
+		expect(csv).toContain("ENG-6");
+	});
+
+	it("keeps the same project's updates and the ordinary rows of a mixed selection", () => {
+		const update = {
+			id: "pu1",
+			projectId: "p1",
+			authorId: "u1",
+			body: "on track",
+			health: "on_track" as const,
+			createdAt: 1,
+			updatedAt: 1,
+		};
+		const doc = JSON.parse(workspaceToJson(classified({ projectUpdates: [update] })));
+		expect(doc.projectUpdates).toEqual([update]);
+		expect(doc.projects).toHaveLength(1);
+	});
+
+	it("blanks an ordinary issue's parent reference to a protected one in both formats", () => {
+		const doc = JSON.parse(workspaceToJson(classified()));
+		expect(doc.issues[0]).toMatchObject({ id: "ok", parentId: null });
+		const parentless = rows(issuesToCsv(classified()));
+		const row = parentless.find((cells) => cells[0] === "ENG-6");
+		// The Parent column, tenth of sixteen.
+		expect(row?.[9]).toBe("");
+	});
+
+	it("leaves a protected archived issue out, slim or whole", () => {
+		const old = { ...feedback, status: "done", archivedAt: CREATED };
+		const slim = {
+			id: "fb",
+			teamId: "t1",
+			number: 5,
+			title: "Respondent words that must not travel",
+			status: "done",
+			projectId: null,
+			cycleId: null,
+			parentId: null,
+			estimate: null,
+			archivedAt: CREATED,
+		};
+		const shared = source([slim, ordinary], {
+			archived: {
+				issues: [old],
+				comments: [comment("cz", "fb")],
+				activities: [activity("az", "fb")],
+			},
+			protectedIssueIds: new Set(["fb"]),
+		});
+		const doc = JSON.parse(workspaceToJson(shared));
+		expect(doc.archivedIssues).toEqual([]);
+		expect(doc.comments.map((item: Comment) => item.id)).not.toContain("cz");
+		expect(doc.activities.map((item: Activity) => item.id)).not.toContain("az");
+		expect(doc.notes[0]).toContain("1 protected issue");
+		expect(JSON.stringify(doc)).not.toContain("Respondent words");
+		expect(issuesToCsv(shared)).not.toContain("ENG-5");
+	});
+
+	it("omits a signal filed under a protected issue and keeps one under an ordinary one", () => {
+		const base = {
+			sourceId: "s1",
+			kind: "alert" as const,
+			key: "k",
+			type: null,
+			subject: null,
+			severity: "high" as const,
+			state: "open" as const,
+			url: null,
+			reopens: 0,
+			firstAt: 1,
+			changedAt: 1,
+		};
+		const signals = [
+			{ id: "sig-f", ...base, issueId: "fb" },
+			{ id: "sig-o", ...base, issueId: "ok" },
+		];
+		const shared = classified({
+			signals: signals as never,
+			sources: [
+				{
+					id: "s1",
+					teamId: "t1",
+					name: "Probe",
+					product: "ci",
+					linkOrigins: [],
+					key: null,
+					lowestSeverity: "high",
+					closeWhenCleared: false,
+					assigneeId: null,
+					createdAt: 1,
+					updatedAt: 1,
+				} as never,
+			],
+		});
+		const doc = JSON.parse(workspaceToJson(shared));
+		// The portable shape carries no row id: the ordinary issue's reference stays, the
+		// protected one's signal is not in the file at all.
+		expect(doc.signals.map((signal: { issueId: string | null }) => signal.issueId)).toEqual(["ok"]);
+		expect(doc.notes[0]).toContain("1 signal");
+	});
+
+	it("is byte-compatible with the unprotected export when nothing is protected", () => {
+		const rows_ = [feedback, ordinary];
+		const extra: Partial<ExportSource> = {
+			comments: [comment("cf", "fb"), comment("co", "ok")],
+			activities: [activity("af", "fb")],
+			relations: [
+				{
+					id: "rf",
+					type: "blocks",
+					issueId: "fb",
+					relatedIssueId: "ok",
+					creatorId: "u1",
+					createdAt: 1,
+				},
+			],
+		};
+		const plain = source(rows_, extra);
+		const emptySet = source(rows_, { ...extra, protectedIssueIds: new Set() });
+		expect(workspaceToJson(emptySet, null, new Date("2026-10-30T13:00:00Z"))).toBe(
+			workspaceToJson(plain, null, new Date("2026-10-30T13:00:00Z")),
+		);
+		expect(issuesToCsv(emptySet)).toBe(issuesToCsv(plain));
+		// Nothing protected means no omission note, and the parent reference survives.
+		const doc = JSON.parse(workspaceToJson(plain));
+		expect(doc.notes).toEqual([]);
+		expect(doc.issues.find((item: Issue) => item.id === "ok")).toMatchObject({ parentId: "fb" });
+	});
+
+	it("omits nothing the slice does not hold, even of a protected issue", () => {
+		// The protected issue is in another team: a one-team export does not count it.
+		const other = issue({ id: "fx", teamId: "t2", number: 9 });
+		const doc = JSON.parse(
+			workspaceToJson(source([ordinary, other], { protectedIssueIds: new Set(["fx"]) }), "t1"),
+		);
+		expect(doc.notes).toEqual([]);
+	});
+});
+
 describe("exportFileName", () => {
 	it("names the workspace, the team if any, and the day", () => {
 		expect(exportFileName("acme", null, "2026-10-30", "csv")).toBe("acme-2026-10-30.csv");
