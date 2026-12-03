@@ -5,6 +5,12 @@ import {
 	BYTES_PER_DAY,
 	CALLS_PER_MINUTE,
 	EVENT_CLOCK_SKEW_MS,
+	escapeSourceText,
+	FEEDBACK_ACTOR_ID,
+	FEEDBACK_RECEIPT_DAYS,
+	FEEDBACK_SEND_WINDOW_DAYS,
+	type FeedbackEvent,
+	feedbackEventSchema,
 	fitsEventBudget,
 	ISSUES_PER_DAY,
 	type IssuePriority,
@@ -37,6 +43,7 @@ import { recordActivity } from "./activity";
 import { syncArchive } from "./archive";
 import * as schema from "./db/schema";
 import { notify } from "./inbox";
+import { fileIntakeIssue } from "./intake";
 import { ChangeSet, type WriteResult } from "./log";
 import { sortOrderAfterAll } from "./recurring";
 import { indexComment, indexIssue } from "./search";
@@ -72,13 +79,72 @@ export type SourceEventResult =
 	| { status: 200; answer: Answer };
 type Outcome = WriteResult & { response: SourceEventResult };
 
-function parsedEvent(raw: string | null) {
+type ParsedEvent = { signal: SourceEvent } | { feedback: FeedbackEvent };
+
+function parsedEvent(raw: string | null): ParsedEvent | null {
 	if (raw === null || !fitsEventBudget(new TextEncoder().encode(raw).byteLength)) return null;
 	try {
-		return sourceEventSchema.safeParse(JSON.parse(raw)).data ?? null;
+		const json: unknown = JSON.parse(raw);
+		if (typeof json === "object" && json !== null && "kind" in json && json.kind === "feedback") {
+			const feedback = feedbackEventSchema.safeParse(json).data;
+			return feedback ? { feedback } : null;
+		}
+		const signal = sourceEventSchema.safeParse(json).data;
+		return signal ? { signal } : null;
 	} catch {
 		return null;
 	}
+}
+
+/** The exact approved projection in a fixed key order; omitted fields are null before hashing. */
+export function canonicalFeedbackProjection(event: FeedbackEvent) {
+	return {
+		choice: event.choice ?? null,
+		rating: event.rating ?? null,
+		note: event.note ?? null,
+		product: event.product ?? null,
+		version: event.version ?? null,
+		route: event.route ?? null,
+		plan: event.plan ?? null,
+	};
+}
+
+export async function feedbackProjectionHash(event: FeedbackEvent): Promise<string> {
+	const digest = await crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(JSON.stringify(canonicalFeedbackProjection(event))),
+	);
+	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function feedbackEventFromRaw(raw: string | null): FeedbackEvent | null {
+	if (raw === null || !fitsEventBudget(new TextEncoder().encode(raw).byteLength)) return null;
+	try {
+		const json: unknown = JSON.parse(raw);
+		if (typeof json !== "object" || json === null || !("kind" in json) || json.kind !== "feedback")
+			return null;
+		return feedbackEventSchema.safeParse(json).data ?? null;
+	} catch {
+		return null;
+	}
+}
+
+function feedbackDescription(event: FeedbackEvent) {
+	const lines: string[] = [];
+	if (event.choice !== undefined) lines.push(`Choice: ${escapeSourceText(event.choice)}`);
+	if (event.rating !== undefined) lines.push(`Rating: ${event.rating} of 5`);
+	if (event.note !== undefined) lines.push("", "Note:", escapeSourceText(event.note));
+	const context = [
+		["Product", event.product],
+		["Version", event.version],
+		["Route", event.route],
+		["Plan", event.plan],
+	].filter((pair): pair is [string, string] => pair[1] !== undefined);
+	if (context.length) {
+		lines.push("", "Context:");
+		for (const [name, value] of context) lines.push(`- ${name}: ${escapeSourceText(value)}`);
+	}
+	return lines.join("\n");
 }
 
 function fileIssue(
@@ -531,6 +597,149 @@ function meetsThreshold(source: Source, severity: Signal["severity"]) {
 		: PRIORITY[severity] <= PRIORITY[source.lowestSeverity];
 }
 
+const feedbackActor = { id: FEEDBACK_ACTOR_ID, name: "Feedback", type: "system" } as const;
+
+function processFeedbackEvent(
+	db: Db,
+	changes: ChangeSet,
+	source: SourceRow,
+	event: FeedbackEvent,
+	projectionHash: string | undefined,
+	workspaceUrl: string,
+	now: number,
+): Outcome {
+	if (!projectionHash) return { ...changes.result(), response: { status: 400 } };
+	db.delete(schema.feedbackReceipts).where(lte(schema.feedbackReceipts.expiresAt, now)).run();
+	const grant = db
+		.select()
+		.from(schema.feedbackGrants)
+		.where(
+			and(
+				eq(schema.feedbackGrants.sourceId, source.id),
+				eq(schema.feedbackGrants.generation, event.generation),
+				isNull(schema.feedbackGrants.revokedAt),
+			),
+		)
+		.get();
+	// A missing, retargeted or revoked generation has no authority. Feedback never falls back to
+	// generic source routing or to a team named in submitted fields.
+	if (!grant) return { ...changes.result(), response: { status: 404 } };
+	const team = db.select().from(schema.teams).where(eq(schema.teams.id, grant.teamId)).get();
+	if (!team) return { ...changes.result(), response: { status: 400 } };
+	const sentAt = Date.parse(event.sentAt);
+	const receipt = db
+		.select()
+		.from(schema.feedbackReceipts)
+		.where(
+			and(
+				eq(schema.feedbackReceipts.generation, event.generation),
+				eq(schema.feedbackReceipts.deliveryId, event.deliveryId),
+			),
+		)
+		.get();
+	if (receipt && receipt.projectionHash !== projectionHash)
+		return { ...changes.result(), response: { status: 400 } };
+	if (!receipt && sentAt <= now - FEEDBACK_SEND_WINDOW_DAYS * DAY)
+		return { ...changes.result(), response: { status: 400 } };
+
+	const usage = source.usage.filter((entry) => entry.at > now - DAY);
+	const reject = (limit: string, reset: number = now + DAY) =>
+		refuse(db, changes, source, limit, reset);
+	if (usage.length >= WRITES_PER_DAY) return reject("WRITES_PER_DAY", (usage[0]?.at ?? now) + DAY);
+	const bytes = new TextEncoder().encode(JSON.stringify(canonicalFeedbackProjection(event))).length;
+	let excess = bytes + usage.reduce((total, entry) => total + entry.bytes, 0) - BYTES_PER_DAY;
+	if (excess > 0) {
+		for (const entry of usage) {
+			excess -= entry.bytes;
+			if (excess <= 0) return reject("BYTES_PER_DAY", entry.at + DAY);
+		}
+		return reject("BYTES_PER_DAY");
+	}
+	if (!receipt) {
+		const filed = usage.filter((entry) => entry.filed);
+		if (filed.length >= ISSUES_PER_DAY)
+			return reject("ISSUES_PER_DAY", (filed[0]?.at ?? now) + DAY);
+		const workspaceTimes = workspaceIssues(db, now);
+		if (workspaceTimes.length >= WORKSPACE_ISSUES_PER_DAY)
+			return reject("WORKSPACE_ISSUES_PER_DAY", (workspaceTimes[0] ?? now) + DAY);
+		const outcome = fileIntakeIssue(
+			db,
+			changes,
+			team,
+			feedbackActor,
+			{
+				title: grant.title,
+				description: feedbackDescription(event),
+				sortOrder: sortOrderAfterAll(db),
+				requester: null,
+				outboundExcluded: true,
+			},
+			now,
+		);
+		if (!outcome) return { ...changes.result(), response: { status: 400 } };
+		db.insert(schema.feedbackReceipts)
+			.values({
+				generation: event.generation,
+				deliveryId: event.deliveryId,
+				projectionHash,
+				issueId: outcome.issueId,
+				firstAt: now,
+				lastAt: now,
+				expiresAt: now + FEEDBACK_RECEIPT_DAYS * DAY,
+			})
+			.run();
+		countWorkspaceIssue(db, workspaceTimes, now);
+		usage.push({ at: now, bytes, filed: true, assigned: false, reopened: null });
+		const heard = source.lastHeardAt === null || source.lastHeardAt <= now - LAST_HEARD_EVERY;
+		db.update(schema.sources)
+			.set({ usage, ...(heard && { lastHeardAt: now }) })
+			.where(eq(schema.sources.id, source.id))
+			.run();
+		if (heard) changes.put("source", toSource({ ...source, lastHeardAt: now }));
+		const issue = db
+			.select()
+			.from(schema.issues)
+			.where(eq(schema.issues.id, outcome.issueId))
+			.get();
+		return {
+			...outcome.result,
+			response: {
+				status: 200,
+				answer: { state: "open", filed: true, issue: issueLink(db, issue, workspaceUrl) },
+			},
+		};
+	}
+
+	db.update(schema.feedbackReceipts)
+		.set({ lastAt: now })
+		.where(
+			and(
+				eq(schema.feedbackReceipts.generation, event.generation),
+				eq(schema.feedbackReceipts.deliveryId, event.deliveryId),
+			),
+		)
+		.run();
+	usage.push({ at: now, bytes, filed: false, assigned: false, reopened: null });
+	const heard = source.lastHeardAt === null || source.lastHeardAt <= now - LAST_HEARD_EVERY;
+	db.update(schema.sources)
+		.set({ usage, ...(heard && { lastHeardAt: now }) })
+		.where(eq(schema.sources.id, source.id))
+		.run();
+	if (heard) changes.put("source", toSource({ ...source, lastHeardAt: now }));
+	const issue = db
+		.select()
+		.from(schema.issues)
+		.where(and(eq(schema.issues.id, receipt.issueId), isNull(schema.issues.deletedAt)))
+		.get();
+	return {
+		...changes.result(),
+		response: {
+			status: 200,
+			answer: { state: "open", filed: true, issue: issueLink(db, issue, workspaceUrl) },
+		},
+	};
+}
+
 const closedFirstStatus = "The team's first status is closed.";
 
 export function processSourceEvent(
@@ -540,8 +749,10 @@ export function processSourceEvent(
 	raw: string | null,
 	workspaceUrl: string,
 	now: number,
+	projectionHash?: string,
 ): Outcome {
-	const changes = new ChangeSet(db, SOURCE_ACTOR_ID, now);
+	const feedback = feedbackEventFromRaw(raw);
+	const changes = new ChangeSet(db, feedback ? FEEDBACK_ACTOR_ID : SOURCE_ACTOR_ID, now);
 	liveConnectSeal(db, changes, sourceId);
 	const source = db.select().from(schema.sources).where(eq(schema.sources.id, sourceId)).get();
 	if (!source || !matchesRestore(db, sourceId, keyId) || keyRevoked(db, source.id, keyId))
@@ -557,8 +768,34 @@ export function processSourceEvent(
 		.run();
 	if (calls.length >= CALLS_PER_MINUTE)
 		return refuse(db, changes, source, "CALLS_PER_MINUTE", (recent[0] ?? now) + 60_000);
-	const event = parsedEvent(raw);
-	if (!event || Date.parse(event.sentAt) > now + EVENT_CLOCK_SKEW_MS)
+	const parsed = parsedEvent(raw);
+	if (!parsed) return { ...changes.result(), response: { status: 400 } };
+	if ("feedback" in parsed) {
+		if (Date.parse(parsed.feedback.sentAt) > now + EVENT_CLOCK_SKEW_MS)
+			return { ...changes.result(), response: { status: 400 } };
+		return processFeedbackEvent(
+			db,
+			changes,
+			source,
+			parsed.feedback,
+			projectionHash,
+			workspaceUrl,
+			now,
+		);
+	}
+	const event = parsed.signal;
+	// A feedback grant is exclusive: its key admits feedback intake only, never ordinary signals.
+	if (
+		db
+			.select({ generation: schema.feedbackGrants.generation })
+			.from(schema.feedbackGrants)
+			.where(
+				and(eq(schema.feedbackGrants.sourceId, source.id), isNull(schema.feedbackGrants.revokedAt)),
+			)
+			.get()
+	)
+		return { ...changes.result(), response: { status: 404 } };
+	if (Date.parse(event.sentAt) > now + EVENT_CLOCK_SKEW_MS)
 		return { ...changes.result(), response: { status: 400 } };
 	if (event.kind === "run") return processRunEvent(db, changes, source, event, workspaceUrl, now);
 	// The schema already refuses these; the column's wider type needs the narrowing.

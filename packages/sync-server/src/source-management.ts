@@ -14,10 +14,10 @@ import {
 	UNFINISHED_RUN_STATES,
 	WORKSPACE_RESTORE_SIGNAL_BYTES,
 } from "@gateweave/track-protocol";
-import { and, count, eq, sql } from "drizzle-orm";
+import { and, count, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { recordAudit } from "./audit";
-import { auditEvents, issues, meta, signals, sources, teams } from "./db/schema";
+import { auditEvents, feedbackGrants, issues, meta, signals, sources, teams } from "./db/schema";
 import { ChangeSet } from "./log";
 import { MutationRejected } from "./rejected";
 import { activeMember, type Db, toSignal, toSource } from "./state";
@@ -129,7 +129,10 @@ const gatewayCreate = z.strictObject({
 
 export type SourceAdminAction =
 	| z.input<typeof gatewayCreate>
-	| Extract<SourceAction, { kind: "create" | "update" | "assign" | "pause" }>
+	| Extract<
+			SourceAction,
+			{ kind: "create" | "update" | "assign" | "pause" | "grantFeedback" | "revokeFeedback" }
+	  >
 	| z.infer<typeof internalAction>;
 
 function requireTeam(db: Db, teamId: string) {
@@ -194,6 +197,34 @@ export function manageSource(db: Db, memberId: string, command: SourceAdminActio
 	}
 	let source = toSource(row);
 	switch (action.kind) {
+		case "grantFeedback": {
+			requireTeam(db, action.input.teamId);
+			// Replacing or retargeting revokes the old immutable generation and grants a new one in
+			// the same write. The partial unique index makes one active grant per source fail closed.
+			db.update(feedbackGrants)
+				.set({ revokedAt: now })
+				.where(and(eq(feedbackGrants.sourceId, row.id), isNull(feedbackGrants.revokedAt)))
+				.run();
+			db.insert(feedbackGrants)
+				.values({
+					generation: crypto.randomUUID(),
+					sourceId: row.id,
+					teamId: action.input.teamId,
+					title: action.input.title,
+					createdAt: now,
+					revokedAt: null,
+				})
+				.run();
+			audit(source, "source.updated");
+			break;
+		}
+		case "revokeFeedback":
+			db.update(feedbackGrants)
+				.set({ revokedAt: now })
+				.where(and(eq(feedbackGrants.sourceId, row.id), isNull(feedbackGrants.revokedAt)))
+				.run();
+			audit(source, "source.updated");
+			break;
 		case "pause":
 		case "assign":
 		case "update": {

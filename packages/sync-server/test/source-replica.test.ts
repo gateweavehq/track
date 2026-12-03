@@ -136,6 +136,8 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 		db.run(sql`drop index teams_intake_email_key_hash_idx`);
 		db.run(sql`alter table teams drop column intake_form_key_hash`);
 		db.run(sql`alter table teams drop column intake_email_key_hash`);
+		db.run(sql`drop table feedback_receipts`);
+		db.run(sql`drop table feedback_grants`);
 		db.run(sql`drop table outbound_excluded_issues`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
 		const previous = tables().filter(
@@ -146,6 +148,8 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 		const current = tables();
 		const added = [
 			"agent_issue_edits",
+			"feedback_grants",
+			"feedback_receipts",
 			"outbound_excluded_issues",
 			"panel_seats",
 			"panels",
@@ -248,6 +252,8 @@ it("WEB-86: attempts claimed before numbering get their number, and other runs k
 		db.run(sql`drop index teams_intake_email_key_hash_idx`);
 		db.run(sql`alter table teams drop column intake_form_key_hash`);
 		db.run(sql`alter table teams drop column intake_email_key_hash`);
+		db.run(sql`drop table feedback_receipts`);
+		db.run(sql`drop table feedback_grants`);
 		db.run(sql`drop table outbound_excluded_issues`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
 		await migrate(db, migrations);
@@ -332,6 +338,8 @@ it("WEB-84: attempts claimed before 0039 get their registration's repository, ot
 		db.run(sql`drop index teams_intake_email_key_hash_idx`);
 		db.run(sql`alter table teams drop column intake_form_key_hash`);
 		db.run(sql`alter table teams drop column intake_email_key_hash`);
+		db.run(sql`drop table feedback_receipts`);
+		db.run(sql`drop table feedback_grants`);
 		db.run(sql`drop table outbound_excluded_issues`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
 		await migrate(db, migrations);

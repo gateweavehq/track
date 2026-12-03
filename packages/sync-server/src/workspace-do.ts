@@ -188,6 +188,8 @@ import {
 } from "./requesters";
 import { previewRule as evaluateRulePreview } from "./rules";
 import {
+	feedbackEventFromRaw,
+	feedbackProjectionHash,
 	nextSignalExpiry,
 	processSourceEvent,
 	pruneExpiredSignals,
@@ -1262,14 +1264,18 @@ export class WorkspaceDO extends DurableObject {
 	 * The events gateway has found this source's key in D1. Check the source's row, and that the key
 	 * was not revoked since, before parsing.
 	 */
-	sourceEvent(
+	async sourceEvent(
 		sourceId: string,
 		keyId: string,
 		raw: string | null,
 		workspaceUrl: string,
-	): SourceEventResult {
+	): Promise<SourceEventResult> {
+		// Web Crypto is asynchronous, so the receipt proof is prepared outside the synchronous
+		// write. Admission parses and validates the same event again inside the transaction.
+		const feedback = feedbackEventFromRaw(raw);
+		const projectionHash = feedback ? await feedbackProjectionHash(feedback) : undefined;
 		return this.#write(() =>
-			processSourceEvent(this.#db, sourceId, keyId, raw, workspaceUrl, Date.now()),
+			processSourceEvent(this.#db, sourceId, keyId, raw, workspaceUrl, Date.now(), projectionHash),
 		).response;
 	}
 

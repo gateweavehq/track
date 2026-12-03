@@ -152,11 +152,30 @@ export function fileRequest(
 	if (hash !== null ? hash !== resolution.digest : channel.stored(team) !== resolution.storedKey)
 		return null;
 	const { actor } = CHANNELS[request.via];
+	const changes = new ChangeSet(db, actor.id, now);
+	return fileIntakeIssue(db, changes, team, actor, request, now);
+}
+
+/**
+ * The genuine intake write shared by public channels and server-side feedback admission. The
+ * caller has already proven where the request may go; this function never derives routing from
+ * submitted text. Null when the team's first status is closed. Runs in its caller's transaction.
+ */
+export function fileIntakeIssue(
+	db: Db,
+	changes: ChangeSet,
+	team: schema.TeamRow,
+	actor: WebhookActor,
+	request: Pick<
+		IntakeRequest,
+		"title" | "description" | "sortOrder" | "requester" | "outboundExcluded"
+	>,
+	now: number,
+): { result: WriteResult; issueId: string } | null {
 	// A request is never closed, so a team whose first status closes takes none.
 	const status = defaultStatusKey(db, team.id);
 	if (isClosedStatus(db, team.id, status)) return null;
 
-	const changes = new ChangeSet(db, actor.id, now);
 	const number = team.issueCounter + 1;
 	db.update(schema.teams).set({ issueCounter: number }).where(eq(schema.teams.id, team.id)).run();
 	const row: schema.IssueRow = {

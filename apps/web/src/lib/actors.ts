@@ -1,4 +1,5 @@
 import {
+	FEEDBACK_ACTOR_ID,
 	GITHUB_ACTOR_ID,
 	INTAKE_EMAIL_ACTOR_ID,
 	INTAKE_FORM_ACTOR_ID,
@@ -16,6 +17,7 @@ export function systemActorName(id: string): string | null {
 	if (id === GITHUB_ACTOR_ID) return "GitHub";
 	if (id === INTAKE_FORM_ACTOR_ID) return "Request form";
 	if (id === INTAKE_EMAIL_ACTOR_ID) return "Email";
+	if (id === FEEDBACK_ACTOR_ID) return "Feedback";
 	return null;
 }
 

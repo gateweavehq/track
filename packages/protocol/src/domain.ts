@@ -79,6 +79,12 @@ export const INTAKE_FORM_ACTOR_ID = "form";
  */
 export const INTAKE_EMAIL_ACTOR_ID = "email";
 
+/**
+ * The actor of feedback requests a connected Forms dispatcher files, on behalf of someone who is
+ * not a member. It is never a member's id.
+ */
+export const FEEDBACK_ACTOR_ID = "feedback";
+
 export interface Team {
 	id: string;
 	/** Short uppercase prefix for issue identifiers, e.g. `ENG` in `ENG-42`. */

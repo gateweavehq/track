@@ -654,6 +654,53 @@ export const outboundExcludedIssues = sqliteTable("outbound_excluded_issues", {
 	issueId: text("issue_id").primaryKey(),
 });
 
+/**
+ * A source's exclusive authority to file feedback. The generation is random and immutable; a
+ * retarget revokes this row and adds another. No cascade: receipts for a removed source must
+ * still prove what they accepted, and an old generation must stay refused.
+ */
+export const feedbackGrants = sqliteTable(
+	"feedback_grants",
+	{
+		generation: text("generation").primaryKey(),
+		sourceId: text("source_id").notNull(),
+		teamId: text("team_id").notNull(),
+		title: text("title").notNull(),
+		createdAt: integer("created_at").notNull(),
+		revokedAt: integer("revoked_at"),
+	},
+	(table) => [
+		uniqueIndex("feedback_grants_source_active_idx")
+			.on(table.sourceId)
+			.where(sql`${table.revokedAt} IS NULL`),
+	],
+);
+
+/**
+ * The minimum proof of one feedback delivery. It carries no respondent text: the projection's
+ * SHA-256 distinguishes an exact retry from a different payload under the same delivery id.
+ * No cascade: the receipt must outlive its issue and source through the retry grace period.
+ */
+export const feedbackReceipts = sqliteTable(
+	"feedback_receipts",
+	{
+		generation: text("generation").notNull(),
+		deliveryId: text("delivery_id").notNull(),
+		projectionHash: text("projection_hash").notNull(),
+		issueId: text("issue_id").notNull(),
+		firstAt: integer("first_at").notNull(),
+		lastAt: integer("last_at").notNull(),
+		expiresAt: integer("expires_at").notNull(),
+	},
+	(table) => [
+		uniqueIndex("feedback_receipts_delivery_idx").on(table.generation, table.deliveryId),
+		index("feedback_receipts_expiry_idx").on(table.expiresAt),
+	],
+);
+
+export type FeedbackGrantRow = typeof feedbackGrants.$inferSelect;
+export type FeedbackReceiptRow = typeof feedbackReceipts.$inferSelect;
+
 export const sources = sqliteTable("sources", {
 	id: text("id").primaryKey(),
 	name: text("name").notNull(),

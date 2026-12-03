@@ -210,6 +210,49 @@ export const sourceEventSchema = z.strictObject(eventFields).superRefine((event,
 });
 export type SourceEvent = z.infer<typeof sourceEventSchema>;
 
+// Retry authority ends seven days after the first admitted send window; receipts stay through
+// that window and a grace period so a lost reply can still reconcile without filing twice.
+export const FEEDBACK_SEND_WINDOW_DAYS = 7;
+export const FEEDBACK_RECEIPT_DAYS = 14;
+
+export const feedbackGrantSettingsSchema = z.strictObject({
+	teamId: userText.min(1).max(64),
+	/** The fixed request title. Respondent input never chooses it. */
+	title: userText.trim().min(1).max(160),
+});
+export type FeedbackGrantSettings = z.infer<typeof feedbackGrantSettingsSchema>;
+
+const boundedContext = userText.trim().min(1).max(80);
+export const feedbackEventSchema = z
+	.strictObject({
+		kind: z.literal("feedback"),
+		generation: userText.min(1).max(64),
+		deliveryId: userText.min(1).max(128),
+		sentAt: eventTime,
+		choice: userText.trim().min(1).max(200).optional(),
+		rating: z.int().min(1).max(5).optional(),
+		note: userText.max(2_000).optional(),
+		product: boundedContext.optional(),
+		version: boundedContext.optional(),
+		// A public route name or static path. Query strings, fragments and spaces never become context.
+		route: userText
+			.trim()
+			.min(1)
+			.max(80)
+			.regex(/^(?:[A-Za-z0-9._-]+|\/[A-Za-z0-9/_~.-]*)$/)
+			.optional(),
+		plan: boundedContext.optional(),
+	})
+	.superRefine((event, ctx) => {
+		if (event.choice === undefined && event.rating === undefined)
+			ctx.addIssue({
+				code: "custom",
+				message: "Feedback needs a choice or rating",
+				path: ["choice"],
+			});
+	});
+export type FeedbackEvent = z.infer<typeof feedbackEventSchema>;
+
 const reference = userText.min(1).max(64);
 export const exportedSourceSchema = z.object({
 	...sourceSettingsSchema.shape,

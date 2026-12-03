@@ -875,9 +875,9 @@ it("R25: an interrupted signal insert rolls back the issue, counter and all vers
 		);
 	});
 	// Catch inside the object so workerd does not forward the test failure as an unhandled RPC rejection.
-	const failed = await runInDurableObject(ws, (instance) => {
+	const failed = await runInDurableObject(ws, async (instance) => {
 		try {
-			instance.sourceEvent(
+			await instance.sourceEvent(
 				sourceId,
 				"key-1",
 				JSON.stringify({
@@ -1018,7 +1018,7 @@ it("A17: a returning signal leaves an In Progress issue and its reopen count alo
 
 it("A18: 500 dismissals leave room for a new open key", async () => {
 	const { ws, send, sourceId } = await setup();
-	await runInDurableObject(ws, (instance, state) => {
+	await runInDurableObject(ws, async (instance, state) => {
 		const now = Date.now();
 		for (let i = 0; i < LIVE_SIGNALS; i++) {
 			// Model batches arriving a day apart without waiting for the rolling budgets.
@@ -1032,12 +1032,13 @@ it("A18: 500 dismissals leave room for a new open key", async () => {
 				title: "Closed finding",
 			};
 			expect(
-				instance.sourceEvent(sourceId, "key-1", JSON.stringify(event), workspaceUrl).status,
+				(await instance.sourceEvent(sourceId, "key-1", JSON.stringify(event), workspaceUrl)).status,
 			).toBe(200);
 			event.state = "dismissed";
 			event.sentAt = new Date(now + 1).toISOString();
 			expect(
-				answer(instance.sourceEvent(sourceId, "key-1", JSON.stringify(event), workspaceUrl)).state,
+				answer(await instance.sourceEvent(sourceId, "key-1", JSON.stringify(event), workspaceUrl))
+					.state,
 			).toBe("dismissed");
 		}
 	});
@@ -1062,7 +1063,7 @@ it("A18: the alarm reclaims a dismissal stored without a retention timestamp", a
 it("A24: 600 unknown dismissals and a clear consume only calls, then a first open files", async () => {
 	const { ws, send, snapshot, sourceId } = await setup();
 	const before = await snapshot();
-	await runInDurableObject(ws, (instance, state) => {
+	await runInDurableObject(ws, async (instance, state) => {
 		const sentAt = new Date().toISOString();
 		for (let i = 0; i < 600; i++) {
 			// Start the next minute without waiting for the rolling window.
@@ -1075,7 +1076,7 @@ it("A24: 600 unknown dismissals and a clear consume only calls, then a first ope
 				sentAt,
 			};
 			expect(
-				answer(instance.sourceEvent(sourceId, "key-1", JSON.stringify(event), workspaceUrl)),
+				answer(await instance.sourceEvent(sourceId, "key-1", JSON.stringify(event), workspaceUrl)),
 			).toEqual({
 				state: "dismissed",
 				filed: false,

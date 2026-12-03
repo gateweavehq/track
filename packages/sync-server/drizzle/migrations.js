@@ -48,6 +48,7 @@ import m0046 from "./0046_webhook-secret-start.sql";
 import m0047 from "./0047_watery_sentinel.sql";
 import m0048 from "./0048_dark_makkari.sql";
 import m0049 from "./0049_great_unicorn.sql";
+import m0050 from "./0050_feedback_receipts.sql";
 import journal from "./meta/_journal.json";
 
 export default {
@@ -103,5 +104,6 @@ export default {
 		m0047,
 		m0048,
 		m0049,
+		m0050,
 	},
 };

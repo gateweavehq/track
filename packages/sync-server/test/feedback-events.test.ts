@@ -1,0 +1,253 @@
+import { runInDurableObject } from "cloudflare:test";
+import {
+	FEEDBACK_ACTOR_ID,
+	type MutationInput,
+	type SourceSettings,
+} from "@gateweave/track-protocol";
+import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/durable-sqlite";
+import { describe, expect, it } from "vitest";
+import type { MemberProfile, SourceEventResult } from "../src";
+import * as schema from "../src/db/schema";
+import { freshWorkspace, whole } from "./client";
+
+const owner: MemberProfile = {
+	id: "owner",
+	name: "Owner",
+	role: "owner",
+	email: "owner@example.com",
+	image: null,
+};
+const workspaceUrl = "https://track.example.com/test";
+
+function answer(response: SourceEventResult) {
+	if (response.status !== 200) throw new Error(`Got ${response.status}`);
+	return response.answer;
+}
+
+function dbOf(storage: DurableObjectStorage) {
+	return drizzle(storage, { schema });
+}
+
+async function setup() {
+	const ws = freshWorkspace();
+	await ws.syncMember(owner);
+	const mutate = (mutation: MutationInput) =>
+		ws.mutate(owner, "browser", crypto.randomUUID(), mutation);
+	expect(
+		(await mutate({ name: "team.create", args: { id: "team", key: "ENG", name: "Engineering" } }))
+			.ok,
+	).toBe(true);
+	const input: SourceSettings = {
+		teamId: "team",
+		name: "Forms",
+		product: "other",
+		linkOrigins: ["https://forms.test"],
+		lowestSeverity: "low",
+		closeWhenCleared: false,
+	};
+	const made = await ws.manageSource(owner.id, { kind: "create", input });
+	if (!made.ok) throw new Error(made.message);
+	const sourceId = made.value.id;
+	const granted = await ws.manageSource(owner.id, {
+		kind: "grantFeedback",
+		id: sourceId,
+		input: { teamId: "team", title: "Product feedback" },
+	});
+	expect(granted.ok).toBe(true);
+	const generation = await runInDurableObject(ws, (_, state) =>
+		dbOf(state.storage)
+			.select()
+			.from(schema.feedbackGrants)
+			.where(eq(schema.feedbackGrants.sourceId, sourceId))
+			.get(),
+	);
+	if (!generation) throw new Error("No grant");
+	const send = (
+		fields: Record<string, unknown> = {},
+		grant = generation.generation,
+		deliveryId = "delivery-1",
+	) =>
+		ws.sourceEvent(
+			sourceId,
+			"key-1",
+			JSON.stringify({
+				kind: "feedback",
+				generation: grant,
+				deliveryId,
+				sentAt: new Date().toISOString(),
+				choice: "Confusing",
+				note: "A note with @owner and https://example.test/a?x=1",
+				product: "track",
+				version: "1.2.3",
+				route: "/issues/ENG-1",
+				plan: "cloud",
+				...fields,
+			}),
+			workspaceUrl,
+		);
+	return { ws, mutate, sourceId, generation: generation.generation, send };
+}
+
+describe("feedback intake grants", () => {
+	it("files one privacy-marked intake request and a minimal receipt", async () => {
+		const { ws, send, generation } = await setup();
+		const response = answer(await send());
+		expect(response).toMatchObject({ filed: true, issue: { key: "ENG-1" } });
+		const issues = (await ws.snapshot(owner)).issues;
+		expect(issues).toHaveLength(1);
+		const issue = whole(issues[0]);
+		expect(issue).toMatchObject({
+			teamId: "team",
+			title: "Product feedback",
+			creatorId: FEEDBACK_ACTOR_ID,
+			intake: true,
+		});
+		expect(issue.description).toContain("Choice: Confusing");
+		expect(issue.description).toContain(`${String.raw`\@`}\u200bowner`);
+		expect(issue.description).toContain(`https\u200b${String.raw`\:\/\/example\.test\/a\?x\=1`}`);
+		const proof = await runInDurableObject(ws, (_, state) => {
+			const db = dbOf(state.storage);
+			return {
+				excluded: db.select().from(schema.outboundExcludedIssues).all(),
+				receipts: db.select().from(schema.feedbackReceipts).all(),
+			};
+		});
+		expect(proof.excluded).toEqual([{ issueId: issue.id }]);
+		expect(proof.receipts).toHaveLength(1);
+		expect(proof.receipts[0]).toMatchObject({
+			generation,
+			deliveryId: "delivery-1",
+			issueId: issue.id,
+		});
+		expect(proof.receipts[0]?.projectionHash).toMatch(/^[0-9a-f]{64}$/);
+		expect(JSON.stringify(proof.receipts[0])).not.toContain("A note with");
+	});
+
+	it("reuses the receipt for concurrent exact retries and refuses a changed projection", async () => {
+		const { ws, send } = await setup();
+		const [first, second] = await Promise.all([send(), send()]);
+		expect(answer(first).issue?.key).toBe("ENG-1");
+		expect(answer(second).issue?.key).toBe("ENG-1");
+		expect((await ws.snapshot(owner)).issues).toHaveLength(1);
+		expect(await send({ note: "different" })).toEqual({ status: 400 });
+		expect((await ws.snapshot(owner)).issues).toHaveLength(1);
+		const count = await runInDurableObject(
+			ws,
+			(_, state) => dbOf(state.storage).select().from(schema.feedbackReceipts).all().length,
+		);
+		expect(count).toBe(1);
+	});
+
+	it("keeps generic keys without a grant, revoked generations and old generations out", async () => {
+		const { ws, sourceId, generation, send } = await setup();
+		const input: SourceSettings = {
+			teamId: "team",
+			name: "Guard",
+			product: "guard",
+			linkOrigins: ["https://guard.test"],
+			lowestSeverity: "low",
+			closeWhenCleared: false,
+		};
+		const made = await ws.manageSource(owner.id, { kind: "create", input });
+		if (!made.ok) throw new Error(made.message);
+		expect(
+			await ws.sourceEvent(
+				made.value.id,
+				"key-1",
+				JSON.stringify({
+					kind: "feedback",
+					generation,
+					deliveryId: "other-source",
+					sentAt: new Date().toISOString(),
+					choice: "Confusing",
+				}),
+				workspaceUrl,
+			),
+		).toEqual({ status: 404 });
+		expect((await ws.manageSource(owner.id, { kind: "revokeFeedback", id: sourceId })).ok).toBe(
+			true,
+		);
+		expect(await send()).toEqual({ status: 404 });
+		expect((await ws.snapshot(owner)).issues).toHaveLength(0);
+		expect(
+			(
+				await ws.manageSource(owner.id, {
+					kind: "grantFeedback",
+					id: sourceId,
+					input: { teamId: "team", title: "Product feedback" },
+				})
+			).ok,
+		).toBe(true);
+		expect(await send()).toEqual({ status: 404 });
+		const active = await runInDurableObject(ws, (_, state) =>
+			dbOf(state.storage)
+				.select()
+				.from(schema.feedbackGrants)
+				.where(eq(schema.feedbackGrants.sourceId, sourceId))
+				.all()
+				.find((grant) => grant.revokedAt === null),
+		);
+		expect(active?.generation).not.toBe(generation);
+		expect(answer(await send({}, active?.generation, "delivery-2")).filed).toBe(true);
+	});
+
+	it("does not take routing or extra respondent fields from submitted fields", async () => {
+		const { ws, send } = await setup();
+		expect(
+			await send({
+				teamId: "missing",
+				requester: "person@example.com",
+				responseId: "response-secret",
+			}),
+		).toEqual({ status: 400 });
+		expect((await ws.snapshot(owner)).issues).toHaveLength(0);
+	});
+
+	it("refuses a grant to a missing team and retains only the receipt after removal", async () => {
+		const { ws, mutate, sourceId, send } = await setup();
+		const bad = await ws.manageSource(owner.id, {
+			kind: "grantFeedback",
+			id: sourceId,
+			input: { teamId: "missing", title: "Nowhere" },
+		});
+		expect(bad.ok).toBe(false);
+		expect(answer(await send()).filed).toBe(true);
+		const issue = (await ws.snapshot(owner)).issues[0];
+		if (!issue) throw new Error("No feedback issue");
+		expect((await mutate({ name: "issue.delete", args: { id: issue.id } })).ok).toBe(true);
+		await runInDurableObject(ws, (_, state) => {
+			state.storage.sql.exec("DELETE FROM sources WHERE id=?", sourceId);
+		});
+		const receipt = await runInDurableObject(ws, (_, state) =>
+			dbOf(state.storage).select().from(schema.feedbackReceipts).all(),
+		);
+		expect(receipt).toHaveLength(1);
+		expect(receipt[0]).toMatchObject({ deliveryId: "delivery-1", issueId: issue.id });
+	});
+
+	it("preserves internal intake notification, indexing and ordinary alert behavior", async () => {
+		const { ws, mutate, send, sourceId } = await setup();
+		expect(
+			(await mutate({ name: "team.followIntake", args: { teamId: "team", following: true } })).ok,
+		).toBe(true);
+		const response = answer(await send());
+		const snapshot = await ws.snapshot(owner);
+		expect(snapshot.issues).toHaveLength(1);
+		expect(snapshot.inbox.some((item) => item.issueId === snapshot.issues[0]?.id)).toBe(true);
+		expect(response.issue?.url).toContain("/issue/ENG-1");
+		const alert = await ws.sourceEvent(
+			sourceId,
+			"key-1",
+			JSON.stringify({
+				key: "build",
+				state: "open",
+				title: "Build failed",
+				severity: "high",
+				sentAt: new Date().toISOString(),
+			}),
+			workspaceUrl,
+		);
+		expect(alert).toEqual({ status: 404 });
+	});
+});
