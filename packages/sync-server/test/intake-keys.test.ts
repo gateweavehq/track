@@ -461,4 +461,50 @@ describe("sealing team intake keys", () => {
 		});
 		expect(outcome).not.toBeNull();
 	});
+	it("answers a delivered mail as filed even when the route turned off first", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace, as } = await setup();
+		await as({ name: "team.update", args: { id: TEAM_ID, patch: { intakeEmail: true } } });
+		const { emailKey } = await adminKeys(workspace);
+		if (!emailKey) throw new Error("No email key");
+		const deliveryId = "cd".repeat(32);
+		expect(
+			await workspace.fileRequest({
+				via: "email",
+				key: emailKey,
+				title: "Once",
+				description: null,
+				sortOrder: "a5",
+				deliveryId,
+			}),
+		).toBe(true);
+
+		// The address is turned off, and then the same mail is delivered again: the receipt
+		// answers it as filed, though no resolution remains for the key at all.
+		await as({ name: "team.update", args: { id: TEAM_ID, patch: { intakeEmail: false } } });
+		expect(
+			await workspace.fileRequest({
+				via: "email",
+				key: emailKey,
+				title: "Once",
+				description: null,
+				sortOrder: "a6",
+				deliveryId,
+			}),
+		).toBe(true);
+		// A mail never delivered still answers false where nothing routes.
+		expect(
+			await workspace.fileRequest({
+				via: "email",
+				key: emailKey,
+				title: "Never",
+				description: null,
+				sortOrder: "a7",
+				deliveryId: "ef".repeat(32),
+			}),
+		).toBe(false);
+		expect(
+			(await workspace.snapshot(owner)).issues.filter((issue) => issue.title === "Once"),
+		).toHaveLength(1);
+	});
 });

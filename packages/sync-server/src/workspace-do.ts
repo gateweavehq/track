@@ -1438,7 +1438,9 @@ export class WorkspaceDO extends DurableObject {
 		// still stores exactly the key value the resolution read, so a key renewed or turned off
 		// since the read cannot authorize a stale write.
 		const resolution = await findIntake(this.#db, request.via, request.key);
-		if (!resolution) return false;
+		// The lookup's await gives a concurrent filing time to land: a delivery whose receipt
+		// exists by now is the success it was, even where the route has just changed under it.
+		if (!resolution) return deliveryId !== null && wasDelivered(this.#db, deliveryId);
 		let filed = false;
 		this.#write(() => {
 			const now = Date.now();
