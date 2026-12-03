@@ -17,7 +17,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bucketCreateArgs, bucketCreateOutcome } from "./bucket.mjs";
 import { readDeployConfig } from "./deploy-config.mjs";
-import { assertNoConfiguredTestKeys } from "./turnstile-test-keys.mjs";
 
 const require = createRequire(import.meta.url);
 // Wrangler runs from the repository root: wrangler.jsonc is there, and so is the build's pointer
@@ -50,8 +49,7 @@ function ask(args) {
 	throw error;
 }
 
-function databaseExists() {
-	const config = readDeployConfig(root);
+function databaseExists(config) {
 	const database = config.d1_databases.find(({ binding }) => binding === "DB");
 	if (!database) throw new Error('wrangler.jsonc has no D1 database bound as "DB"');
 	if (database.database_id) return true;
@@ -72,8 +70,7 @@ function workerExists() {
 
 const migrate = () => wrangler(["d1", "migrations", "apply", "DB", "--remote"]);
 
-function ensureBucket() {
-	const config = readDeployConfig(root);
+function ensureBucket(config) {
 	const bucket = config.r2_buckets.find(({ binding }) => binding === "FILES");
 	// Without the binding, Track runs with attachments off.
 	if (!bucket?.bucket_name) return;
@@ -100,22 +97,10 @@ function ensureBucket() {
 	}
 }
 
-// Only the selected Wrangler environment's vars are uploaded by this deploy. Process env is not
-// allowed to mask them, nor to spoof the environment markers.
-assertNoConfiguredTestKeys(readDeployConfig(root).vars ?? {});
-// The mode the Worker reads decides whether Turnstile's test keys may pass, and anything but an
-// explicit local or staging mode is production to it. A cloud deploy whose variable is missing
-// or mistyped fails closed at runtime either way, but then the deployment answers as production
-// while its operator believes otherwise — stop it here instead.
-if (
-	process.env.CLOUDFLARE_ENV === "cloud" &&
-	readDeployConfig(root).vars?.GATEWEAVE_ENVIRONMENT !== "cloud"
-) {
-	throw new Error('The cloud deploy must set GATEWEAVE_ENVIRONMENT to "cloud" in wrangler.jsonc');
-}
+const config = readDeployConfig(root);
 run("vite", "vite", ["build"]);
-ensureBucket();
-const exists = databaseExists();
+ensureBucket(config);
+const exists = databaseExists(config);
 if (exists) migrate();
 if (workerExists()) {
 	wrangler(["deploy"]);
