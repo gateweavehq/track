@@ -147,40 +147,47 @@ Text variables and secrets both stay through a deploy, because `wrangler.jsonc` 
 copy older than v0.28.1 lost its text variables on every deploy, so look through them after
 updating. A site key missing there means the request forms were not open.
 
-| Name                          | What it does                                                                        |
-| ----------------------------- | ----------------------------------------------------------------------------------- |
-| `BETTER_AUTH_SECRET`          | Signs sessions. Required.                                                           |
-| `BETTER_AUTH_URL`             | The address people use, such as `https://track.example.com`. Turns on MCP.          |
-| `SECRETS_KEY`                 | Seals webhook, GitHub connection secrets, reply and intake keys. Base64, 32+ bytes. |
-| `SECRETS_KEY_PREVIOUS`        | The replaced `SECRETS_KEY`, while rows sealed under it are sealed again.            |
-| `ID_ISSUER`                   | Gateweave ID's issuer. Turns on machine readers, with `BETTER_AUTH_URL`.            |
-| `GITHUB_CLIENT_ID`            | Turns on "Sign in with GitHub", with `GITHUB_CLIENT_SECRET`.                        |
-| `GITHUB_CLIENT_SECRET`        | The client secret of the same GitHub OAuth app.                                     |
-| `OIDC_ISSUER`                 | Turns on an OpenID Connect provider, with the two below. See below.                 |
-| `OIDC_CLIENT_ID`              | This deployment's client ID at the provider.                                        |
-| `OIDC_CLIENT_SECRET`          | Its client secret there.                                                            |
-| `OIDC_PROVIDER_NAME`          | What the sign-in button calls it. Unset: "single sign-on".                          |
-| `GITHUB_APP_SLUG`             | Turns on the GitHub App, with the three below. See below.                           |
-| `GITHUB_APP_CLIENT_ID`        | The GitHub App's client ID.                                                         |
-| `GITHUB_APP_CLIENT_SECRET`    | The GitHub App's client secret.                                                     |
-| `GITHUB_APP_WEBHOOK_SECRET`   | The secret that signs the GitHub App's deliveries.                                  |
-| `EMAIL_FROM`                  | Turns on email, such as `Gateweave Track <track@example.com>`.                      |
-| `PUSH_VAPID_KEY`              | Turns on push notifications. A secret; see below.                                   |
-| `ATTACHMENT_QUOTA_MB`         | Limits each workspace's attached files, such as `1024`. Unset or blank: none.       |
-| `LEGAL_NOTICE_URL`            | The address of your legal notice. See below.                                        |
-| `PRIVACY_POLICY_URL`          | The address of your privacy policy.                                                 |
-| `TERMS_URL`                   | The address of your terms.                                                          |
-| `SIGN_UP_REQUEST_URL`         | Where to ask for an account, shown while sign-up is closed. See below.              |
-| `CONNECT_ORIGINS`             | Origins shown as known when an agent or source is connected. See below.             |
-| `DURABLE_OBJECT_JURISDICTION` | Keeps workspaces in a jurisdiction, such as `eu`. See above.                        |
-| `EXTERNAL_MCP`                | `1` serves the read-only external MCP façade. Staging only; see below.              |
-| `MCP_CIMD_CLIENT_IDS`         | Approved client metadata document URLs for the MCP pilot.                           |
-| `MCP_CIMD_ADVERTISE`          | Set to `1` to advertise the configured MCP pilot.                                   |
-| `TURNSTILE_SITE_KEY`          | The widget's site key. Both Turnstile keys enable public request forms.             |
-| `TURNSTILE_SECRET_KEY`        | The secret key for the same Turnstile widget.                                       |
-| `INTAKE_EMAIL_DOMAIN`         | The Email Routing domain that delivers intake mail to this Worker.                  |
-| `GATEWEAVE_ENVIRONMENT`       | Deployment mode. Use `cloud`, `staging` or `local` as described below.              |
-| `TRACK_DEMO`                  | `1` enables the public demo mode. Set by the demo Wrangler environment.             |
+| Name                           | What it does                                                                        |
+| ------------------------------ | ----------------------------------------------------------------------------------- |
+| `BETTER_AUTH_SECRET`           | Signs sessions. Required.                                                           |
+| `BETTER_AUTH_URL`              | The address people use, such as `https://track.example.com`. Turns on MCP.          |
+| `SECRETS_KEY`                  | Seals webhook, GitHub connection secrets, reply and intake keys. Base64, 32+ bytes. |
+| `SECRETS_KEY_PREVIOUS`         | The replaced `SECRETS_KEY`, while rows sealed under it are sealed again.            |
+| `ID_ISSUER`                    | Gateweave ID's issuer. Turns on machine readers, with `BETTER_AUTH_URL`.            |
+| `GITHUB_CLIENT_ID`             | Turns on "Sign in with GitHub", with `GITHUB_CLIENT_SECRET`.                        |
+| `GITHUB_CLIENT_SECRET`         | The client secret of the same GitHub OAuth app.                                     |
+| `OIDC_ISSUER`                  | Turns on an OpenID Connect provider, with the two below. See below.                 |
+| `OIDC_CLIENT_ID`               | This deployment's client ID at the provider.                                        |
+| `OIDC_CLIENT_SECRET`           | Its client secret there.                                                            |
+| `OIDC_PROVIDER_NAME`           | What the sign-in button calls it. Unset: "single sign-on".                          |
+| `GITHUB_APP_SLUG`              | Turns on the GitHub App, with the three below. See below.                           |
+| `GITHUB_APP_CLIENT_ID`         | The GitHub App's client ID.                                                         |
+| `GITHUB_APP_CLIENT_SECRET`     | The GitHub App's client secret.                                                     |
+| `GITHUB_APP_WEBHOOK_SECRET`    | The secret that signs the GitHub App's deliveries.                                  |
+| `EMAIL_FROM`                   | Turns on email, such as `Gateweave Track <track@example.com>`.                      |
+| `PUSH_VAPID_KEY`               | Turns on push notifications. A secret; see below.                                   |
+| `ATTACHMENT_QUOTA_MB`          | Limits each workspace's attached files, such as `1024`. Unset or blank: none.       |
+| `LEGAL_NOTICE_URL`             | The address of your legal notice. See below.                                        |
+| `PRIVACY_POLICY_URL`           | The address of your privacy policy.                                                 |
+| `TERMS_URL`                    | The address of your terms.                                                          |
+| `SIGN_UP_REQUEST_URL`          | Where to ask for an account, shown while sign-up is closed. See below.              |
+| `CONNECT_ORIGINS`              | Origins shown as known when an agent or source is connected. See below.             |
+| `DURABLE_OBJECT_JURISDICTION`  | Keeps workspaces in a jurisdiction, such as `eu`. See above.                        |
+| `EXTERNAL_MCP`                 | `1` serves the read-only external MCP façade. Staging only; see below.              |
+| `TRACK_FLOWS_PILOT`            | Staging-only JSON array of exact workspace, issue and release mappings.             |
+| `TRACK_FLOWS_GROWTH_CLIENT_ID` | Public Growth OAuth client ID for the staged Flows pilot.                           |
+| `MCP_CIMD_CLIENT_IDS`          | Approved client metadata document URLs for the MCP pilot.                           |
+| `MCP_CIMD_ADVERTISE`           | Set to `1` to advertise the configured MCP pilot.                                   |
+| `TURNSTILE_SITE_KEY`           | The widget's site key. Both Turnstile keys enable public request forms.             |
+| `TURNSTILE_SECRET_KEY`         | The secret key for the same Turnstile widget.                                       |
+| `INTAKE_EMAIL_DOMAIN`          | The Email Routing domain that delivers intake mail to this Worker.                  |
+| `GATEWEAVE_ENVIRONMENT`        | Deployment mode. Use `cloud`, `staging` or `local` as described below.              |
+| `TRACK_DEMO`                   | `1` enables the public demo mode. Set by the demo Wrangler environment.             |
+
+The Flows pilot requires `GATEWEAVE_ENVIRONMENT=staging`, the two `TRACK_FLOWS_*` settings,
+and the private `GROWTH_FLOWS_REVIEW` service binding. Deploy Growth's `TrackFlowsReview`
+entrypoint before enabling the Track staging binding. The mapping is a bounded JSON array of
+`{"workspaceId":"…","issueId":"…","releaseKey":"…"}` entries; omit it to keep the pilot off.
 
 ### Sealing webhook signing secrets
 

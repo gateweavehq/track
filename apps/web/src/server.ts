@@ -8,6 +8,7 @@ import { demoEnabled } from "./server/demo/mode";
 import { retryErasures } from "./server/erasure";
 import { handleEvent } from "./server/events";
 import { handleFileRequest, isFileRequest } from "./server/files";
+import { handleFlowsRequest, isFlowsRequest } from "./server/flows-pilot";
 import { handleGitHubRequest, isGitHubRequest } from "./server/github";
 import { handleGitHubAppRequest, isGitHubAppRequest } from "./server/github-app";
 import { handleIntakeEmail } from "./server/intake-email";
@@ -58,6 +59,7 @@ async function route(request: Request, nonce: string): Promise<Response> {
 	const url = new URL(request.url);
 	if (url.pathname === "/api/events") return handleEvent(request);
 	if (isWorkRunRequest(url)) return handleWorkRunRequest(request);
+	if (isFlowsRequest(url)) return handleFlowsRequest(request);
 	if (isIntakeKeysRequest(url)) return handleIntakeKeysRequest(request);
 	// Sync is handled before TanStack Start so WebSocket upgrade responses pass through untouched.
 	if (isSyncRequest(url)) return handleSyncRequest(request);

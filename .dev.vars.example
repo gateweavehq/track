@@ -34,6 +34,8 @@ BETTER_AUTH_SECRET=
 
 # Optional, staging only: serves the read-only external MCP facade at /mcp/external.
 # EXTERNAL_MCP=1
+# TRACK_FLOWS_PILOT=
+# TRACK_FLOWS_GROWTH_CLIENT_ID=
 
 # Deployment settings. The hosted Wrangler environments set their own values.
 # GATEWEAVE_ENVIRONMENT=

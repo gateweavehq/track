@@ -42,6 +42,7 @@ import { ArchiveIssueButton } from "./archive";
 import { AttachButton, useAttachFiles } from "./attach-files";
 import { CopyIssueLinkButton } from "./copy-issue-link-button";
 import { DateField } from "./date-field";
+import { FlowsReview } from "./flows-review";
 import { IntakeNotice } from "./intake";
 import { IssueActivity } from "./issue-activity";
 import { ParentPicker } from "./issue-picker";
@@ -217,6 +218,12 @@ export function IssueDetail({ issue, team }: { issue: ActiveIssue; team: Team })
 								</RunnerApproval>
 							</Property>
 						)}
+						{!demo &&
+							!issue.intake &&
+							typeof window !== "undefined" &&
+							window.location.origin === "https://track-staging.gateweave.com" && (
+								<FlowsReview workspace={slug} issueId={issue.id} />
+							)}
 						<Property label="Project">
 							<ProjectPicker
 								value={issue.projectId}

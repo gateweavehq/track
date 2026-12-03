@@ -81,6 +81,14 @@
 		},
 		"staging": {
 			"name": "gateweave-track-staging",
+			// Deploy Growth's TrackFlowsReview entrypoint before enabling this staging binding.
+			"services": [
+				{
+					"binding": "GROWTH_FLOWS_REVIEW",
+					"service": "gateweave-growth-staging",
+					"entrypoint": "TrackFlowsReview"
+				}
+			],
 			"placement": { "region": "gcp:europe-central2" },
 			"vars": {
 				"DURABLE_OBJECT_JURISDICTION": "eu",

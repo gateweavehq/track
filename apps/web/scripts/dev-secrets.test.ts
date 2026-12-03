@@ -27,6 +27,7 @@ it("keeps the self-hosted settings table and example aligned with the declared n
 	]);
 	// The private metadata transport is an optional Worker service binding.
 	expect(names.delete("MCP_CIMD_TRANSPORT")).toBe(true);
+	expect(names.delete("GROWTH_FLOWS_REVIEW")).toBe(true);
 
 	const example = readFileSync(new URL(".dev.vars.example", root), "utf8");
 	const guide = readFileSync(new URL("docs/self-hosting.md", root), "utf8");

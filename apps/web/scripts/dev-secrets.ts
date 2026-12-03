@@ -36,6 +36,8 @@ export const OPTIONAL_SECRETS = [
 	"DURABLE_OBJECT_JURISDICTION",
 	"TRACK_DEMO",
 	"EXTERNAL_MCP",
+	"TRACK_FLOWS_PILOT",
+	"TRACK_FLOWS_GROWTH_CLIENT_ID",
 ] as const;
 
 /** What local dev loads from .dev.vars: the required secrets, and the optional ones it sets. */

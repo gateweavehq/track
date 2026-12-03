@@ -740,6 +740,18 @@ export class WorkspaceDO extends DurableObject {
 		return findIssueById(this.#db, shortId.parse(id)) ?? null;
 	}
 
+	/** A live issue that may be sent to an external review service. */
+	flowsReviewIssue(id: string): Issue | null {
+		const issue = findIssueById(this.#db, shortId.parse(id));
+		if (!issue || issue.archivedAt !== null || issue.intake) return null;
+		const excluded = this.#db
+			.select({ issueId: schema.outboundExcludedIssues.issueId })
+			.from(schema.outboundExcludedIssues)
+			.where(eq(schema.outboundExcludedIssues.issueId, issue.id))
+			.get();
+		return excluded ? null : issue;
+	}
+
 	issueByKey(teamKey: string, number: number): Issue | null {
 		return (
 			findIssueByKey(this.#db, z.string().parse(teamKey), z.number().int().parse(number)) ?? null
