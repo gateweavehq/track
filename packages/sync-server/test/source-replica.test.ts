@@ -117,6 +117,7 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 			);
 		const activityTable = tables().find(({ name }) => name === "activities");
 		const webhookTable = tables().find(({ name }) => name === "webhooks");
+		const requesterTable = tables().find(({ name }) => name === "requesters");
 		db.run(sql`drop table panel_seats`);
 		db.run(sql`drop table panels`);
 		db.run(sql`drop table work_run_attempts`);
@@ -128,8 +129,12 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 		db.run(sql`drop table rules`);
 		db.run(sql`alter table activities drop column undo`);
 		db.run(sql`alter table webhooks drop column secret_start`);
+		db.run(sql`drop index requesters_reply_key_hash_idx`);
+		db.run(sql`alter table requesters drop column reply_key_hash`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
-		const previous = tables().filter(({ name }) => name !== "activities" && name !== "webhooks");
+		const previous = tables().filter(
+			({ name }) => name !== "activities" && name !== "webhooks" && name !== "requesters",
+		);
 		await migrate(db, migrations);
 		const current = tables();
 		const added = [
@@ -145,11 +150,16 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 		];
 		expect(
 			current.filter(
-				({ name }) => name !== "activities" && name !== "webhooks" && !added.includes(name),
+				({ name }) =>
+					name !== "activities" &&
+					name !== "webhooks" &&
+					name !== "requesters" &&
+					!added.includes(name),
 			),
 		).toEqual(previous);
 		expect(current.find(({ name }) => name === "activities")).toEqual(activityTable);
 		expect(current.find(({ name }) => name === "webhooks")).toEqual(webhookTable);
+		expect(current.find(({ name }) => name === "requesters")).toEqual(requesterTable);
 		expect(
 			current
 				.filter(({ name }) => added.includes(name))
@@ -222,6 +232,8 @@ it("WEB-86: attempts claimed before numbering get their number, and other runs k
 		db.run(sql`drop table rules`);
 		db.run(sql`alter table activities drop column undo`);
 		db.run(sql`alter table webhooks drop column secret_start`);
+		db.run(sql`drop index requesters_reply_key_hash_idx`);
+		db.run(sql`alter table requesters drop column reply_key_hash`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
 		await migrate(db, migrations);
 	});
@@ -299,6 +311,8 @@ it("WEB-84: attempts claimed before 0039 get their registration's repository, ot
 		db.run(sql`drop table rules`);
 		db.run(sql`alter table activities drop column undo`);
 		db.run(sql`alter table webhooks drop column secret_start`);
+		db.run(sql`drop index requesters_reply_key_hash_idx`);
+		db.run(sql`alter table requesters drop column reply_key_hash`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
 		await migrate(db, migrations);
 	});

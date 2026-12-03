@@ -880,6 +880,8 @@ it("migrates a workspace with existing issues and mutation ids", async () => {
 		db.run(sql`drop table agent_issue_edits`);
 		db.run(sql`alter table activities drop column undo`);
 		db.run(sql`alter table webhooks drop column secret_start`);
+		db.run(sql`drop index requesters_reply_key_hash_idx`);
+		db.run(sql`alter table requesters drop column reply_key_hash`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${migration.when}`);
 		await migrate(db, migrations);
 	});
@@ -1122,6 +1124,8 @@ it("does not offer undo for a mixed patch or retrofit legacy activity with a mat
 		const db = drizzle(state.storage, { schema });
 		db.run(sql`alter table activities drop column undo`);
 		db.run(sql`alter table webhooks drop column secret_start`);
+		db.run(sql`drop index requesters_reply_key_hash_idx`);
+		db.run(sql`alter table requesters drop column reply_key_hash`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${migration.when}`);
 		await migrate(db, migrations);
 	});

@@ -4491,6 +4491,8 @@ describe("search", () => {
 			db.run(sql`drop table rules`);
 			db.run(sql`alter table activities drop column undo`);
 			db.run(sql`alter table webhooks drop column secret_start`);
+			db.run(sql`drop index requesters_reply_key_hash_idx`);
+			db.run(sql`alter table requesters drop column reply_key_hash`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${apart.when}`);
 			await migrate(db, migrations);
 			return db.all<{ issueId: string; inline: number; apart: number }>(sql`

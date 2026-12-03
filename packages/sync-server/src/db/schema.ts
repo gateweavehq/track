@@ -432,22 +432,31 @@ export const dueReminders = sqliteTable("due_reminders", {
  * they can be told once a person decides on it. Never sent to clients: the address is the
  * requester's, though the request's description names it too. A row goes once they are told.
  */
-export const requesters = sqliteTable("requesters", {
-	issueId: text("issue_id").primaryKey(),
-	/** The workspace, as the gateway that filed the request named it, for the email to name. */
-	workspaceId: text("workspace_id").notNull(),
-	email: text("email").notNull(),
-	/** A decision waiting to be emailed, or null while there is none. */
-	notice: text("notice", { enum: ["accepted", "declined"] }),
-	/** The reply that came with a decline, as Markdown. */
-	reply: text("reply"),
-	/**
-	 * The secret in the address the decision is sent with, where the requester's reply becomes a
-	 * comment on the request. Made when the decision is first emailed.
-	 */
-	replyKey: text("reply_key").unique(),
-	createdAt: integer("created_at").notNull(),
-});
+export const requesters = sqliteTable(
+	"requesters",
+	{
+		issueId: text("issue_id").primaryKey(),
+		/** The workspace, as the gateway that filed the request named it, for the email to name. */
+		workspaceId: text("workspace_id").notNull(),
+		email: text("email").notNull(),
+		/** A decision waiting to be emailed, or null while there is none. */
+		notice: text("notice", { enum: ["accepted", "declined"] }),
+		/** The reply that came with a decline, as Markdown. */
+		reply: text("reply"),
+		/**
+		 * The secret in the address the decision is sent with, where the requester's reply becomes a
+		 * comment on the request. Made when the decision is first emailed.
+		 */
+		replyKey: text("reply_key").unique(),
+		/**
+		 * SHA-256 of the key in hex: a presented key finds its row on the index without opening
+		 * every seal in the workspace. Null until the row is backfilled, which the wake pass does.
+		 */
+		replyKeyHash: text("reply_key_hash"),
+		createdAt: integer("created_at").notNull(),
+	},
+	(table) => [index("requesters_reply_key_hash_idx").on(table.replyKeyHash)],
+);
 
 /** Ordered log of every change. `version` is the workspace-wide sequence number. */
 export const oplog = sqliteTable("oplog", {
