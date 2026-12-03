@@ -219,9 +219,13 @@ export async function verifyGitHubDelivery(
 	let secret: string | null;
 	if (connection.installationId !== null) {
 		secret = appSecret;
-	} else if (sealer && isSealedSecret(connection.secret)) {
-		// A secret no key of this deployment opens cannot verify anything: the deliveries of that
-		// connection fail closed until the rotation is finished, never exposing what is stored.
+	} else if (isSealedSecret(connection.secret)) {
+		// The envelope is recognized before any credential path: where no usable sealer exists —
+		// the deployment never configured one, or the configured key is invalid — the delivery is
+		// refused rather than the ciphertext passing for a plaintext secret. Likewise one no key
+		// opens. Neither path exposes what is stored; the plaintext path below stays only for rows
+		// written before sealing or on deployments that never configure it.
+		if (!sealer) return false;
 		try {
 			secret = await sealer.open(connection.secret);
 		} catch {

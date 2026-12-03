@@ -168,15 +168,10 @@ import { nextReminderAt, remindDue } from "./reminders";
 import {
 	fileReply,
 	findReplyRequest,
-	findReplyTarget,
 	hasRequesterNotices,
-	maintainReplyKeys,
-	type PreparedReplyKey,
-	prepareReplyKey,
 	type RequesterNotice,
-	readRequesterNotices,
 	requesterReply,
-	writeRequesterNotices,
+	takeRequesterNotices,
 } from "./requesters";
 import { previewRule as evaluateRulePreview } from "./rules";
 import {
@@ -367,7 +362,6 @@ export class WorkspaceDO extends DurableObject {
 	readonly #env: Cloudflare.Env;
 	#sealer: Promise<WebhookSealer | null> | null = null;
 	#webhookSealerErrorLogged = false;
-	#replyKeyErrorLogged = false;
 	#activeSnapshotCaptures = new Map<
 		symbol,
 		{ memberId: string; capture: ReturnType<typeof readSnapshotResponse> }
@@ -412,7 +406,6 @@ export class WorkspaceDO extends DurableObject {
 						const transact = <T>(fn: () => T): T => ctx.storage.transactionSync(fn);
 						await maintainWebhookSecrets(this.#db, sealer, transact);
 						await maintainGitHubSecrets(this.#db, sealer, transact);
-						await maintainReplyKeys(this.#db, sealer, transact);
 					} catch (error) {
 						if (!(error instanceof SecretsKeyError)) throw error;
 						console.error("webhook secrets: sealing key invalid; webhook operations unavailable", {
@@ -1355,11 +1348,9 @@ export class WorkspaceDO extends DurableObject {
 	 * email gateway asks with the key alone before it reads the message, so mail to a made-up
 	 * address costs no parsing, and compares the sender once it has. Writes nothing.
 	 */
-	async replyTarget(key: string): Promise<{ email: string } | null> {
+	replyTarget(key: string): { email: string } | null {
 		const parsed = z.string().max(64).safeParse(key);
-		const request = parsed.success
-			? await findReplyRequest(this.#db, parsed.data, await this.#sealerOrNull())
-			: null;
+		const request = parsed.success ? findReplyRequest(this.#db, parsed.data) : null;
 		return request && { email: request.email };
 	}
 
@@ -1368,28 +1359,19 @@ export class WorkspaceDO extends DurableObject {
 	 * key no request has, another sender, a deleted request, or a reply that is invalid. A mail
 	 * filed already is taken again and files nothing.
 	 */
-	async fileReply(input: unknown): Promise<boolean> {
+	fileReply(input: unknown): boolean {
 		const parsed = requesterReply.safeParse(input);
 		if (!parsed.success) return false;
 		const reply = parsed.data;
 		const { deliveryId } = reply;
 		if (deliveryId && wasDelivered(this.#db, deliveryId)) return true;
-		// The key resolves beside the transaction: opening seals is asynchronous, and the write
-		// itself only needs the request it admits to. Rights cannot change meanwhile — the key is
-		// the only admission here, and it is checked again by nothing inside.
-		const target = await findReplyTarget(
-			this.#db,
-			{ key: reply.key, from: reply.from },
-			await this.#sealerOrNull(),
-		);
-		if (!target) return false;
 		let filed = false;
 		this.#write(() => {
 			const now = Date.now();
-			const outcome = fileReply(this.#db, reply, target, now);
-			filed = true;
-			if (deliveryId) recordDelivery(this.#db, deliveryId, outcome.version, now);
-			return outcome;
+			const outcome = fileReply(this.#db, reply, now);
+			filed = outcome !== null;
+			if (outcome && deliveryId) recordDelivery(this.#db, deliveryId, outcome.version, now);
+			return outcome ?? { version: currentVersion(this.#db), ops: [] };
 		});
 		return filed;
 	}
@@ -1643,22 +1625,7 @@ export class WorkspaceDO extends DurableObject {
 			),
 		);
 		if (hasRequesterNotices(this.#db)) {
-			const rows = this.ctx.storage.transactionSync(() => readRequesterNotices(this.#db));
-			const sealer = await this.#sealerOrNull();
-			const keys = new Map<string, PreparedReplyKey>();
-			for (const { requester } of rows) {
-				const key = await prepareReplyKey(requester.replyKey, sealer);
-				keys.set(requester.issueId, key);
-				if (key.replaced && !this.#replyKeyErrorLogged) {
-					this.#replyKeyErrorLogged = true;
-					console.error(
-						"secrets: a reply key no key of this deployment opens was replaced; the addresses in emails already sent are dead. Finish the key rotation, or rotate the key back",
-					);
-				}
-			}
-			const notices = this.ctx.storage.transactionSync(() =>
-				writeRequesterNotices(this.#db, rows, keys),
-			);
+			const notices = this.ctx.storage.transactionSync(() => takeRequesterNotices(this.#db));
 			await Promise.all(
 				notices.map((notice) =>
 					this.sendRequesterNotice(notice).catch((error) => {

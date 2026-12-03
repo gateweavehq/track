@@ -933,6 +933,31 @@ describe("sealing connection secrets", () => {
 		expect(unopened.id).toBe(workspace.id);
 	});
 
+	it("refuses a sealed row when the deployment has no key configured", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace, connection, secret } = await setup();
+		expect(await storedConnectionSecret(workspace, connection.id)).toMatch(/^v1\./);
+
+		// The sealing key disappears — a misconfiguration, not a rotation: the envelope must not
+		// pass for a plaintext secret, so the delivery is refused even correctly signed.
+		clearSecretKeys();
+		const unsealed = await restartWorkspace(workspace);
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const result = await deliverTo(unsealed, connection.id, secret, "push", PUSH, "d-nokey");
+		expect(result.status).toBe(401);
+	});
+
+	it("refuses a sealed row when the configured key is invalid", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace, connection, secret } = await setup();
+
+		webhookSecretSettings.SECRETS_KEY = "not base64 at all!!!";
+		const broken = await restartWorkspace(workspace);
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const result = await deliverTo(broken, connection.id, secret, "push", PUSH, "d-badkey");
+		expect(result.status).toBe(401);
+	});
+
 	it("never seals an installation connection's empty secret", async () => {
 		webhookSecretSettings.SECRETS_KEY = KEY_A;
 		const { workspace } = await setup();
