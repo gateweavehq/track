@@ -1,8 +1,9 @@
 import { expect, it } from "vitest";
 import { mutationSchema, PROTOCOL_VERSION } from "../src";
 
+// The shape a protocol 35 client stored must still parse when it resends after upgrading.
 it("protocol 35 accepts only the activity and issue IDs for undo", () => {
-	expect(PROTOCOL_VERSION).toBe(35);
+	expect(PROTOCOL_VERSION).toBe(36);
 	const mutation = { name: "activity.undo", args: { activityId: "activity", issueId: "issue" } };
 	expect(mutationSchema.parse(mutation)).toEqual(mutation);
 	for (const extra of [
