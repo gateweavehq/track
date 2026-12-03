@@ -1693,8 +1693,13 @@ describe("intake", () => {
 	it("files requests through a team's form while an admin has it on", async () => {
 		const { workspace, admin } = await withTeam();
 		const member = await TestClient.live(workspace, alice);
-		const formOf = async () =>
-			(await snapshotOf(workspace)).teams.find((team) => team.id === TEAM_ID)?.intakeFormKey;
+		const keysOf = async () => {
+			const result = await workspace.teamIntakeKeys(owner, TEAM_ID);
+			if (!result.ok) throw new Error("Keys refused");
+			return result.value;
+		};
+		const teamRow = async () =>
+			(await snapshotOf(workspace)).teams.find((team) => team.id === TEAM_ID);
 		const turn = (client: TestClient, intakeForm: boolean) =>
 			client.mutate({ name: "team.update", args: { id: TEAM_ID, patch: { intakeForm } } });
 		const file = (formKey: string, title: string) =>
@@ -1706,12 +1711,16 @@ describe("intake", () => {
 				sortOrder: "a5",
 			});
 
-		expect(await formOf()).toBeNull();
+		expect((await keysOf()).formKey).toBeNull();
+		expect((await teamRow())?.intakeForm).toBe(false);
 		expect(await turn(member, true)).toMatchObject({ type: "reject", reason: "forbidden" });
 		await turn(admin, true);
-		const key = await formOf();
+		const key = (await keysOf()).formKey;
 		expect(key).toMatch(/^[0-9a-f]{32}$/);
 		if (!key) throw new Error("No form");
+		// Replicas carry the flag alone: the key itself is in no snapshot, however encoded.
+		expect((await teamRow())?.intakeForm).toBe(true);
+		expect(JSON.stringify(await snapshotOf(workspace))).not.toContain(key);
 		expect(await workspace.intakeForm(key)).toEqual({ teamId: TEAM_ID, teamName: "Engineering" });
 		expect(await workspace.intakeForm("0".repeat(32))).toBeNull();
 
@@ -1736,7 +1745,7 @@ describe("intake", () => {
 		await turn(admin, false);
 		expect(await file(key, "Late")).toBe(false);
 		await turn(admin, true);
-		const replaced = await formOf();
+		const replaced = (await keysOf()).formKey;
 		expect(replaced).not.toBe(key);
 		expect(await workspace.intakeForm(key)).toBeNull();
 		expect((await snapshotOf(workspace)).issues.map((issue) => issue.title)).toEqual([
@@ -1754,9 +1763,15 @@ describe("intake", () => {
 			workspace.fileRequest({ via, key, title, description: null, sortOrder: "a5" });
 
 		await turn({ intakeEmail: true, intakeForm: true });
-		const { intakeEmailKey: emailKey, intakeFormKey: formKey } = (await team()) ?? {};
+		const keysResult = await workspace.teamIntakeKeys(owner, TEAM_ID);
+		if (!keysResult.ok) throw new Error("Keys refused");
+		const { emailKey, formKey } = keysResult.value;
 		expect(emailKey).toMatch(/^[a-z2-7]{16}$/);
 		if (!emailKey || !formKey) throw new Error("No channels");
+		// The replica says each way in is on, without holding either key.
+		expect(await team()).toMatchObject({ intakeEmail: true, intakeForm: true });
+		expect(JSON.stringify(await snapshotOf(workspace))).not.toContain(emailKey);
+		expect(JSON.stringify(await snapshotOf(workspace))).not.toContain(formKey);
 
 		expect(await workspace.intakeEmail(emailKey)).toEqual({
 			teamId: TEAM_ID,
@@ -1772,9 +1787,48 @@ describe("intake", () => {
 		]);
 
 		await turn({ intakeEmail: false });
-		expect((await team())?.intakeEmailKey).toBeNull();
-		expect((await team())?.intakeFormKey).toBe(formKey);
+		expect((await team())?.intakeEmail).toBe(false);
+		expect((await team())?.intakeForm).toBe(true);
+		const afterOff = await workspace.teamIntakeKeys(owner, TEAM_ID);
+		if (!afterOff.ok) throw new Error("Keys refused");
+		expect(afterOff.value.emailKey).toBeNull();
+		expect(afterOff.value.formKey).toBe(formKey);
 		expect(await file("email", emailKey, "Late")).toBe(false);
+	});
+
+	it("hands a team's intake keys only to admins, and never through replication", async () => {
+		const { workspace, admin } = await withTeam();
+		const member = await TestClient.live(workspace, alice);
+		await admin.apply({
+			name: "team.update",
+			args: { id: TEAM_ID, patch: { intakeForm: true, intakeEmail: true } },
+		});
+
+		const keys = await workspace.teamIntakeKeys(owner, TEAM_ID);
+		if (!keys.ok) throw new Error("Keys refused");
+		expect(keys.value.formKey).toMatch(/^[0-9a-f]{32}$/);
+		expect(keys.value.emailKey).toMatch(/^[a-z2-7]{16}$/);
+
+		// A member who is not an admin is refused, and so is a stranger the workspace never saw.
+		expect((await workspace.teamIntakeKeys(alice, TEAM_ID)).ok).toBe(false);
+		expect((await workspace.teamIntakeKeys({ ...owner, id: "user-stranger" }, TEAM_ID)).ok).toBe(
+			false,
+		);
+		expect((await workspace.teamIntakeKeys(owner, "team-missing")).ok).toBe(false);
+
+		// The delta a member receives carries the flags alone: the keys are in no op either. The
+		// op scanned is the turn-on write itself, whose row does hold both keys on the server.
+		const put = await member.op(
+			(op) =>
+				op.op === "put" &&
+				op.entity === "team" &&
+				op.id === TEAM_ID &&
+				(op.data as { intakeForm?: boolean }).intakeForm === true,
+		);
+		expect(JSON.stringify(put)).not.toContain(keys.value.formKey ?? "formKey");
+		expect(JSON.stringify(put)).not.toContain(keys.value.emailKey ?? "emailKey");
+		expect(JSON.stringify(put)).not.toContain("intakeFormKey");
+		expect(JSON.stringify(put)).not.toContain("intakeEmailKey");
 	});
 
 	it("tells whoever decides second that someone already did, and keeps their reply out", async () => {

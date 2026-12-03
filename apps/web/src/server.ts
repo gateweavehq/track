@@ -16,6 +16,7 @@ import {
 	isIntakeFormRequest,
 	refuseProductionTurnstileTestKeys,
 } from "./server/intake-form";
+import { handleIntakeKeysRequest, isIntakeKeysRequest } from "./server/intake-keys";
 import { handleMcpRequest, isMcpRequest, mcpProtectedMetadata } from "./server/mcp";
 import {
 	externalMcpMetadata,
@@ -57,6 +58,7 @@ async function route(request: Request, nonce: string): Promise<Response> {
 	const url = new URL(request.url);
 	if (url.pathname === "/api/events") return handleEvent(request);
 	if (isWorkRunRequest(url)) return handleWorkRunRequest(request);
+	if (isIntakeKeysRequest(url)) return handleIntakeKeysRequest(request);
 	// Sync is handled before TanStack Start so WebSocket upgrade responses pass through untouched.
 	if (isSyncRequest(url)) return handleSyncRequest(request);
 	if (isMcpRequest(url)) return handleMcpRequest(request);

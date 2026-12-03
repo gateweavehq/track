@@ -29,8 +29,8 @@ const team: Team = {
 	cycles: null,
 	archiveAfterMonths: null,
 	closeAfterMonths: null,
-	intakeFormKey: null,
-	intakeEmailKey: null,
+	intakeForm: false,
+	intakeEmail: false,
 	intakeFollowers: [],
 	createdAt: 1,
 	updatedAt: 1,
@@ -1129,16 +1129,17 @@ describe("Replica", () => {
 					entity: "team",
 					id: "t1",
 					op: "put",
-					data: { ...team, intakeFormKey: "a".repeat(32) },
+					data: { ...team, intakeForm: true },
 				},
 			]);
 			const turn = (id: string, intakeForm: boolean) =>
 				pending(id, { name: "team.update", args: { id: "t1", patch: { intakeForm } } });
 			r.addPending(turn("m1", true));
-			expect(r.getState().teams.get("t1")?.intakeFormKey).toBe("a".repeat(32));
+			expect(r.getState().teams.get("t1")?.intakeForm).toBe(true);
 			r.addPending(turn("m2", false));
-			expect(r.getState().teams.get("t1")?.intakeFormKey).toBeNull();
-			expect(r.getState().teams.get("t1")).not.toHaveProperty("intakeForm");
+			expect(r.getState().teams.get("t1")?.intakeForm).toBe(false);
+			// The link itself never reaches the replica: only the server knows it.
+			expect(r.getState().teams.get("t1")).not.toHaveProperty("intakeFormKey");
 		});
 
 		it("predicts that a request is never closed but by declining it", () => {
@@ -1569,7 +1570,7 @@ describe("Replica", () => {
 			renewed.reset({
 				...snapshot,
 				members: [alice("owner")],
-				teams: [{ ...team, intakeFormKey: "f".repeat(32), intakeEmailKey: "e".repeat(16) }],
+				teams: [{ ...team, intakeForm: true, intakeEmail: true }],
 			});
 			renewed.addPending(open({ intakeForm: true, intakeEmail: true }));
 			expect(renewed.getState().teams.get("t1")?.intakeFollowers).toEqual([]);
@@ -1582,7 +1583,7 @@ describe("Replica", () => {
 			already.reset({
 				...snapshot,
 				members: [alice("owner")],
-				teams: [{ ...team, intakeFormKey: "f".repeat(32), intakeFollowers: ["alice"] }],
+				teams: [{ ...team, intakeForm: true, intakeFollowers: ["alice"] }],
 			});
 			already.addPending(open({ intakeEmail: true }));
 			expect(already.getState().teams.get("t1")?.intakeFollowers).toEqual(["alice"]);

@@ -351,12 +351,9 @@ export function workspaceToJson(
 			version: EXPORT_VERSION,
 			exportedAt: exportedAt.toISOString(),
 			workspace: { slug: source.workspace.slug, name: source.workspace.name },
-			// The keys of a team's request form and intake address admit strangers to file
-			// requests, so they stay out of files that travel, and who follows an intake means
-			// nothing away from this workspace.
-			teams: slice.teams.map(
-				({ intakeFormKey: _, intakeEmailKey: __, intakeFollowers: ___, ...team }) => team,
-			),
+			// Who follows an intake means nothing away from this workspace. The keys of a
+			// team's request form and intake address never leave the server in the first place.
+			teams: slice.teams.map(({ intakeFollowers: _, ...team }) => team),
 			sources: sources.map((row) => exportedSourceSchema.parse(row)),
 			signals: (source.signals ?? [])
 				.filter((row) => ids.has(row.sourceId))

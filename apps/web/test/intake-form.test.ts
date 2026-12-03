@@ -77,7 +77,13 @@ async function turnOnFor(
 		name: "team.update",
 		args: { id: "team-eng", patch: { intakeForm: true } },
 	});
-	const key = (await instance.rpc<Snapshot>(workspace, "snapshot", user)).teams[0]?.intakeFormKey;
+	const keys = await instance.rpc<{ ok: true; value: { formKey: string | null } }>(
+		workspace,
+		"teamIntakeKeys",
+		user,
+		"team-eng",
+	);
+	const key = keys.value.formKey;
 	if (!key) throw new Error("The form did not turn on");
 	return key;
 }

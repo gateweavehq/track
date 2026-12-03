@@ -621,6 +621,39 @@ describe("offline", () => {
 		expect(online.snapshots).toBe(0);
 	});
 
+	it("drops a persisted replica that still holds intake keys when the upgrade comes", async () => {
+		const ws = setup();
+		const key = `intake-upgraded-${ws.id}`;
+		const alice = await ws.live("alice");
+		await alice.mutate(make.team());
+		const bob = await ws.live("bob", {
+			persistence: openIdbPersistence(key, { version: 35001 }),
+		});
+		await waitForConvergence(alice, bob);
+		await bob.close();
+
+		// A replica written before the keys left the protocol still holds them, as the old shape did.
+		const previous = await openIdbPersistence(key, { version: 35001 });
+		const stored = await previous.load();
+		const snapshot = stored.snapshot;
+		if (!snapshot) throw new Error("Nothing persisted");
+		const team = snapshot.teams[0] as unknown as Record<string, unknown>;
+		team.intakeFormKey = "f".repeat(32);
+		team.intakeEmailKey = "e".repeat(16);
+		await previous.replace(snapshot);
+		const planted = await previous.load();
+		expect(JSON.stringify(planted.snapshot)).toContain("f".repeat(32));
+		await previous.close();
+
+		// The upgrade discards it wholesale: nothing of the keys survives where a client reads.
+		const upgraded = await openIdbPersistence(key, { version: DB_VERSION });
+		const after = await upgraded.load();
+		expect(after.snapshot).toBeNull();
+		expect(JSON.stringify(after)).not.toContain("f".repeat(32));
+		expect(JSON.stringify(after)).not.toContain("e".repeat(16));
+		await upgraded.close();
+	});
+
 	it("R51: sends a v27 offline edit after upgrading to the sources and signals protocol", async () => {
 		const ws = setup();
 		const key = `upgraded-${ws.id}`;

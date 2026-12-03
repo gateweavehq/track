@@ -52,7 +52,13 @@ async function turnOn(): Promise<string> {
 		name: "team.update",
 		args: { id: "team-eng", patch: { intakeEmail: true } },
 	});
-	const key = (await snapshot()).teams[0]?.intakeEmailKey;
+	const keys = await track.rpc<{ ok: true; value: { emailKey: string | null } }>(
+		workspaceId,
+		"teamIntakeKeys",
+		owner,
+		"team-eng",
+	);
+	const key = keys.value.emailKey;
 	if (!key) throw new Error("The address did not turn on");
 	return `${workspaceId}.${key}@${INTAKE_EMAIL_DOMAIN}`.toUpperCase();
 }

@@ -97,16 +97,18 @@ export interface Team {
 	 */
 	closeAfterMonths: number | null;
 	/**
-	 * The secret part of the link to the team's public request form, which files requests into its
-	 * intake, or null when the form is off. The server makes a new one each time the form is
-	 * turned on, so turning it off and on again retires the old link.
+	 * Whether the team's public request form files requests into its intake. The link's secret
+	 * key never replicates: an admin reads it from the server when they share the link, and the
+	 * server makes a new one each time the form is turned on, so turning it off and on again
+	 * retires the old link.
 	 */
-	intakeFormKey: string | null;
+	intakeForm: boolean;
 	/**
-	 * The secret part of the team's intake email address, which files the email it gets into the
-	 * team's intake, or null when it is off. Like the form's key, a new one each time it is turned on.
+	 * Whether the team's intake email address files what it gets into the team's intake. Like
+	 * the form's key, the address's secret stays on the server, with a new one each time it is
+	 * turned on.
 	 */
-	intakeEmailKey: string | null;
+	intakeEmail: boolean;
 	/**
 	 * The people who hear of each new request in the team's intake, by user id. Each chooses for
 	 * themselves, and whoever turns the form or the address on starts out among them.

@@ -568,6 +568,30 @@ export class WorkspaceDO extends DurableObject {
 	}
 
 	/**
+	 * The shareable secrets of a team's ways in, for admins only: the request form link's key
+	 * and the intake email address's key, or null for each that is off. They never replicate;
+	 * this is the one read that hands them out, and the audit log hears nothing of it.
+	 */
+	teamIntakeKeys(
+		member: MemberProfile,
+		teamId: string,
+	): WebhookResult<{ formKey: string | null; emailKey: string | null }> {
+		return this.#read(member, () => {
+			const row = activeMember(this.#db, member.id);
+			if (!row || !isAdminRole(row.role)) {
+				return {
+					ok: false,
+					reason: "forbidden",
+					message: "Only workspace admins can read a team's intake keys",
+				};
+			}
+			const team = this.#db.select().from(schema.teams).where(eq(schema.teams.id, teamId)).get();
+			if (!team) return { ok: false, reason: "not_found", message: "Team not found" };
+			return { ok: true, value: { formKey: team.intakeFormKey, emailKey: team.intakeEmailKey } };
+		});
+	}
+
+	/**
 	 * A read-only preview of a draft rule on a live issue, for admins. It evaluates the same
 	 * trigger, conditions, destinations and comment template as a firing, but writes nothing:
 	 * no draft, issue, comment, rule log, counter, notification or delivery.

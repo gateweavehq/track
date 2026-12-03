@@ -83,7 +83,9 @@ async function setup({ link = true } = {}) {
 		});
 	});
 
-	const formKey = (await workspace.snapshot(owner)).teams[0]?.intakeFormKey;
+	const keys = await workspace.teamIntakeKeys(owner, TEAM_ID);
+	if (!keys.ok) throw new Error("Keys refused");
+	const formKey = keys.value.formKey;
 	if (!formKey) throw new Error("No form");
 	/** Files a request through the form, as someone who left this address, or none. */
 	const file = async (title: string, requester: string | null) => {

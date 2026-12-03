@@ -50,8 +50,8 @@ export function applyOptimistic(draft: Draft, pending: PendingMutation, userId: 
 				cycles: null,
 				archiveAfterMonths: null,
 				closeAfterMonths: null,
-				intakeFormKey: null,
-				intakeEmailKey: null,
+				intakeForm: false,
+				intakeEmail: false,
 				intakeFollowers: [],
 				createdAt: now,
 				updatedAt: now,
@@ -128,8 +128,7 @@ export function applyOptimistic(draft: Draft, pending: PendingMutation, userId: 
 			const settings = cycles && { weeks: cycles.weeks, timeZone: cycles.timeZone };
 			// As on the server: whoever opens a way in starts following what comes through it.
 			const opened =
-				(intakeForm === true && team.intakeFormKey === null) ||
-				(intakeEmail === true && team.intakeEmailKey === null);
+				(intakeForm === true && !team.intakeForm) || (intakeEmail === true && !team.intakeEmail);
 			draft.put("team", {
 				...team,
 				...patch,
@@ -138,8 +137,8 @@ export function applyOptimistic(draft: Draft, pending: PendingMutation, userId: 
 						intakeFollowers: [...team.intakeFollowers, userId],
 					}),
 				...(cycles === undefined ? {} : { cycles: settings }),
-				...(intakeForm === false && { intakeFormKey: null }),
-				...(intakeEmail === false && { intakeEmailKey: null }),
+				...(intakeForm !== undefined && { intakeForm }),
+				...(intakeEmail !== undefined && { intakeEmail }),
 				updatedAt: now,
 			});
 			return;

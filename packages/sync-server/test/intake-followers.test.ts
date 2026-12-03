@@ -67,8 +67,9 @@ async function file(
 	via: "form" | "email",
 	{ title = "Please look at this", description = null as string | null } = {},
 ) {
-	const team = await teamOf(workspace);
-	const key = via === "form" ? team.intakeFormKey : team.intakeEmailKey;
+	const keys = await workspace.teamIntakeKeys(owner, TEAM_ID);
+	if (!keys.ok) throw new Error("Keys refused");
+	const key = via === "form" ? keys.value.formKey : keys.value.emailKey;
 	if (!key) throw new Error(`The ${via} is off`);
 	const before = new Set((await workspace.snapshot(owner)).issues.map((issue) => issue.id));
 	expect(

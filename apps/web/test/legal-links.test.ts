@@ -51,9 +51,13 @@ async function aRequestForm(track: Track) {
 		name: "team.update",
 		args: { id: "team-eng", patch: { intakeForm: true } },
 	});
-	const snapshot = await track.rpc<Snapshot>(workspaceId, "snapshot", owner);
-	const key = snapshot.teams.find((team) => team.id === "team-eng")?.intakeFormKey;
-	return `/request/${workspaceId}/${key}`;
+	const keys = await track.rpc<{ ok: true; value: { formKey: string | null } }>(
+		workspaceId,
+		"teamIntakeKeys",
+		owner,
+		"team-eng",
+	);
+	return `/request/${workspaceId}/${keys.value.formKey}`;
 }
 
 describe("a deployment that sets its legal pages", () => {

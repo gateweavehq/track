@@ -50,7 +50,21 @@ export const toSignal = ({
 	...signal
 }: schema.SignalRow): Signal => signal;
 
-export const toTeam = ({ issueCounter: _, ...team }: schema.TeamRow): Team => team;
+/**
+ * The replicated shape of a team row: its intake keys stay on the server, where the public
+ * form and email routing look them up. Replicas carry only whether each way in is on; an admin
+ * reads the shareable secret from the server when they need it.
+ */
+export const toTeam = ({
+	issueCounter: _,
+	intakeFormKey,
+	intakeEmailKey,
+	...team
+}: schema.TeamRow): Team => ({
+	...team,
+	intakeForm: intakeFormKey !== null,
+	intakeEmail: intakeEmailKey !== null,
+});
 
 export const toStatus = (row: schema.StatusRow): WorkflowStatus => row;
 

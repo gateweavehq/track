@@ -14,6 +14,7 @@ import {
 import { useWorkspace } from "#/components/workspace/context";
 import { getIntakeOptions, intakeFormUrl } from "#/lib/intake";
 import { intakeAddress } from "#/lib/intake-email";
+import { readIntakeKeys } from "#/lib/intake-keys";
 import { send } from "#/lib/mutations";
 import { useTeams } from "#/lib/queries";
 
@@ -49,10 +50,29 @@ export function IntakeChannelsDialog({
 
 	const update = (patch: { intakeForm?: boolean; intakeEmail?: boolean }) =>
 		send(client, { name: "team.update", args: { id: team.id, patch } });
-	const formUrl = team.intakeFormKey ? intakeFormUrl(workspaceId, team.intakeFormKey) : null;
+	// The keys themselves never replicate: they are read from the server when the dialog opens,
+	// and read again whenever the team changes, since turning a way in anew replaces its key
+	// without changing the flag. Offline they stay missing, and the switches work all the same.
+	const [keys, setKeys] = useState<{ formKey: string | null; emailKey: string | null } | null>(
+		null,
+	);
+	const teamChanged = team.updatedAt;
+	// teamChanged is the trigger: the keys are read again whenever the team changes, though the
+	// effect itself does not use it.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the trigger above
+	useEffect(() => {
+		let current = true;
+		readIntakeKeys(workspaceId, team.id)
+			.then((value) => current && setKeys(value))
+			.catch(() => current && setKeys(null));
+		return () => {
+			current = false;
+		};
+	}, [workspaceId, team.id, teamChanged]);
+	const formUrl = keys?.formKey ? intakeFormUrl(workspaceId, keys.formKey) : null;
 	const domain = options?.emailDomain;
 	const address =
-		team.intakeEmailKey && domain ? intakeAddress(workspaceId, team.intakeEmailKey, domain) : null;
+		keys?.emailKey && domain ? intakeAddress(workspaceId, keys.emailKey, domain) : null;
 
 	return (
 		<Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -70,7 +90,7 @@ export function IntakeChannelsDialog({
 					description="Anyone with the link can fill in a form."
 					value={formUrl}
 					valueLabel="Form link"
-					on={team.intakeFormKey !== null}
+					on={team.intakeForm}
 					offText="The form is off."
 					renewLabel="New link"
 					unavailable={
@@ -84,7 +104,7 @@ export function IntakeChannelsDialog({
 					description="Email sent to it, or forwarded from your support address, becomes a request."
 					value={address}
 					valueLabel="Intake address"
-					on={team.intakeEmailKey !== null}
+					on={team.intakeEmail}
 					offText="The address is off."
 					renewLabel="New address"
 					unavailable={
