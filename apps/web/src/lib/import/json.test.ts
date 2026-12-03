@@ -94,6 +94,7 @@ function issue(overrides: Partial<Issue> & Pick<Issue, "id" | "teamId" | "number
 		updatedAt: 1,
 		archivedAt: null,
 		intake: false,
+		outboundExcluded: false,
 		...overrides,
 	};
 }

@@ -38,6 +38,7 @@ const base: Issue = {
 	updatedAt: 1,
 	archivedAt: null,
 	intake: false,
+	outboundExcluded: false,
 };
 
 const targets = {

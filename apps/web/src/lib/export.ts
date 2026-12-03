@@ -149,6 +149,10 @@ export function exportSourceFrom(
 		projectUpdates: [...state.projectUpdates.values()],
 		cycles: [...state.cycles.values()],
 		issues: [...state.issues.values()],
+		// The replica holds the classification on every issue it knows, slim archived rows too.
+		protectedIssueIds: new Set(
+			[...state.issues.values()].filter((issue) => issue.outboundExcluded).map((issue) => issue.id),
+		),
 		comments: [...state.comments.values()],
 		activities: [...state.activities.values()],
 		relations: [...state.relations.values()],
