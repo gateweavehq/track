@@ -685,7 +685,7 @@ function processFeedbackEvent(
 				issueId: outcome.issueId,
 				firstAt: now,
 				lastAt: now,
-				expiresAt: now + FEEDBACK_RECEIPT_DAYS * DAY,
+				expiresAt: sentAt + FEEDBACK_RECEIPT_DAYS * DAY,
 			})
 			.run();
 		countWorkspaceIssue(db, workspaceTimes, now);
@@ -701,8 +701,12 @@ function processFeedbackEvent(
 			.from(schema.issues)
 			.where(eq(schema.issues.id, outcome.issueId))
 			.get();
+		// The intake helper snapshots its version before admission records the source's first
+		// hearing. Broadcast the final change-set version, while preserving its queue/wake metadata.
 		return {
-			...outcome.result,
+			...changes.result(),
+			queued: outcome.result.queued,
+			wake: outcome.result.wake,
 			response: {
 				status: 200,
 				answer: { state: "open", filed: true, issue: issueLink(db, issue, workspaceUrl) },

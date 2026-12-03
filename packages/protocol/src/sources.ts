@@ -210,8 +210,9 @@ export const sourceEventSchema = z.strictObject(eventFields).superRefine((event,
 });
 export type SourceEvent = z.infer<typeof sourceEventSchema>;
 
-// Retry authority ends seven days after the first admitted send window; receipts stay through
-// that window and a grace period so a lost reply can still reconcile without filing twice.
+// Retry authority ends seven days after the frozen envelope's send time. Receipts stay through
+// that window and a grace period, measured from the same frozen time, so a lost reply can still
+// reconcile without a retry extending the envelope's lifetime.
 export const FEEDBACK_SEND_WINDOW_DAYS = 7;
 export const FEEDBACK_RECEIPT_DAYS = 14;
 

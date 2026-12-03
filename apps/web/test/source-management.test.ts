@@ -217,6 +217,68 @@ async function addAdmin(id: string, name: string) {
 	return admin;
 }
 
+it("returns a feedback grant only through the authenticated settings boundary", async () => {
+	const { id, key, initial } = await setup();
+	const admin = await addAdmin(id, "feedback-admin");
+	const action: SourceAction = {
+		kind: "grantFeedback",
+		id: key.sourceId,
+		input: { teamId: "team", title: "Product feedback" },
+	};
+	const granted = await serverFn(
+		"changeSource",
+		"POST",
+		{ workspace: id, action },
+		{ cookie: admin.cookie },
+	);
+	expect(granted.result).toEqual({
+		ok: true,
+		value: { feedbackGeneration: expect.any(String) },
+	});
+	if (
+		typeof granted.result !== "object" ||
+		granted.result === null ||
+		!("value" in granted.result) ||
+		typeof granted.result.value !== "object" ||
+		granted.result.value === null ||
+		!("feedbackGeneration" in granted.result.value) ||
+		typeof granted.result.value.feedbackGeneration !== "string"
+	)
+		throw new Error("Missing feedback generation");
+	const generation = granted.result.value.feedbackGeneration;
+	const settings = await serverFn("getSourceSettings", "GET", id, { cookie: admin.cookie });
+	expect(settings.result).toMatchObject({
+		sources: [{ id: key.sourceId, feedbackGeneration: generation }],
+	});
+
+	const feedback = await track.fetch(`${origin}/api/events`, {
+		method: "POST",
+		headers: { authorization: `Bearer ${initial}`, "content-type": "application/json" },
+		body: JSON.stringify({
+			kind: "feedback",
+			generation,
+			deliveryId: "gateway-delivery",
+			sentAt: new Date().toISOString(),
+			choice: "Confusing",
+		}),
+	});
+	expect(feedback.status).toBe(200);
+	expect(await feedback.text()).not.toContain(generation);
+
+	await track.db
+		.prepare("update member set role = ? where organization_id = ? and user_id = ?")
+		.bind("member", id, admin.id)
+		.run();
+	const denied = await serverFn(
+		"changeSource",
+		"POST",
+		{ workspace: id, action },
+		{ cookie: admin.cookie },
+	);
+	expect(denied.result).toMatchObject({ ok: false });
+	expect(JSON.stringify(denied.result)).not.toContain(generation);
+});
+
 it("R31: D1 demotion and a foreign Origin each bar a signed-in admin at the settings gateway", async () => {
 	const { id, key } = await setup();
 	const admin = await addAdmin(id, "source-admin");
@@ -532,15 +594,92 @@ async function destination() {
 	}
 	const change = async (action: SourceAction) =>
 		(
-			await serverFn<{ ok: boolean; value: { secret?: string } }>(
-				"changeSource",
-				"POST",
-				{ workspace: id, action },
-				{ cookie: member.cookie },
-			)
+			await serverFn<{
+				ok: boolean;
+				value: { secret?: string; keyMissing?: true; feedbackGeneration?: string };
+			}>("changeSource", "POST", { workspace: id, action }, { cookie: member.cookie })
 		).result;
 	return { id, member, snapshot, load, change, restore };
 }
+
+it("removal fences a restored feedback grant while its replacement gets a fresh ordinary key", async () => {
+	const { file, snapshot } = await exportedWorkspace();
+	const dest = await destination();
+	expect(await dest.load(file)).toContain("1 source restored");
+	const sourceId = await importId(`track-source:${snapshot.sources[0]?.id}`);
+	const change = async (action: SourceAction) => {
+		const result = await dest.change(action);
+		if (!result.ok) throw new Error("Source change failed");
+		return result.value;
+	};
+	const feedback = (secret: string, generation: string, deliveryId: string) =>
+		track.fetch(`${origin}/api/events`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+			body: JSON.stringify({
+				kind: "feedback",
+				generation,
+				deliveryId,
+				sentAt: new Date().toISOString(),
+				choice: "Confusing",
+			}),
+		});
+	const grant = async (title: string) => {
+		const value = await change({
+			kind: "grantFeedback",
+			id: sourceId,
+			input: { teamId: "destination", title },
+		});
+		if (!value.feedbackGeneration) throw new Error("Missing feedback generation");
+		return value.feedbackGeneration;
+	};
+	const key = async () => {
+		const value = await change({ kind: "makeKey", id: sourceId });
+		if (!value.secret) throw new Error("Missing source key");
+		return value.secret;
+	};
+	const unpause = () => change({ kind: "pause", id: sourceId, paused: false });
+
+	await unpause();
+	const firstSecret = await key();
+	const firstGeneration = await grant("Product feedback");
+	expect((await feedback(firstSecret, firstGeneration, "portable-delivery")).status).toBe(200);
+	await change({ kind: "delete", id: sourceId });
+	const retained = await track.rpc<ReturnType<WorkspaceDO["backupRead"]>>(dest.id, "backupRead", [
+		"select generation, delivery_id, issue_id from feedback_receipts",
+		"select generation, revoked_at from feedback_grants",
+	]);
+	expect(retained[0]).toHaveLength(1);
+	expect(retained[1]).toHaveLength(1);
+	expect(retained[1]?.[0]).toMatchObject({ generation: firstGeneration });
+	const revoked = retained[1]?.[0] as { revoked_at?: number } | undefined;
+	expect(revoked?.revoked_at).not.toBeNull();
+
+	expect(await dest.load(file)).toContain("1 source restored");
+	await unpause();
+	const secondSecret = await key();
+	expect(secondSecret).not.toBe(firstSecret);
+	expect((await feedback(secondSecret, firstGeneration, "restored-delivery")).status).toBe(404);
+	const ordinary = await track.fetch(`${origin}/api/events`, {
+		method: "POST",
+		headers: { authorization: `Bearer ${secondSecret}`, "content-type": "application/json" },
+		body: JSON.stringify({
+			key: "restored-build",
+			state: "open",
+			title: "Restored build failed",
+			severity: "high",
+			sentAt: new Date().toISOString(),
+		}),
+	});
+	expect(ordinary.status).toBe(200);
+	const secondGeneration = await grant("Restored feedback");
+	expect(secondGeneration).not.toBe(firstGeneration);
+	expect((await feedback(secondSecret, secondGeneration, "restored-feedback")).status).toBe(200);
+	const after = await track.rpc<ReturnType<WorkspaceDO["backupRead"]>>(dest.id, "backupRead", [
+		"select generation, delivery_id, issue_id from feedback_receipts",
+	]);
+	expect(after[0]).toHaveLength(2);
+});
 
 it("round trip restores a paused keyless source and binds both imported issues", async () => {
 	const { file, snapshot } = await exportedWorkspace();

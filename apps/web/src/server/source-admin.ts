@@ -10,7 +10,7 @@ export type SourceCommand =
 type Outcome = ReturnType<WorkspaceDO["manageSource"] | WorkspaceDO["revokeSourceKey"]>;
 export type SourceChangeResult =
 	/** `keyMissing`: the source was made but its first key was not; it is made with "Make key". */
-	| { ok: true; value: { secret?: string; keyMissing?: true } }
+	| { ok: true; value: { secret?: string; keyMissing?: true; feedbackGeneration?: string } }
 	| { ok: false; message: string; retryAfter?: number };
 
 /** Two stores take part. A failed removal stays sealed until an admin finishes revoking its keys. */
@@ -93,7 +93,10 @@ export async function applySourceAction(
 		}
 		default: {
 			const changed = await manage(action);
-			return changed.ok ? done : changed;
+			if (!changed.ok) return changed;
+			const feedbackGeneration =
+				"feedbackGeneration" in changed.value ? changed.value.feedbackGeneration : undefined;
+			return { ok: true, value: feedbackGeneration ? { feedbackGeneration } : {} };
 		}
 	}
 }

@@ -52,7 +52,7 @@ import {
 	type WebhookPatch,
 	workRunTokenHash,
 } from "@gateweave/track-protocol";
-import { eq } from "drizzle-orm";
+import { eq, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
 import { z } from "zod";
@@ -852,7 +852,9 @@ export class WorkspaceDO extends DurableObject {
 		return results;
 	}
 
-	sourcesForAdmin(memberId: string): WebhookResult<(Source & { generation?: string })[]> {
+	sourcesForAdmin(
+		memberId: string,
+	): WebhookResult<(Source & { generation?: string; feedbackGeneration?: string })[]> {
 		const member = activeMember(this.#db, memberId);
 		if (!member || !isAdminRole(member.role)) {
 			return {
@@ -862,13 +864,22 @@ export class WorkspaceDO extends DurableObject {
 			};
 		}
 		this.#write(() => expireConnectSeals(this.#db, Date.now()));
+		const grants = this.#db
+			.select()
+			.from(schema.feedbackGrants)
+			.where(isNull(schema.feedbackGrants.revokedAt))
+			.all();
 		return {
 			ok: true,
 			value: this.#db
 				.select()
 				.from(schema.sources)
 				.all()
-				.map((row) => ({ ...toSource(row), generation: restoreGenerationOf(this.#db, row.id) })),
+				.map((row) => ({
+					...toSource(row),
+					generation: restoreGenerationOf(this.#db, row.id),
+					feedbackGeneration: grants.find((grant) => grant.sourceId === row.id)?.generation,
+				})),
 		};
 	}
 
@@ -933,7 +944,7 @@ export class WorkspaceDO extends DurableObject {
 		memberId: string,
 		command: SourceAdminAction,
 	):
-		| WebhookResult<Source & { keyId?: string; generation?: string }>
+		| WebhookResult<Source & { keyId?: string; generation?: string; feedbackGeneration?: string }>
 		| { ok: false; reason: "invalid"; message: string; retryAfter: number } {
 		const member = activeMember(this.#db, memberId);
 		if (!member || !isAdminRole(member.role)) {

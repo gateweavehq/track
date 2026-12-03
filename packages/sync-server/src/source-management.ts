@@ -196,6 +196,7 @@ export function manageSource(db: Db, memberId: string, command: SourceAdminActio
 		throw new MutationRejected("not_found", "Source not found");
 	}
 	let source = toSource(row);
+	let feedbackGeneration: string | undefined;
 	switch (action.kind) {
 		case "grantFeedback": {
 			requireTeam(db, action.input.teamId);
@@ -205,9 +206,10 @@ export function manageSource(db: Db, memberId: string, command: SourceAdminActio
 				.set({ revokedAt: now })
 				.where(and(eq(feedbackGrants.sourceId, row.id), isNull(feedbackGrants.revokedAt)))
 				.run();
+			feedbackGeneration = crypto.randomUUID();
 			db.insert(feedbackGrants)
 				.values({
-					generation: crypto.randomUUID(),
+					generation: feedbackGeneration,
 					sourceId: row.id,
 					teamId: action.input.teamId,
 					title: action.input.title,
@@ -303,7 +305,10 @@ export function manageSource(db: Db, memberId: string, command: SourceAdminActio
 		default:
 			throw new MutationRejected("invalid", "This action needs the settings gateway");
 	}
-	return { ...changes.result(), source };
+	return {
+		...changes.result(),
+		source: { ...source, ...(feedbackGeneration && { feedbackGeneration }) },
+	};
 }
 
 /** The gateway has derived the destination ids. Check every row against this workspace. */
@@ -540,6 +545,12 @@ function deleteSource(db: Db, changes: ChangeSet, sourceId: string) {
 			.run();
 	db.delete(meta)
 		.where(eq(meta.key, restoreGeneration + sourceId))
+		.run();
+	// A restored import can receive the same deterministic source id, but it is a fresh ordinary
+	// source. Fence the removed source's feedback authority while receipts stay independent rows.
+	db.update(feedbackGrants)
+		.set({ revokedAt: changes.now })
+		.where(and(eq(feedbackGrants.sourceId, sourceId), isNull(feedbackGrants.revokedAt)))
 		.run();
 	db.delete(sources).where(eq(sources.id, sourceId)).run();
 	changes.delete("source", sourceId);
