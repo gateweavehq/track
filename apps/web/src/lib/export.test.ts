@@ -759,6 +759,80 @@ describe("protected omission", () => {
 		expect(doc.issues.find((item: Issue) => item.id === "ok")).toMatchObject({ parentId: "fb" });
 	});
 
+	it("counts a slim protected row once when offline, outside the unavailable-archive count", () => {
+		// No `archived` object: the export is offline. The replica holds the protected issue
+		// slim, next to one ordinary archived issue.
+		const slimProtected = {
+			id: "fb",
+			teamId: "t1",
+			number: 5,
+			title: "Respondent words",
+			status: "done",
+			projectId: null,
+			cycleId: null,
+			parentId: null,
+			estimate: null,
+			archivedAt: CREATED,
+		};
+		const slimOrdinary = { ...slimProtected, id: "zz", number: 8, title: "Ordinary old" };
+		const shared = source([slimProtected, slimOrdinary, ordinary], {
+			protectedIssueIds: new Set(["fb"]),
+		});
+		const doc = JSON.parse(workspaceToJson(shared));
+		expect(doc.notes).toHaveLength(2);
+		const omission = doc.notes.find((note: string) => note.includes("protected"));
+		expect(omission).toContain("1 protected issue");
+		// The ordinary archived row alone is unavailable offline; the protected one is not
+		// counted there, and the note does not promise it online.
+		expect(doc.notes).toContain(archivedLeftOutNote(1));
+		expect(archivedInExport(shared)).toBe(1);
+		// Nothing of the slim row's identity travels.
+		expect(JSON.stringify(doc)).not.toContain('"fb"');
+	});
+
+	it("drops an ordinary issue's structured references to a protected one, keeping other history", () => {
+		const parented: Activity = {
+			...activity("ap", "ok"),
+			change: { type: "parent", from: null, to: "fb" },
+		};
+		const unparented: Activity = {
+			...activity("au", "ok"),
+			change: { type: "parent", from: "fb", to: null },
+		};
+		const related: Activity = {
+			...activity("ar", "ok"),
+			change: { type: "relation", kind: "blocks", issueId: "fb", added: true },
+		};
+		const unrelated: Activity = {
+			...activity("ax", "ok"),
+			change: { type: "status", from: "backlog", to: "done" },
+		};
+		const shared = source([feedback, ordinary], {
+			activities: [parented, unparented, related, unrelated],
+			protectedIssueIds: new Set(["fb"]),
+		});
+		const doc = JSON.parse(workspaceToJson(shared));
+		expect(doc.activities.map((item: Activity) => item.id)).toEqual(["ax"]);
+		expect(doc.notes[0]).toContain("3 history entries");
+		// The protected id is nowhere: not in a kept entry, not in a dropped one.
+		expect(JSON.stringify(doc)).not.toContain('"fb"');
+		// A relation to an ordinary issue is ordinary history, and stays.
+		const other = issue({ id: "o2", teamId: "t1", number: 7 });
+		const fine: Activity = {
+			...activity("ay", "ok"),
+			change: { type: "relation", kind: "blocks", issueId: "o2", added: true },
+		};
+		const kept = JSON.parse(
+			workspaceToJson(
+				source([feedback, ordinary, other], {
+					activities: [fine],
+					protectedIssueIds: new Set(["fb"]),
+				}),
+			),
+		);
+		expect(kept.activities.map((item: Activity) => item.id)).toEqual(["ay"]);
+	});
+
 	it("omits nothing the slice does not hold, even of a protected issue", () => {
 		// The protected issue is in another team: a one-team export does not count it.
 		const other = issue({ id: "fx", teamId: "t2", number: 9 });

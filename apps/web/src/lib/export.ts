@@ -225,6 +225,18 @@ function sliceOf(source: ExportSource, teamId: string | null): Slice {
 			...archivedAll.filter((issue) => protectedIds.has(issue.id)),
 		].map((issue) => issue.id),
 	);
+	// Offline, a protected issue the replica holds only slim, archived, is just as protected: it
+	// is counted here once, and the unavailable-archive count below never mistakes it for an
+	// ordinary one the server could still send.
+	for (const issue of all) {
+		if (
+			!isActiveIssue(issue) &&
+			inSlice(issue) &&
+			protectedIds.has(issue.id) &&
+			!omittedIssueIds.has(issue.id)
+		)
+			omittedIssueIds.add(issue.id);
+	}
 	omitted.issues = omittedIssueIds.size;
 	const issues = [...active, ...restored].sort(byTeamAndNumber);
 	const archivedLeftOut = source.archived ? 0 : archivedInExport(source, teamId);
@@ -274,7 +286,17 @@ function sliceOf(source: ExportSource, teamId: string | null): Slice {
 			...(source.restored?.activities ?? []),
 		])
 			.filter((activity) => {
-				if (issueIds.has(activity.issueId)) return true;
+				if (issueIds.has(activity.issueId)) {
+					// An ordinary issue's own entry can still name a protected one through the
+					// structured references history keeps: a parent change's from/to and a
+					// relation's other side. The entry is dropped with the reference; prose a
+					// member wrote is outside this rule.
+					if (referencesProtected(activity.change, protectedIds)) {
+						omitted.activities += 1;
+						return false;
+					}
+					return true;
+				}
 				if (omittedIssueIds.has(activity.issueId)) omitted.activities += 1;
 				return false;
 			})
@@ -310,12 +332,35 @@ function unique<T extends { id: string }>(rows: T[]): T[] {
 }
 
 /**
+ * Whether a structured history entry names a protected issue: a parent change's old or new
+ * parent, or the other side of a relation, recorded on both issues. User-authored prose — a
+ * comment's text, a title — is not a structured reference and stays outside this rule.
+ */
+function referencesProtected(
+	change: Activity["change"],
+	protectedIds: ReadonlySet<string>,
+): boolean {
+	if (change.type === "parent")
+		return (
+			(change.from !== null && protectedIds.has(change.from)) ||
+			(change.to !== null && protectedIds.has(change.to))
+		);
+	if (change.type === "relation") return protectedIds.has(change.issueId);
+	return false;
+}
+
+/**
  * How many of a slice's issues the replica holds archived, slim: an export needs the server for
  * them. Zero, it is complete from the replica alone.
  */
 export function archivedInExport(source: ExportSource, teamId: string | null = null): number {
+	// A protected slim row is never "available online instead": it is omitted either way, so the
+	// count of what exporting online would still add leaves it out.
 	return [...source.issues].filter(
-		(issue) => !isActiveIssue(issue) && (teamId === null || issue.teamId === teamId),
+		(issue) =>
+			!isActiveIssue(issue) &&
+			(teamId === null || issue.teamId === teamId) &&
+			!source.protectedIssueIds?.has(issue.id),
 	).length;
 }
 
@@ -335,7 +380,9 @@ export function archivedNotListed(
 			(issue) =>
 				!isActiveIssue(issue) &&
 				(teamId === null || issue.teamId === teamId) &&
-				!listed.has(issue.id),
+				!listed.has(issue.id) &&
+				// A protected row is omitted either way: nothing is missing for it.
+				!source.protectedIssueIds?.has(issue.id),
 		)
 		.map((issue) => issue.id);
 }
