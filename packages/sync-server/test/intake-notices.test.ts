@@ -576,6 +576,7 @@ describe("sealing reply keys", () => {
 				.where(eq(schema.requesters.issueId, request.id))
 				.run();
 			state.storage.delete("replyKeyBackfillCursor");
+			state.storage.delete("replyKeyBackfillDone");
 		});
 		for (const bad of [undefined, "not base64 at all!!!"]) {
 			clearSecretKeys();
@@ -589,6 +590,7 @@ describe("sealing reply keys", () => {
 					.where(eq(schema.requesters.issueId, request.id))
 					.run();
 				state.storage.delete("replyKeyBackfillCursor");
+				state.storage.delete("replyKeyBackfillDone");
 			});
 			// The legitimate key, with no sealer that opens it: storage fails closed.
 			expect(await broken.replyTarget(key)).toBeNull();
@@ -624,13 +626,14 @@ describe("sealing reply keys", () => {
 		expect(await workspace.replyTarget(missing)).toBeNull();
 		// A sealed row still waiting for its digest misses — repair work, not a scan on the
 		// request — and the next backfill pass repairs it, after which the index answers.
-		await runInDurableObject(workspace, (_, state) =>
+		await runInDurableObject(workspace, (_, state) => {
 			drizzle(state.storage, { schema })
 				.update(schema.requesters)
 				.set({ replyKeyHash: null })
 				.where(eq(schema.requesters.issueId, ids[41] ?? ""))
-				.run(),
-		);
+				.run();
+			state.storage.delete("replyKeyBackfillDone");
+		});
 		expect(await workspace.replyTarget(known)).toBeNull();
 		await runAlarm(workspace);
 		expect(await workspace.replyTarget(known)).toMatchObject({
@@ -764,6 +767,8 @@ describe("the reply key digest migration", () => {
 			storage.sql.exec("ALTER TABLE requesters DROP COLUMN reply_key_hash");
 			storage.sql.exec("ALTER TABLE requesters ADD reply_key_hash text");
 			storage.sql.exec("CREATE INDEX requesters_reply_key_hash_idx ON requesters (reply_key_hash)");
+			// A workspace from before the backfill carries no completed-pass marker either.
+			state.storage.delete("replyKeyBackfillDone");
 		});
 		const after = await storedRequester(workspace, request.id);
 		expect(after?.replyKey).toBe(key);
@@ -861,6 +866,7 @@ describe("the bounded backfill", () => {
 				.set({ replyKeyHash: null })
 				.run();
 			state.storage.delete("replyKeyBackfillCursor");
+			state.storage.delete("replyKeyBackfillDone");
 		});
 		// One batch of five: the rest wait, and still resolve through the fallback.
 		const first = await runInDurableObject(workspace, async (_, state) => {
@@ -938,6 +944,9 @@ it("persists the page cursor in object storage and consumes it after a restart",
 				.run();
 		}
 	});
+	await runInDurableObject(workspace, async (_, state) => {
+		await state.storage.delete("replyKeyBackfillDone");
+	});
 	// The restart runs the real constructor: one page of one hundred, the durable cursor
 	// persisted behind it, and the continuation pulled to now rather than hours away.
 	const restarted = await restartWorkspace(workspace);
@@ -986,6 +995,9 @@ it("pulls a far-future alarm forward for the continuation", async () => {
 				.run();
 		}
 	});
+	await runInDurableObject(workspace, async (_, state) => {
+		await state.storage.delete("replyKeyBackfillDone");
+	});
 	// A far-future alarm, as something unrelated could have set: the first page's more
 	// pulls it forward rather than leaving the rest of the pass hours behind it.
 	await runInDurableObject(workspace, async (_, state) => {
@@ -995,6 +1007,41 @@ it("pulls a far-future alarm forward for the continuation", async () => {
 	const pulled = await runInDurableObject(restarted, (_, state) => state.storage.getAlarm());
 	expect(pulled).not.toBeNull();
 	expect((pulled as number) - Date.now()).toBeLessThan(60_000);
+});
+
+it("does not restart the backfill chain on an ordinary alarm after a completed pass", async () => {
+	const { workspace, as, file, sent } = await setup();
+	const request = await file("Small history", "sam@customer.test");
+	await as(owner, { name: "issue.accept", args: { id: request.id } });
+	await runAlarm(workspace);
+	expect(sent).toHaveLength(1);
+	// One row is far under a batch, so the pass completes within it and persists so.
+	const marker = await runInDurableObject(workspace, (_, state) =>
+		state.storage.get("replyKeyBackfillDone"),
+	);
+	expect(marker).toMatchObject({ at: expect.any(Number) });
+	// An unrelated later alarm leaves the pass finished: nothing immediate is scheduled, and
+	// no new crypto work starts for rows already current.
+	const digest = vi.spyOn(crypto.subtle, "digest");
+	const before = Date.now();
+	await runAlarm(workspace);
+	const alarm = await runInDurableObject(workspace, (_, state) => state.storage.getAlarm());
+	expect((alarm as number) - before).toBeGreaterThan(60_000);
+	expect(digest).not.toHaveBeenCalled();
+	vi.restoreAllMocks();
+	// A seal-context change is what starts a pass again: the marker no longer answers for it.
+	webhookSecretSettings.SECRETS_KEY = KEY_A;
+	const rotated = await restartWorkspace(workspace);
+	const reSealed = await runInDurableObject(
+		rotated,
+		(_, state) =>
+			drizzle(state.storage, { schema })
+				.select()
+				.from(schema.requesters)
+				.all()
+				.filter((row) => row.replyKey?.startsWith("v1.")).length,
+	);
+	expect(reSealed).toBe(1);
 });
 
 describe("the paged backfill", () => {

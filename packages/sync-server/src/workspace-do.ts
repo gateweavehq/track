@@ -1824,15 +1824,32 @@ export class WorkspaceDO extends DurableObject {
 	/**
 	 * One page of the reply-key backfill against the durable cursor, which survives restarts so a
 	 * pass never re-reads the rows it already paged past. Answers whether another page may remain.
+	 * A finished pass is persisted against the seal context it ran under — the id of the current
+	 * key, or none where the deployment does not seal — so an ordinary alarm does not start the
+	 * whole immediate chain again for a workspace whose keys are all current. Rotation changes
+	 * the context, restored storage carries no marker, and anything a pass could not read gets
+	 * its next chance after a deliberate day, never in a loop.
 	 */
 	async #replyKeyBackfill(
 		sealer: WebhookSealer | null,
 		transact: <T>(fn: () => T) => T,
 	): Promise<boolean> {
-		const key = "replyKeyBackfillCursor";
-		const cursor = ((await this.ctx.storage.get<number>(key)) ?? 0) as number;
+		const cursorKey = "replyKeyBackfillCursor";
+		const doneKey = "replyKeyBackfillDone";
+		const context = sealer?.currentId ?? "plaintext";
+		const done = (await this.ctx.storage.get<{ context: string; at: number }>(doneKey)) as
+			| { context: string; at: number }
+			| undefined;
+		if (done && done.context === context && Date.now() - done.at < 24 * 60 * 60 * 1000) {
+			return false;
+		}
+		const cursor = ((await this.ctx.storage.get<number>(cursorKey)) ?? 0) as number;
 		const page = await maintainReplyKeys(this.#db, sealer, transact, cursor);
-		if (page.cursor !== cursor) await this.ctx.storage.put(key, page.cursor);
+		if (page.cursor !== cursor) await this.ctx.storage.put(cursorKey, page.cursor);
+		if (!page.more && page.cursor === 0) {
+			await this.ctx.storage.put(doneKey, { context, at: Date.now() });
+			return false;
+		}
 		return page.more;
 	}
 
