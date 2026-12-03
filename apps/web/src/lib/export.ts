@@ -109,7 +109,9 @@ const NO_OMISSIONS: Omissions = { issues: 0, comments: 0, activities: 0, relatio
 /** What a JSON export says about the protected rows it left out: counts, never keys or titles. */
 export function omissionsNote(omitted: Omissions): string {
 	const parts = [
-		`${omitted.issues} protected ${omitted.issues === 1 ? "issue" : "issues"}`,
+		omitted.issues > 0
+			? `${omitted.issues} protected ${omitted.issues === 1 ? "issue" : "issues"}`
+			: null,
 		omitted.comments > 0
 			? `${omitted.comments} ${omitted.comments === 1 ? "comment" : "comments"}`
 			: null,
@@ -511,7 +513,9 @@ export function workspaceToJson(
 		issue.parentId && slice.protectedIds.has(issue.parentId) ? { ...issue, parentId: null } : issue;
 	const notes = [
 		...(slice.archivedLeftOut > 0 ? [archivedLeftOutNote(slice.archivedLeftOut)] : []),
-		...(slice.omitted.issues > 0 ? [omissionsNote(slice.omitted)] : []),
+		...(Object.values(slice.omitted).some((count) => count > 0)
+			? [omissionsNote(slice.omitted)]
+			: []),
 	];
 	return JSON.stringify(
 		{

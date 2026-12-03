@@ -841,6 +841,37 @@ describe("protected omission", () => {
 		);
 		expect(doc.notes).toEqual([]);
 	});
+
+	it("notes a cross-team history reference without saying zero protected issues", () => {
+		// The protected issue belongs to another team, so the one-team export holds no protected
+		// issue at all — yet an ordinary issue's history names it, and the note must say so
+		// without a "0 protected issues" count.
+		const foreign = issue({ id: "fx", teamId: "t2", number: 9 });
+		const plain = issue({ id: "ok2", teamId: "t1", number: 6, title: "Ordinary" });
+		const parented: Activity = {
+			...activity("ap", "ok2"),
+			change: { type: "parent", from: null, to: "fx" },
+		};
+		const related: Activity = {
+			...activity("ar", "ok2"),
+			change: { type: "relation", kind: "blocks", issueId: "fx", added: true },
+		};
+		const doc = JSON.parse(
+			workspaceToJson(
+				source([plain, foreign], {
+					activities: [parented, related],
+					protectedIssueIds: new Set(["fx"]),
+				}),
+				"t1",
+			),
+		);
+		expect(doc.activities).toEqual([]);
+		expect(doc.notes).toHaveLength(1);
+		expect(doc.notes[0]).toContain("2 history entries");
+		expect(doc.notes[0]).not.toContain("0 protected");
+		expect(doc.notes[0]).not.toContain("protected issue");
+		expect(JSON.stringify(doc)).not.toContain('"fx"');
+	});
 });
 
 describe("exportFileName", () => {
