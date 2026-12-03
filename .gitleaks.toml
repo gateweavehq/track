@@ -43,21 +43,21 @@ description = "track unit test: the public RFC 8291 web-push example, not a cred
 condition = "AND"
 targetRules = ["generic-api-key"]
 paths = ['''^apps/web/src/server/push/webpush\.test\.ts$''']
-regexTarget = "line"
-regexes = ['''auth: "''']
+regexTarget = "secret"
+regexes = ['''^BTBZMqHH6r4Tts7J_aSIgg$''']
 
 [[allowlists]]
 description = "track unit test: a made-up intake-address key in a stand-in gateway"
 condition = "AND"
 targetRules = ["generic-api-key"]
 paths = ['''^apps/web/src/server/intake-email\.test\.ts$''']
-regexTarget = "line"
-regexes = ['''const KEY = "''']
+regexTarget = "secret"
+regexes = ['''^abcdefgh234567qrstuvwxyz23$''']
 
 [[allowlists]]
 description = "track unit test: a short made-up intake-address key, not a provider value"
 condition = "AND"
 targetRules = ["generic-api-key"]
 paths = ['''^apps/web/src/lib/intake-email\.test\.ts$''']
-regexTarget = "line"
-regexes = ['''const KEY = "''']
+regexTarget = "secret"
+regexes = ['''^abcdefgh234567qr$''']
