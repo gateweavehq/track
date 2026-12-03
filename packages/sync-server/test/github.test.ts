@@ -1,4 +1,4 @@
-import { runDurableObjectAlarm } from "cloudflare:test";
+import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import {
 	GITHUB_ACTOR_ID,
 	type IssueStatus,
@@ -7,11 +7,15 @@ import {
 	type Snapshot,
 	type WebhookPayload,
 } from "@gateweave/track-protocol";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/durable-sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MemberProfile, WebhookResult, WorkspaceLink } from "../src";
+import * as schema from "../src/db/schema";
 import { mentions, partOf } from "../src/github";
+import { sealedKeyId } from "../src/webhook-secrets";
 import { freshWorkspace, TestClient, type Workspace, whole } from "./client";
-import { GITHUB_APP_SECRET } from "./worker";
+import { GITHUB_APP_SECRET, webhookSecretSettings } from "./worker";
 
 const owner: MemberProfile = {
 	id: "user-owner",
@@ -787,5 +791,189 @@ describe("the GitHub App", () => {
 		expect(await deliverAs(workspace, id, "pull_request", pullRequest("opened"))).toEqual({
 			status: 404,
 		});
+	});
+});
+
+const KEY_A = "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=";
+const KEY_B = "YmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmI=";
+
+function clearSecretKeys() {
+	delete webhookSecretSettings.SECRETS_KEY;
+	delete webhookSecretSettings.SECRETS_KEY_PREVIOUS;
+}
+
+async function restartWorkspace(workspace: Workspace): Promise<Workspace> {
+	await runInDurableObject(workspace, (_, state) => state.abort("restart")).catch(() => {});
+	const fresh = env.WORKSPACE.get(workspace.id);
+	await fresh.moveDigest();
+	return fresh;
+}
+
+async function storedConnectionSecret(workspace: Workspace, connectionId: string) {
+	return runInDurableObject(
+		workspace,
+		(_, state) =>
+			drizzle(state.storage, { schema })
+				.select({ secret: schema.githubConnections.secret })
+				.from(schema.githubConnections)
+				.where(eq(schema.githubConnections.id, connectionId))
+				.get()?.secret,
+	);
+}
+
+/** Sends a delivery signed with `key` through the given object stub, as GitHub would. */
+async function deliverTo(
+	stub: Workspace,
+	connectionId: string,
+	key: string,
+	event: string,
+	payload: unknown,
+	deliveryId: string,
+) {
+	const body = JSON.stringify(payload);
+	return stub.github({
+		connectionId,
+		deliveryId,
+		event,
+		signature: `sha256=${await hmac(key, body)}`,
+		body,
+	});
+}
+
+const PUSH = {
+	ref: "refs/heads/main",
+	repository: { full_name: "acme/widgets", default_branch: "main" },
+	commits: [],
+};
+
+describe("sealing connection secrets", () => {
+	beforeEach(clearSecretKeys);
+	afterEach(clearSecretKeys);
+
+	it("stores created and rotated secrets sealed, while deliveries verify", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace, connection, secret, deliver } = await setup();
+		expect(await storedConnectionSecret(workspace, connection.id)).not.toBe(secret);
+		expect(await storedConnectionSecret(workspace, connection.id)).toMatch(/^v1\./);
+
+		// The integration path still uses the plaintext only in memory: a signed delivery applies.
+		const result = await deliver("push", {
+			ref: "refs/heads/main",
+			repository: { full_name: "acme/widgets", default_branch: "main" },
+			commits: [],
+		});
+		expect(result.status).toBe(202);
+
+		const rotated = ok(await workspace.rotateGitHubSecret(owner, connection.id));
+		expect(await storedConnectionSecret(workspace, connection.id)).not.toBe(rotated);
+		expect(await storedConnectionSecret(workspace, connection.id)).toMatch(/^v1\./);
+		// The old secret no longer verifies, the new one does.
+		const stale = await deliver("push", {
+			ref: "refs/heads/main",
+			repository: { full_name: "acme/widgets", default_branch: "main" },
+			commits: [],
+		});
+		expect(stale.status).toBe(401);
+		const fresh = await deliver(
+			"push",
+			{
+				ref: "refs/heads/main",
+				repository: { full_name: "acme/widgets", default_branch: "main" },
+				commits: [],
+			},
+			{ key: rotated },
+		);
+		expect(fresh.status).toBe(202);
+	});
+
+	it("seals a plaintext row when the workspace object wakes", async () => {
+		const { workspace, connection, secret } = await setup();
+		expect(await storedConnectionSecret(workspace, connection.id)).toBe(secret);
+
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const restarted = await restartWorkspace(workspace);
+		expect(await storedConnectionSecret(restarted, connection.id)).not.toBe(secret);
+		expect(await storedConnectionSecret(restarted, connection.id)).toMatch(/^v1\./);
+
+		// The value still works end to end after sealing.
+		const result = await deliverTo(restarted, connection.id, secret, "push", PUSH, "d-wake");
+		expect(result.status).toBe(202);
+	});
+
+	it("opens rows under the previous key and seals them under the current one", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace, connection, secret } = await setup();
+		const before = await storedConnectionSecret(workspace, connection.id);
+
+		webhookSecretSettings.SECRETS_KEY = KEY_B;
+		webhookSecretSettings.SECRETS_KEY_PREVIOUS = KEY_A;
+		const resealed = await restartWorkspace(workspace);
+		const after = await storedConnectionSecret(resealed, connection.id);
+		expect(after).toMatch(/^v1\./);
+		expect(after).not.toBe(before);
+		expect(after).not.toBe(secret);
+		expect(sealedKeyId(after ?? "")).not.toBe(sealedKeyId(before ?? ""));
+
+		const result = await deliverTo(resealed, connection.id, secret, "push", PUSH, "d-resealed");
+		expect(result.status).toBe(202);
+	});
+
+	it("refuses deliveries of a row no key opens, without exposing what is stored", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace, connection, secret } = await setup();
+
+		// Rotating away without the previous key leaves the row unopenable: fail closed.
+		webhookSecretSettings.SECRETS_KEY = KEY_B;
+		const unopened = await restartWorkspace(workspace);
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		const result = await deliverTo(unopened, connection.id, secret, "push", PUSH, "d-unopened");
+		expect(result.status).toBe(401);
+		const logged = errors.mock.calls.flat().join(" ");
+		expect(logged).not.toMatch(/[0-9a-f]{64}/);
+		expect(unopened.id).toBe(workspace.id);
+	});
+
+	it("refuses a sealed row when the deployment has no key configured", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace, connection, secret } = await setup();
+		expect(await storedConnectionSecret(workspace, connection.id)).toMatch(/^v1\./);
+
+		// The sealing key disappears — a misconfiguration, not a rotation: the envelope must not
+		// pass for a plaintext secret, so the delivery is refused even correctly signed. The spy
+		// proves the refusal comes before the signature verification primitive is ever reached:
+		// nothing stored is ever offered to it as the key.
+		clearSecretKeys();
+		const unsealed = await restartWorkspace(workspace);
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const verified = vi.spyOn(crypto.subtle, "verify");
+		const result = await deliverTo(unsealed, connection.id, secret, "push", PUSH, "d-nokey");
+		expect(result.status).toBe(401);
+		expect(verified).not.toHaveBeenCalled();
+		verified.mockRestore();
+	});
+
+	it("refuses a sealed row when the configured key is invalid", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace, connection, secret } = await setup();
+
+		webhookSecretSettings.SECRETS_KEY = "not base64 at all!!!";
+		const broken = await restartWorkspace(workspace);
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const verified = vi.spyOn(crypto.subtle, "verify");
+		const result = await deliverTo(broken, connection.id, secret, "push", PUSH, "d-badkey");
+		expect(result.status).toBe(401);
+		expect(verified).not.toHaveBeenCalled();
+		verified.mockRestore();
+	});
+
+	it("never seals an installation connection's empty secret", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace } = await setup();
+		ok(await workspace.connectGitHubApp(owner, { id: "12345", account: "acme" }));
+		const rows = await runInDurableObject(workspace, (_, state) =>
+			drizzle(state.storage, { schema }).select().from(schema.githubConnections).all(),
+		);
+		const installation = rows.find((row) => row.installationId === "12345");
+		expect(installation?.secret).toBe("");
 	});
 });

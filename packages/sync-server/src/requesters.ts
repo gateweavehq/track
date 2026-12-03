@@ -241,20 +241,21 @@ export async function findReplyRequest(
 ): Promise<ReplyResolution | null> {
 	if (!REPLY_KEY.test(key)) return null;
 	const digest = await replyKeyDigest(key);
-	// The index reads one row however many the workspace holds; rows the wake pass has not
-	// backfilled yet fall back to a scan of just those rows, a set it drains.
-	const candidates = db
+	// The index reads one row however many the workspace holds. Rows the wake pass has not
+	// backfilled yet fall back to a scan of just those rows, a set it drains — and only when
+	// the index found nothing, so a hit never enumerates them.
+	const indexed = db
 		.select()
 		.from(schema.requesters)
 		.where(eq(schema.requesters.replyKeyHash, digest))
-		.all()
-		.concat(
-			db
+		.all();
+	const candidates = indexed.length
+		? indexed
+		: db
 				.select()
 				.from(schema.requesters)
 				.where(and(isNull(schema.requesters.replyKeyHash), isNotNull(schema.requesters.replyKey)))
-				.all(),
-		);
+				.all();
 	let requester: typeof schema.requesters.$inferSelect | null = null;
 	for (const row of candidates) {
 		const stored = row.replyKey;
@@ -362,7 +363,12 @@ export async function maintainReplyKeys(
 	db: Db,
 	sealer: WebhookSealer | null,
 	transact: <T>(fn: () => T) => T = (fn) => fn(),
-): Promise<void> {
+	limit = 100,
+): Promise<number> {
+	// The scan itself is cheap and synchronous; what a cold start cannot afford is opening
+	// every key the workspace ever made. So each run opens at most `limit` rows, and the rest
+	// wait for the next alarm — they resolve through the fallback scan meanwhile, so no reply
+	// is dropped while an old workspace catches up.
 	const rows = db
 		.select({
 			issueId: schema.requesters.issueId,
@@ -373,6 +379,8 @@ export async function maintainReplyKeys(
 		.where(isNotNull(schema.requesters.replyKey))
 		.all();
 	const updates: { issueId: string; replyKey: string; replyKeyHash: string }[] = [];
+	let work = 0;
+	let remaining = 0;
 	for (const row of rows) {
 		if (row.replyKey === null) continue;
 		// A row already stored as this deployment keeps it needs no opening: sealed under the
@@ -383,6 +391,11 @@ export async function maintainReplyKeys(
 				? isSealedSecret(row.replyKey) && sealedKeyId(row.replyKey) === sealer.currentId
 				: !isSealedSecret(row.replyKey));
 		if (upToDate) continue;
+		if (work >= limit) {
+			remaining++;
+			continue;
+		}
+		work++;
 		let plaintext: string;
 		if (isSealedSecret(row.replyKey)) {
 			if (!sealer) continue;
@@ -412,6 +425,7 @@ export async function maintainReplyKeys(
 				.run();
 		}
 	});
+	return remaining;
 }
 
 function newReplyKey(): string {

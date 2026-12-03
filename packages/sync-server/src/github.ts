@@ -19,6 +19,7 @@ import { MutationRejected } from "./rejected";
 import { movesReminders } from "./reminders";
 import { type Db, toPullRequest, toReplicaIssue } from "./state";
 import { teamStatuses } from "./statuses";
+import { isSealedSecret, sealedKeyId, type WebhookSealer } from "./webhook-secrets";
 import { queueDeliveries } from "./webhooks";
 
 /**
@@ -72,9 +73,11 @@ export function createGitHubConnection(
 	db: Db,
 	memberId: string,
 	now: number,
+	secret: string,
+	storedSecret: string,
 ): { connection: GitHubConnection; secret: string } {
-	const row = newConnection(db, memberId, now, { secret: newSecret() });
-	return { connection: toConnection(row), secret: row.secret };
+	const row = newConnection(db, memberId, now, { secret: storedSecret });
+	return { connection: toConnection(row), secret };
 }
 
 /**
@@ -133,18 +136,16 @@ function newConnection(
 	return row;
 }
 
-export function rotateGitHubSecret(db: Db, id: string): string {
-	const secret = newSecret();
+export function rotateGitHubSecret(db: Db, id: string, storedSecret: string): void {
 	const row = db
 		.update(schema.githubConnections)
-		.set({ secret })
+		.set({ secret: storedSecret })
 		.where(
 			and(eq(schema.githubConnections.id, id), isNull(schema.githubConnections.installationId)),
 		)
 		.returning({ id: schema.githubConnections.id })
 		.get();
 	if (!row) throw new MutationRejected("not_found", "GitHub connection not found");
-	return secret;
 }
 
 export function deleteGitHubConnection(db: Db, id: string): void {
@@ -154,6 +155,42 @@ export function deleteGitHubConnection(db: Db, id: string): void {
 		.returning({ id: schema.githubConnections.id })
 		.get();
 	if (!row) throw new MutationRejected("not_found", "GitHub connection not found");
+}
+
+/**
+ * Seals plaintext connection secrets and reseals ones under the previous key when the object
+ * wakes. Rows no key opens are left alone, as webhook secrets are: their deliveries fail closed.
+ * An installation's empty secret is never sealed — its deliveries are signed with the app's.
+ */
+export async function maintainGitHubSecrets(
+	db: Db,
+	sealer: WebhookSealer | null,
+	transact: <T>(fn: () => T) => T = (fn) => fn(),
+): Promise<void> {
+	if (!sealer) return;
+	const rows = db
+		.select({ id: schema.githubConnections.id, secret: schema.githubConnections.secret })
+		.from(schema.githubConnections)
+		.all();
+	const sealed: { id: string; secret: string }[] = [];
+	for (const row of rows) {
+		if (row.secret === "") continue;
+		try {
+			const plaintext = isSealedSecret(row.secret) ? await sealer.open(row.secret) : row.secret;
+			if (isSealedSecret(row.secret) && sealedKeyId(row.secret) === sealer.currentId) continue;
+			sealed.push({ id: row.id, secret: await sealer.seal(plaintext) });
+		} catch {
+			// Delivery fails closed on its own; a bad row must not keep the workspace asleep.
+		}
+	}
+	transact(() => {
+		for (const row of sealed) {
+			db.update(schema.githubConnections)
+				.set({ secret: row.secret })
+				.where(eq(schema.githubConnections.id, row.id))
+				.run();
+		}
+	});
 }
 
 // Deliveries
@@ -168,6 +205,7 @@ export async function verifyGitHubDelivery(
 	db: Db,
 	delivery: GitHubDelivery,
 	appSecret: string | null = null,
+	sealer: WebhookSealer | null = null,
 ): Promise<boolean | null> {
 	const connection = db
 		.select({
@@ -178,7 +216,24 @@ export async function verifyGitHubDelivery(
 		.where(eq(schema.githubConnections.id, delivery.connectionId))
 		.get();
 	if (!connection) return null;
-	const secret = connection.installationId === null ? connection.secret : appSecret;
+	let secret: string | null;
+	if (connection.installationId !== null) {
+		secret = appSecret;
+	} else if (isSealedSecret(connection.secret)) {
+		// The envelope is recognized before any credential path: where no usable sealer exists —
+		// the deployment never configured one, or the configured key is invalid — the delivery is
+		// refused rather than the ciphertext passing for a plaintext secret. Likewise one no key
+		// opens. Neither path exposes what is stored; the plaintext path below stays only for rows
+		// written before sealing or on deployments that never configure it.
+		if (!sealer) return false;
+		try {
+			secret = await sealer.open(connection.secret);
+		} catch {
+			return false;
+		}
+	} else {
+		secret = connection.secret;
+	}
 	if (!secret) return false;
 	const hex = /^sha256=([0-9a-f]{64})$/i.exec(delivery.signature ?? "")?.[1];
 	if (!hex) return false;
@@ -602,7 +657,7 @@ function toConnection({
 	};
 }
 
-function newSecret(): string {
+export function newSecret(): string {
 	return [...crypto.getRandomValues(new Uint8Array(32))]
 		.map((byte) => byte.toString(16).padStart(2, "0"))
 		.join("");
