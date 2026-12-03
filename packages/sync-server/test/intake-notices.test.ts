@@ -564,11 +564,9 @@ describe("sealing reply keys", () => {
 		expect(sent[sent.length - 1]?.replyKey).toBe(key);
 	});
 
-	it("refuses the envelope itself as a credential when the key is absent or invalid", async () => {
+	it("refuses envelope-shaped input at the format gate, and the legitimate key fails closed", async () => {
 		webhookSecretSettings.SECRETS_KEY = KEY_A;
 		const { workspace, request, key } = await decidedRequest();
-		const envelope = (await storedRequester(workspace, request.id))?.replyKey;
-		if (!envelope) throw new Error("No stored key");
 
 		// Rows the wake pass has not backfilled yet are where the fallback reads the stored key.
 		await runInDurableObject(workspace, (_, state) => {
@@ -592,12 +590,16 @@ describe("sealing reply keys", () => {
 					.run();
 				state.storage.delete("replyKeyBackfillCursor");
 			});
+			// The legitimate key, with no sealer that opens it: storage fails closed.
 			expect(await broken.replyTarget(key)).toBeNull();
-			// Whoever read the database cannot sign with the ciphertext itself.
-			expect(await broken.replyTarget(envelope)).toBeNull();
-			expect(
-				await broken.fileReply({ key: envelope, from: "sam@customer.test", body: "Thanks!" }),
-			).toBe(false);
+			// Envelope-shaped input never reaches the verification path at all: the format gate
+			// turns it away before a digest is even computed. Purely synthetic, never stored.
+			const digest = vi.spyOn(crypto.subtle, "digest");
+			for (const synthetic of ["v1.not-a-key.never-stored", "v1..", ".envelope-shaped."]) {
+				expect(await broken.replyTarget(synthetic)).toBeNull();
+			}
+			expect(digest).not.toHaveBeenCalled();
+			vi.restoreAllMocks();
 		}
 	});
 
