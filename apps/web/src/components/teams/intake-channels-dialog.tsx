@@ -15,7 +15,6 @@ import { useWorkspace } from "#/components/workspace/context";
 import { getIntakeOptions, intakeFormUrl } from "#/lib/intake";
 import { intakeAddress } from "#/lib/intake-email";
 import { readIntakeKeys } from "#/lib/intake-keys";
-import { send } from "#/lib/mutations";
 import { useTeams } from "#/lib/queries";
 
 type IntakeOptions = Awaited<ReturnType<typeof getIntakeOptions>>;
@@ -59,37 +58,72 @@ export function IntakeChannelsDialog({
 		workspace: string;
 		team: string;
 		revision: number;
+		epoch: number;
 		keys: Keys | null;
 	} | null>(null);
+	// The replica moves optimistically, so `team.updatedAt` can advance before the server has
+	// even seen the mutation: a read issued then — or one still in flight from before it — can
+	// answer with the keys that very mutation retires, however their revisions line up. Each
+	// mutation here steps an epoch that invalidates every earlier read; while one is
+	// unacknowledged nothing is read at all, and the acknowledgement — or refusal, which
+	// retires nothing — starts the fresh read that alone can offer values again.
+	const [unacknowledged, setUnacknowledged] = useState(0);
+	const [epoch, setEpoch] = useState(0);
 	const teamChanged = team.updatedAt;
 	useEffect(() => {
+		if (unacknowledged > 0) return;
 		let current = true;
+		const issuedAt = epoch;
 		readIntakeKeys(workspaceId, team.id)
 			.then((keys) => {
 				if (current)
-					setRead({ workspace: workspaceId, team: team.id, revision: teamChanged, keys });
+					setRead({
+						workspace: workspaceId,
+						team: team.id,
+						revision: teamChanged,
+						epoch: issuedAt,
+						keys,
+					});
 			})
 			.catch(() => {
 				if (current)
-					setRead({ workspace: workspaceId, team: team.id, revision: teamChanged, keys: null });
+					setRead({
+						workspace: workspaceId,
+						team: team.id,
+						revision: teamChanged,
+						epoch: issuedAt,
+						keys: null,
+					});
 			});
 		return () => {
 			current = false;
 		};
-	}, [workspaceId, team.id, teamChanged]);
+	}, [workspaceId, team.id, teamChanged, epoch, unacknowledged]);
 
 	const update = (patch: { intakeForm?: boolean; intakeEmail?: boolean }) => {
-		// Turning a way in anew retires what was read before; nothing is offered until the
-		// settled team's own read lands.
 		setRead(null);
-		send(client, { name: "team.update", args: { id: team.id, patch } });
+		let settled: Promise<number>;
+		try {
+			settled = client.mutate({ name: "team.update", args: { id: team.id, patch } });
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : "That change could not be sent.");
+			return;
+		}
+		setEpoch((turn) => turn + 1);
+		setUnacknowledged((count) => count + 1);
+		const done = () => {
+			setUnacknowledged((count) => Math.max(0, count - 1));
+		};
+		settled.then(done, done);
 	};
 
 	const keys =
+		unacknowledged === 0 &&
 		read &&
 		read.workspace === workspaceId &&
 		read.team === team.id &&
-		read.revision === team.updatedAt
+		read.revision === team.updatedAt &&
+		read.epoch === epoch
 			? read.keys
 			: null;
 	const formUrl =
