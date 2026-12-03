@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "776ccbdf-482a-49c9-8f65-e82771fe8c95",
+  "id": "2978547e-7d3a-4050-9973-9d95a57d98f8",
   "prevId": "25dfc2cc-2915-4f12-ac81-b4d90b20118b",
   "tables": {
     "activities": {
@@ -2676,14 +2676,14 @@
           "columns": [
             "intake_form_key_hash"
           ],
-          "isUnique": false
+          "isUnique": true
         },
         "teams_intake_email_key_hash_idx": {
           "name": "teams_intake_email_key_hash_idx",
           "columns": [
             "intake_email_key_hash"
           ],
-          "isUnique": false
+          "isUnique": true
         }
       },
       "foreignKeys": {},

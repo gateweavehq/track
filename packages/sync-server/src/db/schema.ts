@@ -79,8 +79,8 @@ export const teams = sqliteTable(
 		updatedAt: integer("updated_at").notNull(),
 	},
 	(table) => [
-		index("teams_intake_form_key_hash_idx").on(table.intakeFormKeyHash),
-		index("teams_intake_email_key_hash_idx").on(table.intakeEmailKeyHash),
+		uniqueIndex("teams_intake_form_key_hash_idx").on(table.intakeFormKeyHash),
+		uniqueIndex("teams_intake_email_key_hash_idx").on(table.intakeEmailKeyHash),
 	],
 );
 

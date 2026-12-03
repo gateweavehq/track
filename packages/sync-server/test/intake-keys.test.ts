@@ -346,4 +346,119 @@ describe("sealing team intake keys", () => {
 		expect(await file(workspace, first)).toBe(false);
 		expect(await file(workspace, renewed ?? "")).toBe(true);
 	});
+	it("revalidates membership inside the write, not the row the queue captured", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace } = await setup();
+		const alice: MemberProfile = {
+			id: "user-alice",
+			name: "Alice Admin",
+			email: "alice@example.com",
+			image: null,
+			role: "admin",
+		};
+		await workspace.syncMember(alice);
+
+		// The mutation's sealing preparation is asynchronous, so its write lands after the
+		// synchronous SQL here — exactly the window a role or membership change can fall into
+		// while a mutation queues. What the transaction grants must be the row inside it.
+		const result = await runInDurableObject(workspace, async (instance, state) => {
+			const pending = instance.mutate(alice, "client-alice", "m-turn-on", {
+				name: "team.update",
+				args: { id: TEAM_ID, patch: { intakeForm: true } },
+			});
+			state.storage.sql.exec("update members set removed_at = 1 where user_id = 'user-alice'");
+			return pending;
+		});
+		expect(result.ok).toBe(false);
+		// And nothing of a key was written for her.
+		const row = await teamRow(workspace);
+		expect(row?.intakeFormKey).toBeNull();
+		expect(row?.intakeFormKeyHash).toBeNull();
+
+		// A member in good standing still turns it on, digest and all (the positive control).
+		const turned = await workspace.mutate(owner, "client-owner", "m-turn-on-2", {
+			name: "team.update",
+			args: { id: TEAM_ID, patch: { intakeForm: true } },
+		});
+		expect(turned.ok).toBe(true);
+		expect((await teamRow(workspace))?.intakeFormKeyHash).toMatch(/^[0-9a-f]{64}$/);
+	});
+
+	it("takes a twice-delivered mail once, however the deliveries race", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace, as } = await setup();
+		await as({ name: "team.update", args: { id: TEAM_ID, patch: { intakeEmail: true } } });
+		const { emailKey } = await adminKeys(workspace);
+		if (!emailKey) throw new Error("No email key");
+		const deliveryId = "ab".repeat(32);
+		// Both deliveries pass the early check before either writes — their digests resolve
+		// beside the transactions — so the second meets the receipt only inside its own write.
+		const [first, second] = await Promise.all([
+			workspace.fileRequest({
+				via: "email",
+				key: emailKey,
+				title: "Printer broken",
+				description: null,
+				sortOrder: "a5",
+				deliveryId,
+			}),
+			workspace.fileRequest({
+				via: "email",
+				key: emailKey,
+				title: "Printer broken",
+				description: null,
+				sortOrder: "a6",
+				deliveryId,
+			}),
+		]);
+		expect(first).toBe(true);
+		expect(second).toBe(true);
+		const filed = (await workspace.snapshot(owner)).issues.filter(
+			(issue) => issue.title === "Printer broken",
+		);
+		expect(filed).toHaveLength(1);
+	});
+
+	it("keeps a request valid when only the key's stored representation changed", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace, as } = await setup();
+		await as({ name: "team.update", args: { id: TEAM_ID, patch: { intakeForm: true } } });
+		const { formKey } = await adminKeys(workspace);
+		if (!formKey) throw new Error("No form key");
+		// A resolution as a filing read it before rotation: the envelope of the old key.
+		const beforeRow = await teamRow(workspace);
+		const staleResolution = {
+			teamId: TEAM_ID,
+			teamName: "Engineering",
+			storedKey: beforeRow?.intakeFormKey ?? "",
+			digest: await intakeKeyDigest(formKey),
+		};
+		webhookSecretSettings.SECRETS_KEY = KEY_B;
+		webhookSecretSettings.SECRETS_KEY_PREVIOUS = KEY_A;
+		const restarted = await restartWorkspace(workspace);
+		const afterRow = await teamRow(restarted);
+		// The reseal changed only representation: same digest, other ciphertext.
+		expect(afterRow?.intakeFormKey).not.toBe(staleResolution.storedKey);
+		expect(afterRow?.intakeFormKeyHash).toBe(staleResolution.digest);
+
+		const outcome = await runInDurableObject(restarted, async (_, state) => {
+			const db = drizzle(state.storage, { schema });
+			const { fileRequest } = await import("../src/intake");
+			return fileRequest(
+				db,
+				{
+					via: "form",
+					key: formKey,
+					title: "Representation race",
+					description: null,
+					sortOrder: "a5",
+					requester: null,
+					deliveryId: null,
+				},
+				staleResolution,
+				Date.now(),
+			);
+		});
+		expect(outcome).not.toBeNull();
+	});
 });

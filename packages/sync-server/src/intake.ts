@@ -27,6 +27,7 @@ const CHANNELS = {
 		column: schema.teams.intakeFormKey,
 		hashColumn: schema.teams.intakeFormKeyHash,
 		stored: (row: schema.TeamRow) => row.intakeFormKey,
+		hash: (row: schema.TeamRow) => row.intakeFormKeyHash,
 		actor: { id: INTAKE_FORM_ACTOR_ID, name: "Request form", type: "system" },
 	},
 	email: {
@@ -34,11 +35,19 @@ const CHANNELS = {
 		column: schema.teams.intakeEmailKey,
 		hashColumn: schema.teams.intakeEmailKeyHash,
 		stored: (row: schema.TeamRow) => row.intakeEmailKey,
+		hash: (row: schema.TeamRow) => row.intakeEmailKeyHash,
 		actor: { id: INTAKE_EMAIL_ACTOR_ID, name: "Email", type: "system" },
 	},
 } satisfies Record<
 	string,
-	{ key: RegExp; column: unknown; hashColumn: unknown; stored: unknown; actor: WebhookActor }
+	{
+		key: RegExp;
+		column: unknown;
+		hashColumn: unknown;
+		stored: unknown;
+		hash: unknown;
+		actor: WebhookActor;
+	}
 >;
 
 export type IntakeChannel = keyof typeof CHANNELS;
@@ -75,6 +84,9 @@ export interface IntakeTarget {
 /** The team a key resolves to, with the row's stored key as read, so the write can tell the row unchanged since. */
 export interface IntakeResolution extends IntakeTarget {
 	storedKey: string;
+	/** SHA-256 of the presented key: what proves the row still answers the same key, however
+	 * its stored representation changed since the read. */
+	digest: string;
 }
 
 /** SHA-256 of an intake key in hex, so a presented key finds its team on the index. */
@@ -109,7 +121,7 @@ export async function findIntake(
 	if (!team) return null;
 	const storedKey = channel.stored(team);
 	if (storedKey === null) return null;
-	return { teamId: team.id, teamName: team.name, storedKey };
+	return { teamId: team.id, teamName: team.name, storedKey, digest };
 }
 
 /**
@@ -128,9 +140,15 @@ export function fileRequest(
 	const team = db.select().from(schema.teams).where(eq(schema.teams.id, target.teamId)).get();
 	if (!team) return null;
 	// The key resolved beside the transaction, since its digest is asynchronous. The write
-	// grants nothing the row does not still hold: a key renewed or removed since the read
-	// stores another value, and files nothing.
-	if (CHANNELS[request.via].stored(team) !== resolution.storedKey) return null;
+	// grants nothing the row does not still answer: a digested row proves the key by the
+	// canonical digest, so a backfill that changed only the envelope's representation keeps
+	// the request valid, while a key renewed or removed digests differently and files nothing.
+	// Only a row not yet digested — legacy plaintext the backfill has not reached — asks the
+	// exact equality its unique index answered the read with.
+	const channel = CHANNELS[request.via];
+	const hash = channel.hash(team);
+	if (hash !== null ? hash !== resolution.digest : channel.stored(team) !== resolution.storedKey)
+		return null;
 	const { actor } = CHANNELS[request.via];
 	// A request is never closed, so a team whose first status closes takes none.
 	const status = defaultStatusKey(db, team.id);

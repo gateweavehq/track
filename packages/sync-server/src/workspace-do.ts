@@ -371,6 +371,17 @@ interface SocketState {
 }
 
 /** One instance per workspace. Owns the workspace's data and fans changes out to clients. */
+/**
+ * The member row as the write transaction stands: the row a mutation was queued with can
+ * outlive a role or membership change while preparation awaited, so the transaction grants
+ * what the row inside it says, and a membership that ended refuses.
+ */
+function revalidateMember(db: Db, member: schema.MemberRow): schema.MemberRow {
+	const current = activeMember(db, member.userId);
+	if (!current) throw new MutationRejected("forbidden", "Not a member of this workspace");
+	return current;
+}
+
 export class WorkspaceDO extends DurableObject {
 	readonly #db: Db;
 	readonly #env: Cloudflare.Env;
@@ -1431,10 +1442,18 @@ export class WorkspaceDO extends DurableObject {
 		let filed = false;
 		this.#write(() => {
 			const now = Date.now();
+			// The delivery is checked again inside the transaction, as fileReply does: the
+			// digest's await beside it leaves a concurrent duplicate room to reach the receipt
+			// insert otherwise, which fails rather than answering the success that filed it.
+			if (deliveryId && wasDelivered(this.#db, deliveryId)) {
+				filed = true;
+				return { version: currentVersion(this.#db), ops: [] };
+			}
 			const outcome = fileRequest(this.#db, request, resolution, now);
 			filed = outcome !== null;
-			if (outcome && deliveryId) recordDelivery(this.#db, deliveryId, outcome.result.version, now);
-			return outcome?.result ?? { version: currentVersion(this.#db), ops: [] };
+			if (!outcome) return { version: currentVersion(this.#db), ops: [] };
+			if (deliveryId) recordDelivery(this.#db, deliveryId, outcome.result.version, now);
+			return outcome.result;
 		});
 		return filed;
 	}
@@ -1904,7 +1923,10 @@ export class WorkspaceDO extends DurableObject {
 			return this.#write(() =>
 				applyMutation(
 					this.#db,
-					{ member, clientId },
+					// The member the caller was read as can outlive a role or membership change
+					// while the write awaited preparation: what the transaction grants is the
+					// row as it stands inside it.
+					{ member: revalidateMember(this.#db, member), clientId },
 					mutationId,
 					mutation,
 					Date.now(),
