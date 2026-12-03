@@ -73,6 +73,10 @@ command from the repository root to check the file in isolation.
 - For `ECONNRESET` in either MCP Worker test, run
   `pnpm --filter @gateweave/track-web exec vitest run --project worker test/mcp-external.test.ts test/mcp-machine-clients.test.ts`.
   Their oversized requests now enter the compiled Worker through a test-only workerd binding.
+- If an auth or database unit test times out during `pnpm verify`, wait for the full run to stop,
+  then rerun the failing file on its own. For example, run
+  `pnpm --filter @gateweave/track-web exec vitest run --project unit src/server/auth/config.test.ts`.
+  This uses the same timeout budget as the full run.
 - If the inbox or rules browser specs fail in a full run, try
   `pnpm test:e2e inbox.spec.ts --workers=1` or `pnpm test:e2e rules.spec.ts --workers=1`.
   [PR #414](https://github.com/gateweavehq/track/pull/414)
