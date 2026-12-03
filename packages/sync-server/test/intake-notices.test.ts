@@ -949,7 +949,11 @@ it("persists the page cursor in object storage and consumes it after a restart",
 	// persisted behind it, and the continuation pulled to now rather than hours away.
 	const restarted = await restartWorkspace(workspace);
 	const afterWake = await runInDurableObject(restarted, async (_, state) => ({
-		cursor: (await state.storage.get("replyKeyBackfill"))?.cursor,
+		cursor: (
+			await state.storage.get<{ context?: string; cursor?: number; doneAt?: number | null }>(
+				"replyKeyBackfill",
+			)
+		)?.cursor,
 		alarm: await state.storage.getAlarm(),
 		hashed: drizzle(state.storage, { schema })
 			.select()
@@ -1032,12 +1036,18 @@ it("does not restart the backfill chain on an ordinary alarm after a completed l
 	// Drain the pass across its immediate continuations until the marker says finished.
 	for (let round = 0; round < 12; round++) {
 		const state = await runInDurableObject(restarted, (_, st) =>
-			st.storage.get("replyKeyBackfill"),
+			st.storage.get<{ context?: string; cursor?: number; doneAt?: number | null }>(
+				"replyKeyBackfill",
+			),
 		);
 		if (state?.doneAt) break;
 		await runAlarm(restarted);
 	}
-	const done = await runInDurableObject(restarted, (_, st) => st.storage.get("replyKeyBackfill"));
+	const done = await runInDurableObject(restarted, (_, st) =>
+		st.storage.get<{ context?: string; cursor?: number; doneAt?: number | null }>(
+			"replyKeyBackfill",
+		),
+	);
 	expect(done).toMatchObject({ doneAt: expect.any(Number) });
 	const hashed = await runInDurableObject(
 		restarted,
@@ -1083,7 +1093,11 @@ it("restarts a pass from zero when the seal context changes in flight", async ()
 	// The first page of a plaintext pass runs, then the operator turns sealing on mid-pass:
 	// rows before the cursor were hashed as plaintext, rows behind it untouched.
 	const first = await restartWorkspace(workspace);
-	const midState = await runInDurableObject(first, (_, st) => st.storage.get("replyKeyBackfill"));
+	const midState = await runInDurableObject(first, (_, st) =>
+		st.storage.get<{ context?: string; cursor?: number; doneAt?: number | null }>(
+			"replyKeyBackfill",
+		),
+	);
 	expect(midState).toMatchObject({ context: "plaintext", doneAt: null });
 	expect(midState?.cursor).toBeGreaterThan(0);
 	webhookSecretSettings.SECRETS_KEY = KEY_A;
@@ -1092,7 +1106,11 @@ it("restarts a pass from zero when the seal context changes in flight", async ()
 	// plaintext cursor.
 	const rotated = await restartWorkspace(first);
 	for (let round = 0; round < 12; round++) {
-		const state = await runInDurableObject(rotated, (_, st) => st.storage.get("replyKeyBackfill"));
+		const state = await runInDurableObject(rotated, (_, st) =>
+			st.storage.get<{ context?: string; cursor?: number; doneAt?: number | null }>(
+				"replyKeyBackfill",
+			),
+		);
 		if (state?.doneAt && state.context !== "plaintext") break;
 		await runAlarm(rotated);
 	}
@@ -1101,7 +1119,11 @@ it("restarts a pass from zero when the seal context changes in flight", async ()
 	);
 	expect(rows.every((row) => row.replyKeyHash !== null)).toBe(true);
 	expect(rows.every((row) => row.replyKey?.startsWith("v1."))).toBe(true);
-	const final = await runInDurableObject(rotated, (_, st) => st.storage.get("replyKeyBackfill"));
+	const final = await runInDurableObject(rotated, (_, st) =>
+		st.storage.get<{ context?: string; cursor?: number; doneAt?: number | null }>(
+			"replyKeyBackfill",
+		),
+	);
 	expect(final?.context).not.toBe("plaintext");
 	expect(final?.doneAt).not.toBeNull();
 });
