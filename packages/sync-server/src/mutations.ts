@@ -66,6 +66,7 @@ import { indexComment, indexIssue, indexTeamIssues, unindexIssue } from "./searc
 import {
 	activeMember,
 	type Db,
+	isOutboundExcluded,
 	toComment,
 	toCycle,
 	toLabel,
@@ -563,7 +564,7 @@ function createIssue(db: Db, changes: ChangeSet, actor: Actor, args: MutationArg
 	};
 	db.insert(schema.issues).values(row).run();
 	indexIssue(db, row.id);
-	changes.put("issue", toReplicaIssue(row));
+	changes.put("issue", toReplicaIssue(row, isOutboundExcluded(db, row.id)));
 	changes.events.push({ type: "issue.created", issue: row });
 	for (const change of held) propose(db, changes, row, actor.member.userId, change);
 }
@@ -653,7 +654,7 @@ function updateIssue(
 		.returning()
 		.get();
 	if (row) {
-		changes.put("issue", toReplicaIssue(row));
+		changes.put("issue", toReplicaIssue(row, isOutboundExcluded(db, row.id)));
 		syncArchive(db, changes, issue, row);
 		const event = { type: "issue.updated", issue: row, previous: issue } as const;
 		changes.events.push(event);
@@ -923,7 +924,7 @@ function archiveIssue(
 		.returning()
 		.get();
 	if (row) {
-		changes.put("issue", toReplicaIssue(row));
+		changes.put("issue", toReplicaIssue(row, isOutboundExcluded(db, row.id)));
 		syncArchive(db, changes, issue, row);
 		changes.events.push({ type: "issue.updated", issue: row, previous: issue });
 	}
@@ -1025,7 +1026,7 @@ function leaveIntake(
 		.returning()
 		.get();
 	if (row) {
-		changes.put("issue", toReplicaIssue(row));
+		changes.put("issue", toReplicaIssue(row, isOutboundExcluded(db, row.id)));
 		changes.events.push({ type: "issue.updated", issue: row, previous: issue });
 	}
 	const actorId = actor.member.userId;
@@ -1128,7 +1129,7 @@ function deleteIssue(db: Db, changes: ChangeSet, args: MutationArgs<"issue.delet
 			.returning()
 			.get();
 		if (row) {
-			changes.put("issue", toReplicaIssue(row));
+			changes.put("issue", toReplicaIssue(row, isOutboundExcluded(db, row.id)));
 			changes.events.push({ type: "issue.updated", issue: row, previous: child });
 		}
 	}
@@ -1228,7 +1229,7 @@ function writeIssueLabels(db: Db, changes: ChangeSet, issue: schema.IssueRow, la
 		.returning()
 		.get();
 	if (row) {
-		changes.put("issue", toReplicaIssue(row));
+		changes.put("issue", toReplicaIssue(row, isOutboundExcluded(db, row.id)));
 		changes.events.push({ type: "issue.updated", issue: row, previous: issue });
 	}
 }
@@ -1370,7 +1371,7 @@ function deleteProject(
 			.returning()
 			.get();
 		if (row) {
-			changes.put("issue", toReplicaIssue(row));
+			changes.put("issue", toReplicaIssue(row, isOutboundExcluded(db, row.id)));
 			changes.events.push({ type: "issue.updated", issue: row, previous: issue });
 		}
 	}

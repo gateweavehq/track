@@ -165,6 +165,7 @@ export function applyOptimistic(draft: Draft, pending: PendingMutation, userId: 
 				updatedAt: now,
 				archivedAt: null,
 				intake: args.intake ?? false,
+				outboundExcluded: false,
 			});
 			return;
 		}

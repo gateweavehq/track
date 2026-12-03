@@ -48,7 +48,15 @@ import { ChangeSet, type WriteResult } from "./log";
 import { sortOrderAfterAll } from "./recurring";
 import { indexComment, indexIssue } from "./search";
 import { keyRevoked, liveConnectSeal, matchesRestore } from "./source-management";
-import { activeMember, type Db, toComment, toReplicaIssue, toSignal, toSource } from "./state";
+import {
+	activeMember,
+	type Db,
+	isOutboundExcluded,
+	toComment,
+	toReplicaIssue,
+	toSignal,
+	toSource,
+} from "./state";
 import { teamStatuses } from "./statuses";
 import { queueDeliveries } from "./webhooks";
 
@@ -187,7 +195,7 @@ function fileIssue(
 	};
 	db.insert(schema.issues).values(issue).run();
 	indexIssue(db, issue.id);
-	changes.put("issue", toReplicaIssue(issue));
+	changes.put("issue", toReplicaIssue(issue, isOutboundExcluded(db, issue.id)));
 	changes.events.push({ type: "issue.created", issue });
 	return issue;
 }
@@ -252,7 +260,7 @@ function updateIssue(
 		updatedAt: changes.now,
 	};
 	db.update(schema.issues).set(row).where(eq(schema.issues.id, row.id)).run();
-	changes.put("issue", toReplicaIssue(row));
+	changes.put("issue", toReplicaIssue(row, isOutboundExcluded(db, row.id)));
 	syncArchive(db, changes, issue, row);
 	if (assigneeId !== undefined)
 		recordActivity(db, changes, row, SOURCE_ACTOR_ID, {

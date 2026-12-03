@@ -58,6 +58,7 @@ const issue: Issue = {
 	updatedAt: 2,
 	archivedAt: null,
 	intake: false,
+	outboundExcluded: false,
 };
 const snapshot: Snapshot = {
 	version: 2,
@@ -952,6 +953,7 @@ describe("Replica", () => {
 				cycleId: null,
 				parentId: null,
 				estimate: null,
+				outboundExcluded: false,
 				archivedAt: 100,
 			});
 			expect([...state.activeIssues.keys()]).toEqual(["i2"]);

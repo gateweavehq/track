@@ -137,6 +137,7 @@ describe("a Track export read back", () => {
 		updatedAt: created,
 		archivedAt: null,
 		intake: false,
+		outboundExcluded: false,
 	};
 	const issues: Issue[] = [
 		{

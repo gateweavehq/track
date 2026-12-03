@@ -355,7 +355,7 @@ class Payloads {
 			.where(eq(schema.signals.issueId, row.id))
 			.get();
 		return {
-			...toIssue(row),
+			...toIssue(row, false),
 			...(signal && { signal }),
 			key,
 			url: url.href,
@@ -407,8 +407,8 @@ const UNREPORTED: ReadonlySet<keyof Issue> = new Set(["version", "updatedAt", "s
 function issueUpdatedFrom(
 	event: Extract<ChangeEvent, { type: "issue.updated" }>,
 ): Partial<Issue> | undefined {
-	const previous = toIssue(event.previous);
-	const issue = toIssue(event.issue);
+	const previous = toIssue(event.previous, false);
+	const issue = toIssue(event.issue, false);
 	const from: Record<string, unknown> = {};
 	for (const field of Object.keys(issue) as (keyof Issue)[]) {
 		if (UNREPORTED.has(field)) continue;

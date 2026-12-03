@@ -26,6 +26,7 @@ function issue(id: string, updatedAt: number): Issue {
 		updatedAt,
 		archivedAt: null,
 		intake: false,
+		outboundExcluded: false,
 	};
 }
 

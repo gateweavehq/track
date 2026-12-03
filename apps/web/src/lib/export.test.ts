@@ -19,6 +19,7 @@ import {
 	CSV_COLUMNS,
 	type ExportSource,
 	exportFileName,
+	exportSourceFrom,
 	issuesToCsv,
 	workspaceToJson,
 } from "./export";
@@ -98,6 +99,7 @@ function issue(overrides: Partial<Issue> & Pick<Issue, "id" | "teamId" | "number
 		updatedAt: CREATED + 1000,
 		archivedAt: null,
 		intake: false,
+		outboundExcluded: false,
 		...overrides,
 	};
 }
@@ -499,6 +501,7 @@ describe("workspaceToJson", () => {
 		cycleId: null,
 		parentId: null,
 		estimate: null,
+		outboundExcluded: false,
 		archivedAt: CREATED,
 	};
 
@@ -669,6 +672,7 @@ describe("protected omission", () => {
 			cycleId: null,
 			parentId: null,
 			estimate: null,
+			outboundExcluded: false,
 			archivedAt: CREATED,
 		};
 		const shared = source([slim, ordinary], {
@@ -772,6 +776,7 @@ describe("protected omission", () => {
 			cycleId: null,
 			parentId: null,
 			estimate: null,
+			outboundExcluded: false,
 			archivedAt: CREATED,
 		};
 		const slimOrdinary = { ...slimProtected, id: "zz", number: 8, title: "Ordinary old" };
@@ -878,5 +883,65 @@ describe("exportFileName", () => {
 	it("names the workspace, the team if any, and the day", () => {
 		expect(exportFileName("acme", null, "2026-10-30", "csv")).toBe("acme-2026-10-30.csv");
 		expect(exportFileName("acme", "ENG", "2026-10-30", "json")).toBe("acme-eng-2026-10-30.json");
+	});
+});
+
+describe("exportSourceFrom", () => {
+	it("derives the protected set from the replica's own classification, slim rows included", () => {
+		const protectedActive = issue({ id: "pa", teamId: "t1", number: 5, outboundExcluded: true });
+		const ordinary = issue({ id: "pb", teamId: "t1", number: 6 });
+		const slimProtected: SyncedIssue = {
+			id: "pz",
+			teamId: "t1",
+			number: 7,
+			title: "Protected old",
+			status: "done",
+			projectId: null,
+			cycleId: null,
+			parentId: null,
+			estimate: null,
+			outboundExcluded: true,
+			archivedAt: CREATED,
+		};
+		const maps = {
+			teams: new Map([[eng.id, eng]]),
+			statuses: new Map(),
+			issues: new Map<string, SyncedIssue>([
+				[protectedActive.id, protectedActive],
+				[ordinary.id, ordinary],
+				[slimProtected.id, slimProtected],
+			]),
+			activeIssues: new Map([
+				[protectedActive.id, protectedActive],
+				[ordinary.id, ordinary],
+			]),
+			labels: new Map(),
+			projects: new Map(),
+			projectUpdates: new Map(),
+			cycles: new Map(),
+			comments: new Map(),
+			activities: new Map(),
+			proposals: new Map(),
+			relations: new Map(),
+			views: new Map(),
+			templates: new Map(),
+			members: new Map(),
+			subscriptions: new Map(),
+			inbox: new Map(),
+			pullRequests: new Map(),
+			sources: new Map(),
+			signals: new Map(),
+			rules: new Map(),
+			ruleLogs: new Map(),
+		};
+		const state = { version: 1, ...maps, ops: [] } as unknown as Parameters<
+			typeof exportSourceFrom
+		>[0];
+		const exported = exportSourceFrom(state, { slug: "acme", name: "Acme" });
+		expect(exported.protectedIssueIds).toEqual(new Set(["pa", "pz"]));
+		// End to end through the serializer: the active protected issue is omitted.
+		const doc = JSON.parse(workspaceToJson(exported));
+		expect(doc.issues.map((item: Issue) => item.id)).toEqual(["pb"]);
+		expect(doc.notes.some((note: string) => note.includes("protected"))).toBe(true);
 	});
 });

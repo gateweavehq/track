@@ -203,6 +203,12 @@ export interface Issue {
 	 * team's workflow or decline. Requests leave lists and boards but stay in search.
 	 */
 	intake: boolean;
+	/**
+	 * Whether the issue's contents must never leave the workspace through outbound copies:
+	 * respondent feedback filed through a protected intake. Written by the server at birth and
+	 * never changed; a mutation from a client cannot set or clear it.
+	 */
+	outboundExcluded: boolean;
 }
 
 /**
@@ -221,6 +227,7 @@ export const ARCHIVED_ISSUE_FIELDS = [
 	"cycleId",
 	"parentId",
 	"estimate",
+	"outboundExcluded",
 	"archivedAt",
 ] as const satisfies readonly (keyof Issue)[];
 
@@ -250,6 +257,7 @@ export function toSyncedIssue(issue: Issue): SyncedIssue {
 		cycleId: issue.cycleId,
 		parentId: issue.parentId,
 		estimate: issue.estimate,
+		outboundExcluded: issue.outboundExcluded,
 		archivedAt,
 	};
 }

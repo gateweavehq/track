@@ -13,7 +13,7 @@ import { recordActivity } from "./activity";
 import * as schema from "./db/schema";
 import { ChangeSet, type WriteResult } from "./log";
 import { MutationRejected } from "./rejected";
-import { type Db, toCycle, toReplicaIssue } from "./state";
+import { type Db, isOutboundExcluded, toCycle, toReplicaIssue } from "./state";
 import { closedKeys } from "./statuses";
 import { queueDeliveries } from "./webhooks";
 
@@ -284,7 +284,7 @@ function moveIssues(
 			.returning()
 			.get();
 		if (!row) continue;
-		changes.put("issue", toReplicaIssue(row));
+		changes.put("issue", toReplicaIssue(row, isOutboundExcluded(db, row.id)));
 		changes.events.push({ type: "issue.updated", issue: row, previous: issue });
 		recordActivity(db, changes, issue, actorId, {
 			type: "cycle",

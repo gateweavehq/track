@@ -12,7 +12,7 @@ import { notifyOfRequest } from "./inbox";
 import { ChangeSet, type WriteResult } from "./log";
 import { recordRequester } from "./requesters";
 import { indexIssue } from "./search";
-import { type Db, toReplicaIssue } from "./state";
+import { type Db, isOutboundExcluded, toReplicaIssue } from "./state";
 import { defaultStatusKey, isClosedStatus } from "./statuses";
 import { isSealedSecret, sealedKeyId, type WebhookSealer } from "./webhook-secrets";
 import { queueDeliveries } from "./webhooks";
@@ -210,7 +210,7 @@ export function fileIntakeIssue(
 	}
 	if (request.requester) recordRequester(db, row.id, request.requester, now);
 	indexIssue(db, row.id);
-	changes.put("issue", toReplicaIssue(row));
+	changes.put("issue", toReplicaIssue(row, isOutboundExcluded(db, row.id)));
 	changes.events.push({ type: "issue.created", issue: row });
 
 	const wake = notifyOfRequest(db, changes, actor.id, row);

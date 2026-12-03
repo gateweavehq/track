@@ -70,11 +70,39 @@ export const toTeam = ({
 
 export const toStatus = (row: schema.StatusRow): WorkflowStatus => row;
 
-export const toIssue = ({ fieldStamps: _, deletedAt: __, ...issue }: schema.IssueRow): Issue =>
-	issue;
+export const toIssue = (
+	{ fieldStamps: _, deletedAt: __, ...issue }: schema.IssueRow,
+	outboundExcluded: boolean,
+): Issue => ({ ...issue, outboundExcluded });
 
-export function toReplicaIssue(row: schema.IssueRow): Issue {
-	const issue = toIssue(row);
+/**
+ * Whether the server's durable protection marker holds the issue: respondent feedback whose
+ * contents outbound copies must not carry. The marker table is the one authority; it is written
+ * with the issue at birth and never changed, so the answer cannot drift from the issue's birth.
+ */
+export function isOutboundExcluded(db: Db, issueId: string): boolean {
+	return (
+		db
+			.select({ issueId: schema.outboundExcludedIssues.issueId })
+			.from(schema.outboundExcludedIssues)
+			.where(eq(schema.outboundExcludedIssues.issueId, issueId))
+			.get() !== undefined
+	);
+}
+
+/** The ids of every protected issue in the workspace, for a read that converts many rows. */
+export function outboundExcludedIds(db: Db): Set<string> {
+	return new Set(
+		db
+			.select({ issueId: schema.outboundExcludedIssues.issueId })
+			.from(schema.outboundExcludedIssues)
+			.all()
+			.map((row) => row.issueId),
+	);
+}
+
+export function toReplicaIssue(row: schema.IssueRow, outboundExcluded = false): Issue {
+	const issue = toIssue(row, outboundExcluded);
 	const priority = row.fieldStamps.priority?.version;
 	const estimate = row.fieldStamps.estimate?.version;
 	const title = row.fieldStamps.title?.version;
@@ -194,6 +222,7 @@ function snapshotSections(
 	}
 
 	const whole = and(isNull(schema.issues.deletedAt), isNull(schema.issues.archivedAt));
+	const excluded = outboundExcludedIds(db);
 	return {
 		sources: read(schema.sources, db.select().from(schema.sources), toSource),
 		signals: read(schema.signals, db.select().from(schema.signals), toSignal),
@@ -202,7 +231,7 @@ function snapshotSections(
 		issues: read(
 			schema.issues,
 			db.select().from(schema.issues).where(isNull(schema.issues.deletedAt)),
-			(row) => toSyncedIssue(toReplicaIssue(row)),
+			(row) => toSyncedIssue(toReplicaIssue(row, excluded.has(row.id))),
 		),
 		labels: read(
 			schema.labels,
