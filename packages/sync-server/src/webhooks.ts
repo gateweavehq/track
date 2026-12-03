@@ -227,7 +227,7 @@ class Payloads {
 		else if ("comment" in event) issueRow = this.#issue(event.comment.issueId);
 		else if ("proposal" in event) issueRow = this.#issue(event.proposal.issueId);
 		else issueRow = this.#issue(event.relation.issueId);
-		if (!issueRow) return undefined;
+		if (!issueRow || this.#outboundExcluded(issueRow.id)) return undefined;
 		const issue = this.#webhookIssue(issueRow);
 		const change = {
 			workspace: { id: this.link.id, slug: this.link.slug },
@@ -241,7 +241,7 @@ class Payloads {
 		if ("relation" in event) {
 			// A deleted issue keeps its row, so a relation removed along with it still resolves.
 			const related = this.#issue(event.relation.relatedIssueId);
-			if (!related) return undefined;
+			if (!related || this.#outboundExcluded(related.id)) return undefined;
 			teamIds = [...new Set([issueRow.teamId, related.teamId])];
 			payload = {
 				type: event.type,
@@ -307,6 +307,16 @@ class Payloads {
 
 	#issue(id: string) {
 		return this.db.select().from(schema.issues).where(eq(schema.issues.id, id)).get();
+	}
+
+	#outboundExcluded(issueId: string): boolean {
+		return (
+			this.db
+				.select({ issueId: schema.outboundExcludedIssues.issueId })
+				.from(schema.outboundExcludedIssues)
+				.where(eq(schema.outboundExcludedIssues.issueId, issueId))
+				.get() !== undefined
+		);
 	}
 
 	#webhookIssue(row: schema.IssueRow): WebhookIssue {

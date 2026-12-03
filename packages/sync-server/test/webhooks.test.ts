@@ -9,7 +9,7 @@ import {
 	type WebhookInput,
 	type WebhookPayload,
 } from "@gateweave/track-protocol";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { Webhook as Verifier } from "standardwebhooks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1093,6 +1093,134 @@ describe("filters", () => {
 		expect(received.slice(2).map((request) => [request.url, payloadOf(request).type])).toEqual([
 			[moved, "webhook.test"],
 		]);
+	});
+});
+
+describe("outbound-excluded intake issues", () => {
+	it("never puts copied respondent text in outbound issue payloads, including either side of relations", async () => {
+		const received = receiver();
+		const workspace = await workspaceWithTeams();
+		await createIssue(workspace, owner, "ordinary-a");
+		await createIssue(workspace, owner, "ordinary-b", "team-ops");
+		await workspace.syncMember(triage);
+		await mutate(workspace, owner, {
+			name: "agent.update",
+			args: { id: triage.id, patch: { proposes: ["status"] } },
+		});
+		await mutate(workspace, owner, {
+			name: "team.update",
+			args: { id: "team-eng", patch: { intakeForm: true } },
+		});
+		await mutate(workspace, owner, {
+			name: "team.followIntake",
+			args: { teamId: "team-eng", following: true },
+		});
+		const keys = ok(await workspace.teamIntakeKeys(owner, "team-eng"));
+		if (!keys.formKey) throw new Error("No form key");
+		await createHook(workspace, {
+			events: [
+				"issue.created",
+				"issue.updated",
+				"issue.deleted",
+				"comment.created",
+				"comment.updated",
+				"comment.deleted",
+				"proposal.created",
+				"proposal.updated",
+				"proposal.accepted",
+				"proposal.dismissed",
+				"relation.created",
+				"relation.deleted",
+			],
+		});
+
+		expect(
+			await workspace.fileRequest({
+				via: "form",
+				key: keys.formKey,
+				title: "Ordinary request",
+				description: "ordinary intake text",
+				sortOrder: "a4",
+			}),
+		).toBe(true);
+		const ordinaryCount = (await deliveries(workspace)).length;
+		expect(ordinaryCount).toBe(1);
+
+		const copied = "copied respondent note with @owner and https://respondent.example/private";
+		expect(
+			await workspace.fileRequest({
+				via: "form",
+				key: keys.formKey,
+				title: "Private feedback",
+				description: copied,
+				sortOrder: "a5",
+				outboundExcluded: true,
+			}),
+		).toBe(true);
+		const snapshot = await workspace.snapshot(owner);
+		const privateIssue = snapshot.issues.find((issue) => issue.title === "Private feedback");
+		if (!privateIssue) throw new Error("Excluded request did not sync internally");
+		expect(privateIssue).toMatchObject({ intake: true, description: copied });
+		expect(snapshot.inbox.some((item) => item.issueId === privateIssue.id)).toBe(true);
+
+		const issueId = privateIssue.id;
+		const indexed = await runInDurableObject(workspace, (_, state) =>
+			drizzle(state.storage, { schema }).all<{ issueId: string }>(
+				sql`select issue_id as issueId from issue_search_docs where issue_id = ${issueId}`,
+			),
+		);
+		expect(indexed).toEqual([{ issueId }]);
+		await mutate(workspace, owner, {
+			name: "issue.update",
+			args: { id: issueId, baseVersion: 0, patch: { title: `Edited ${copied}` } },
+		});
+		await mutate(workspace, owner, {
+			name: "comment.create",
+			args: { id: "private-comment", issueId, body: copied },
+		});
+		await mutate(workspace, owner, {
+			name: "comment.update",
+			args: { id: "private-comment", body: `updated ${copied}` },
+		});
+		await mutate(workspace, owner, {
+			name: "comment.delete",
+			args: { id: "private-comment" },
+		});
+		const proposed = await workspace.mutate(triage, `client-${triage.id}`, crypto.randomUUID(), {
+			name: "issue.update",
+			args: { id: issueId, baseVersion: 0, patch: { status: "in_progress" } },
+		} as MutationInput);
+		if (!proposed.ok) throw new Error(`proposal refused: ${proposed.message}`);
+		const [proposal] = proposed.proposed;
+		if (!proposal) throw new Error("No proposal");
+		await mutate(workspace, owner, { name: "proposal.dismiss", args: { id: proposal.id } });
+		await mutate(workspace, owner, {
+			name: "relation.create",
+			args: { id: "rel-private-first", type: "related", issueId, relatedIssueId: "ordinary-a" },
+		});
+		await mutate(workspace, owner, { name: "relation.delete", args: { id: "rel-private-first" } });
+		await mutate(workspace, owner, {
+			name: "relation.create",
+			args: {
+				id: "rel-private-second",
+				type: "related",
+				issueId: "ordinary-b",
+				relatedIssueId: issueId,
+			},
+		});
+		await mutate(workspace, owner, { name: "relation.delete", args: { id: "rel-private-second" } });
+		await mutate(workspace, owner, { name: "issue.accept", args: { id: issueId, status: "todo" } });
+		await mutate(workspace, owner, { name: "issue.delete", args: { id: issueId } });
+
+		expect(await deliveries(workspace)).toHaveLength(ordinaryCount);
+		await deliver(workspace);
+		expect(received).toHaveLength(1);
+		expect(payloadOf(received[0])).toMatchObject({
+			type: "issue.created",
+			data: { issue: { title: "Ordinary request" } },
+		});
+		expect(JSON.stringify(received)).not.toContain("copied respondent note");
+		expect(JSON.stringify(received)).not.toContain("respondent.example");
 	});
 });
 

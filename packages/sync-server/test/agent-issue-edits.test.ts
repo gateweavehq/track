@@ -886,6 +886,7 @@ it("migrates a workspace with existing issues and mutation ids", async () => {
 		db.run(sql`drop index teams_intake_email_key_hash_idx`);
 		db.run(sql`alter table teams drop column intake_form_key_hash`);
 		db.run(sql`alter table teams drop column intake_email_key_hash`);
+		db.run(sql`drop table outbound_excluded_issues`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${migration.when}`);
 		await migrate(db, migrations);
 	});
@@ -1134,6 +1135,7 @@ it("does not offer undo for a mixed patch or retrofit legacy activity with a mat
 		db.run(sql`drop index teams_intake_email_key_hash_idx`);
 		db.run(sql`alter table teams drop column intake_form_key_hash`);
 		db.run(sql`alter table teams drop column intake_email_key_hash`);
+		db.run(sql`drop table outbound_excluded_issues`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${migration.when}`);
 		await migrate(db, migrations);
 	});

@@ -646,6 +646,14 @@ export type WebhookRow = typeof webhooks.$inferSelect;
 export type WebhookDeliveryRow = typeof webhookDeliveries.$inferSelect;
 export type AuditEventRow = typeof auditEvents.$inferSelect;
 
+/**
+ * Issues whose respondent-supplied content must never leave through outbound webhooks. The row
+ * has no cascade: deleting the issue must not widen what later payloads disclose.
+ */
+export const outboundExcludedIssues = sqliteTable("outbound_excluded_issues", {
+	issueId: text("issue_id").primaryKey(),
+});
+
 export const sources = sqliteTable("sources", {
 	id: text("id").primaryKey(),
 	name: text("name").notNull(),

@@ -73,6 +73,8 @@ export const intakeRequest = z.object({
 		.default(null),
 	/** For email, which mail it is, so one delivered again files nothing more. */
 	deliveryId: emailDeliveryId.nullable().default(null),
+	/** Server-side intake channels set this for respondent feedback that outbound webhooks must not copy. */
+	outboundExcluded: z.boolean().optional(),
 });
 export type IntakeRequest = z.infer<typeof intakeRequest>;
 
@@ -184,6 +186,9 @@ export function fileRequest(
 		deletedAt: null,
 	};
 	db.insert(schema.issues).values(row).run();
+	if (request.outboundExcluded) {
+		db.insert(schema.outboundExcludedIssues).values({ issueId: row.id }).run();
+	}
 	if (request.requester) recordRequester(db, row.id, request.requester, now);
 	indexIssue(db, row.id);
 	changes.put("issue", toReplicaIssue(row));
