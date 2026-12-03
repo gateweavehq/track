@@ -412,14 +412,14 @@ export class WorkspaceDO extends DurableObject {
 						const transact = <T>(fn: () => T): T => ctx.storage.transactionSync(fn);
 						await maintainWebhookSecrets(this.#db, sealer, transact);
 						await maintainGitHubSecrets(this.#db, sealer, transact);
-						await maintainReplyKeys(this.#db, sealer, transact);
+						await this.#replyKeyBackfill(sealer, transact);
 					} catch (error) {
 						if (!(error instanceof SecretsKeyError)) throw error;
 						console.error("webhook secrets: sealing key invalid; webhook operations unavailable", {
 							setting: error.setting,
 						});
 						// The digests need no key, so they backfill even while sealing is unavailable.
-						await maintainReplyKeys(this.#db, null, (fn) => ctx.storage.transactionSync(fn));
+						await this.#replyKeyBackfill(null, (fn) => ctx.storage.transactionSync(fn));
 					}
 				}
 				if ((await ctx.storage.getAlarm()) === null) {
@@ -1699,9 +1699,11 @@ export class WorkspaceDO extends DurableObject {
 		}
 		// The key backfill resumes a batch at a time, so a workspace with a long history catches
 		// up without spending its cold start on it. Its rows reply through the fallback meanwhile.
-		const backfillRemaining = await maintainReplyKeys(this.#db, await this.#sealerOrNull(), (fn) =>
-			this.ctx.storage.transactionSync(fn),
-		);
+		const backfillRemaining = this.ctx.id.name
+			? await this.#replyKeyBackfill(await this.#sealerOrNull(), (fn) =>
+					this.ctx.storage.transactionSync(fn),
+				)
+			: false;
 		// Cycles were just moved on, reminders sent, automations run and scheduled issues made, so one
 		// that is still due is a clock disagreement, or more than a batch: look again in a minute.
 		const soon = (at: number | null) =>
@@ -1713,7 +1715,7 @@ export class WorkspaceDO extends DurableObject {
 				? Math.max(deliveryAt, Date.now() + 60_000)
 				: (deliveryAt ?? Number.POSITIVE_INFINITY);
 		const next =
-			more || backfillRemaining > 0
+			more || backfillRemaining
 				? Date.now()
 				: Math.min(
 						nextCaptureExpiry ?? Number.POSITIVE_INFINITY,
@@ -1806,6 +1808,21 @@ export class WorkspaceDO extends DurableObject {
 	async #storedWebhookSecret(secret: string): Promise<string> {
 		const sealer = await this.#webhookSealer();
 		return sealer ? sealer.seal(secret) : secret;
+	}
+
+	/**
+	 * One page of the reply-key backfill against the durable cursor, which survives restarts so a
+	 * pass never re-reads the rows it already paged past. Answers whether another page may remain.
+	 */
+	async #replyKeyBackfill(
+		sealer: WebhookSealer | null,
+		transact: <T>(fn: () => T) => T,
+	): Promise<boolean> {
+		const key = "replyKeyBackfillCursor";
+		const cursor = ((await this.ctx.storage.get<number>(key)) ?? 0) as number;
+		const page = await maintainReplyKeys(this.#db, sealer, transact, cursor);
+		if (page.cursor !== cursor) await this.ctx.storage.put(key, page.cursor);
+		return page.more;
 	}
 
 	/**

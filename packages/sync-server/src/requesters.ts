@@ -1,5 +1,5 @@
 import { INTAKE_EMAIL_ACTOR_ID, userText, type WebhookActor } from "@gateweave/track-protocol";
-import { and, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as schema from "./db/schema";
 import { emailDeliveryId } from "./email-deliveries";
@@ -237,51 +237,53 @@ export interface ReplyResolution {
 export async function findReplyRequest(
 	db: Db,
 	key: string,
-	sealer: WebhookSealer | null = null,
+	sealer: WebhookSealer | null,
 ): Promise<ReplyResolution | null> {
 	if (!REPLY_KEY.test(key)) return null;
 	const digest = await replyKeyDigest(key);
-	// The index reads one row however many the workspace holds. Rows the wake pass has not
-	// backfilled yet fall back to a scan of just those rows, a set it drains — and only when
-	// the index found nothing, so a hit never enumerates them.
-	const indexed = db
+	// Two indexed probes, never a scan: the digest of a backfilled row, then the exact key a
+	// legacy plaintext row still stores — `reply_key`'s unique index answers both in one read
+	// however many the workspace holds. A sealed row still waiting for its digest is the
+	// backfill's repair work, not a reason to enumerate rows on a request.
+	const candidates = db
 		.select()
 		.from(schema.requesters)
 		.where(eq(schema.requesters.replyKeyHash, digest))
 		.all();
-	const candidates = indexed.length
-		? indexed
-		: db
+	if (!candidates.length) {
+		candidates.push(
+			...db
 				.select()
 				.from(schema.requesters)
-				.where(and(isNull(schema.requesters.replyKeyHash), isNotNull(schema.requesters.replyKey)))
-				.all();
+				.where(and(eq(schema.requesters.replyKey, key), isNull(schema.requesters.replyKeyHash)))
+				.all(),
+		);
+	}
 	let requester: typeof schema.requesters.$inferSelect | null = null;
+	let plaintext: string | null = null;
 	for (const row of candidates) {
 		const stored = row.replyKey;
 		if (stored === null) continue;
-		// A sealed envelope is recognized before any other reading of it: it never passes for a
-		// plaintext key, and with no usable sealer the row does not match at all.
 		if (isSealedSecret(stored)) {
+			// A stored envelope is never a key, whatever the deployment: without a sealer that
+			// opens it the row simply misses, so ciphertext cannot pass for a plaintext key.
 			if (!sealer) continue;
 			try {
-				if ((await sealer.open(stored)) !== key) continue;
-			} catch {
-				continue;
-			}
-		} else if (stored !== key) {
-			continue;
+				const opened = await sealer.open(stored);
+				if (opened === key) {
+					requester = row;
+					plaintext = opened;
+					break;
+				}
+			} catch {}
+		} else if (stored === key) {
+			requester = row;
+			plaintext = stored;
+			break;
 		}
-		requester = row;
-		break;
 	}
-	if (!requester || requester.replyKey === null) return null;
-	const issue = db
-		.select({ id: schema.issues.id })
-		.from(schema.issues)
-		.where(and(eq(schema.issues.id, requester.issueId), isNull(schema.issues.deletedAt)))
-		.get();
-	return issue ? { id: issue.id, email: requester.email, storedKey: requester.replyKey } : null;
+	if (!requester || plaintext === null || requester.replyKey === null) return null;
+	return { id: requester.issueId, email: requester.email, storedKey: requester.replyKey };
 }
 
 /**
@@ -359,28 +361,45 @@ export function fileReply(
  * no key opens are left alone: their replies fail closed, and the notice sweep leaves them
  * waiting rather than mailing an address nothing can file to.
  */
+/**
+ * One page of the key backfill, paged by rowid from `cursor`. Paging is what bounds a cold
+ * start: each run reads at most `limit` rows and the cursor — a durable progress marker the
+ * caller persists — carries the work across alarms. A row nothing opens is skipped where it
+ * stands and retried on the next pass, never sooner, so a run of unreadable rows cannot
+ * consume every batch nor keep the alarm immediate. Rows still waiting reply through the
+ * indexed legacy lookup meanwhile, so no reply is dropped while an old workspace catches up.
+ * Answers the cursor for the next run and whether a further page may remain.
+ */
 export async function maintainReplyKeys(
 	db: Db,
 	sealer: WebhookSealer | null,
 	transact: <T>(fn: () => T) => T = (fn) => fn(),
+	cursor = 0,
 	limit = 100,
-): Promise<number> {
-	// The scan itself is cheap and synchronous; what a cold start cannot afford is opening
-	// every key the workspace ever made. So each run opens at most `limit` rows, and the rest
-	// wait for the next alarm — they resolve through the fallback scan meanwhile, so no reply
-	// is dropped while an old workspace catches up.
+): Promise<{ cursor: number; more: boolean }> {
 	const rows = db
 		.select({
 			issueId: schema.requesters.issueId,
 			replyKey: schema.requesters.replyKey,
 			replyKeyHash: schema.requesters.replyKeyHash,
+			rowid: sql<number>`rowid`,
 		})
 		.from(schema.requesters)
-		.where(isNotNull(schema.requesters.replyKey))
+		.where(and(isNotNull(schema.requesters.replyKey), sql`rowid > ${cursor}`))
+		.orderBy(sql`rowid`)
+		.limit(limit)
 		.all();
-	const updates: { issueId: string; replyKey: string; replyKeyHash: string }[] = [];
-	let work = 0;
-	let remaining = 0;
+	if (!rows.length) {
+		// The pass is complete; start the next one from the beginning when it comes.
+		return { cursor: 0, more: false };
+	}
+	const updates: {
+		issueId: string;
+		replyKey: string;
+		replyKeyHash: string;
+		oldKey: string;
+		oldHash: string | null;
+	}[] = [];
 	for (const row of rows) {
 		if (row.replyKey === null) continue;
 		// A row already stored as this deployment keeps it needs no opening: sealed under the
@@ -391,18 +410,13 @@ export async function maintainReplyKeys(
 				? isSealedSecret(row.replyKey) && sealedKeyId(row.replyKey) === sealer.currentId
 				: !isSealedSecret(row.replyKey));
 		if (upToDate) continue;
-		if (work >= limit) {
-			remaining++;
-			continue;
-		}
-		work++;
 		let plaintext: string;
 		if (isSealedSecret(row.replyKey)) {
 			if (!sealer) continue;
 			try {
 				plaintext = await sealer.open(row.replyKey);
 			} catch {
-				// A bad row must not keep the workspace asleep; its replies fail closed on their own.
+				// A bad row must not keep the workspace asleep; the next pass retries it.
 				continue;
 			}
 		} else {
@@ -415,17 +429,39 @@ export async function maintainReplyKeys(
 			if (reseal) stored = await sealer.seal(plaintext);
 		}
 		if (stored === row.replyKey && row.replyKeyHash === digest) continue;
-		updates.push({ issueId: row.issueId, replyKey: stored, replyKeyHash: digest });
+		updates.push({
+			issueId: row.issueId,
+			replyKey: stored,
+			replyKeyHash: digest,
+			oldKey: row.replyKey,
+			oldHash: row.replyKeyHash,
+		});
 	}
 	transact(() => {
 		for (const row of updates) {
+			// The reads above span awaits, so a notice may have replaced the key meanwhile: write
+			// only over exactly the row that was read, and leave a replaced one to the next pass.
 			db.update(schema.requesters)
 				.set({ replyKey: row.replyKey, replyKeyHash: row.replyKeyHash })
-				.where(eq(schema.requesters.issueId, row.issueId))
+				.where(
+					and(
+						eq(schema.requesters.issueId, row.issueId),
+						eq(schema.requesters.replyKey, row.oldKey),
+						row.oldHash === null
+							? isNull(schema.requesters.replyKeyHash)
+							: eq(schema.requesters.replyKeyHash, row.oldHash),
+					),
+				)
 				.run();
 		}
 	});
-	return remaining;
+	const last = rows[rows.length - 1]?.rowid ?? cursor;
+	if (rows.length < limit) {
+		// A short page is the end of the table: the pass is complete, and the next one starts
+		// over — which is also when the rows this pass could not read get their bounded retry.
+		return { cursor: 0, more: false };
+	}
+	return { cursor: last, more: true };
 }
 
 function newReplyKey(): string {
