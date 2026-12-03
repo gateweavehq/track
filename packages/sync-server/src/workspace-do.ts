@@ -1822,33 +1822,38 @@ export class WorkspaceDO extends DurableObject {
 	}
 
 	/**
-	 * One page of the reply-key backfill against the durable cursor, which survives restarts so a
-	 * pass never re-reads the rows it already paged past. Answers whether another page may remain.
-	 * A finished pass is persisted against the seal context it ran under — the id of the current
-	 * key, or none where the deployment does not seal — so an ordinary alarm does not start the
-	 * whole immediate chain again for a workspace whose keys are all current. Rotation changes
-	 * the context, restored storage carries no marker, and anything a pass could not read gets
-	 * its next chance after a deliberate day, never in a loop.
+	 * One page of the reply-key backfill against the durable progress state, which survives
+	 * restarts so a pass never re-reads the rows it already paged past. The state is one record
+	 * — the seal context, the cursor and the completion time — because a configuration change
+	 * halfway through a large pass must restart it from zero rather than resume behind the old
+	 * context's cursor and mark early rows done unprocessed. Rotation answers a different
+	 * context; restored storage carries no state; a finished pass stays finished for a day,
+	 * which is when anything unreadable gets its next chance. Answers whether another page may
+	 * remain.
 	 */
 	async #replyKeyBackfill(
 		sealer: WebhookSealer | null,
 		transact: <T>(fn: () => T) => T,
 	): Promise<boolean> {
-		const cursorKey = "replyKeyBackfillCursor";
-		const doneKey = "replyKeyBackfillDone";
+		const key = "replyKeyBackfill";
 		const context = sealer?.currentId ?? "plaintext";
-		const done = (await this.ctx.storage.get<{ context: string; at: number }>(doneKey)) as
-			| { context: string; at: number }
-			| undefined;
-		if (done && done.context === context && Date.now() - done.at < 24 * 60 * 60 * 1000) {
+		const state = (await this.ctx.storage.get<{
+			context: string;
+			cursor: number;
+			doneAt: number | null;
+		}>(key)) as { context: string; cursor: number; doneAt: number | null } | undefined;
+		const sameContext = state?.context === context;
+		if (sameContext && state?.doneAt && Date.now() - state.doneAt < 24 * 60 * 60 * 1000) {
 			return false;
 		}
-		const cursor = ((await this.ctx.storage.get<number>(cursorKey)) ?? 0) as number;
+		const cursor = sameContext ? (state?.cursor ?? 0) : 0;
 		const page = await maintainReplyKeys(this.#db, sealer, transact, cursor);
-		if (page.cursor !== cursor) await this.ctx.storage.put(cursorKey, page.cursor);
 		if (!page.more && page.cursor === 0) {
-			await this.ctx.storage.put(doneKey, { context, at: Date.now() });
+			await this.ctx.storage.put(key, { context, cursor: 0, doneAt: Date.now() });
 			return false;
+		}
+		if (page.cursor !== cursor || !sameContext) {
+			await this.ctx.storage.put(key, { context, cursor: page.cursor, doneAt: null });
 		}
 		return page.more;
 	}

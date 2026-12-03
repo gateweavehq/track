@@ -575,8 +575,7 @@ describe("sealing reply keys", () => {
 				.set({ replyKeyHash: null })
 				.where(eq(schema.requesters.issueId, request.id))
 				.run();
-			state.storage.delete("replyKeyBackfillCursor");
-			state.storage.delete("replyKeyBackfillDone");
+			state.storage.delete("replyKeyBackfill");
 		});
 		for (const bad of [undefined, "not base64 at all!!!"]) {
 			clearSecretKeys();
@@ -589,8 +588,8 @@ describe("sealing reply keys", () => {
 					.set({ replyKeyHash: null })
 					.where(eq(schema.requesters.issueId, request.id))
 					.run();
-				state.storage.delete("replyKeyBackfillCursor");
-				state.storage.delete("replyKeyBackfillDone");
+				state.storage.delete("replyKeyBackfill");
+				state.storage.delete("replyKeyBackfill");
 			});
 			// The legitimate key, with no sealer that opens it: storage fails closed.
 			expect(await broken.replyTarget(key)).toBeNull();
@@ -632,7 +631,7 @@ describe("sealing reply keys", () => {
 				.set({ replyKeyHash: null })
 				.where(eq(schema.requesters.issueId, ids[41] ?? ""))
 				.run();
-			state.storage.delete("replyKeyBackfillDone");
+			state.storage.delete("replyKeyBackfill");
 		});
 		expect(await workspace.replyTarget(known)).toBeNull();
 		await runAlarm(workspace);
@@ -768,7 +767,7 @@ describe("the reply key digest migration", () => {
 			storage.sql.exec("ALTER TABLE requesters ADD reply_key_hash text");
 			storage.sql.exec("CREATE INDEX requesters_reply_key_hash_idx ON requesters (reply_key_hash)");
 			// A workspace from before the backfill carries no completed-pass marker either.
-			state.storage.delete("replyKeyBackfillDone");
+			state.storage.delete("replyKeyBackfill");
 		});
 		const after = await storedRequester(workspace, request.id);
 		expect(after?.replyKey).toBe(key);
@@ -865,8 +864,7 @@ describe("the bounded backfill", () => {
 				.update(schema.requesters)
 				.set({ replyKeyHash: null })
 				.run();
-			state.storage.delete("replyKeyBackfillCursor");
-			state.storage.delete("replyKeyBackfillDone");
+			state.storage.delete("replyKeyBackfill");
 		});
 		// One batch of five: the rest wait, and still resolve through the fallback.
 		const first = await runInDurableObject(workspace, async (_, state) => {
@@ -945,13 +943,13 @@ it("persists the page cursor in object storage and consumes it after a restart",
 		}
 	});
 	await runInDurableObject(workspace, async (_, state) => {
-		await state.storage.delete("replyKeyBackfillDone");
+		await state.storage.delete("replyKeyBackfill");
 	});
 	// The restart runs the real constructor: one page of one hundred, the durable cursor
 	// persisted behind it, and the continuation pulled to now rather than hours away.
 	const restarted = await restartWorkspace(workspace);
 	const afterWake = await runInDurableObject(restarted, async (_, state) => ({
-		cursor: await state.storage.get("replyKeyBackfillCursor"),
+		cursor: (await state.storage.get("replyKeyBackfill"))?.cursor,
 		alarm: await state.storage.getAlarm(),
 		hashed: drizzle(state.storage, { schema })
 			.select()
@@ -959,7 +957,7 @@ it("persists the page cursor in object storage and consumes it after a restart",
 			.all()
 			.filter((row) => row.replyKeyHash !== null).length,
 	}));
-	expect(afterWake.cursor).not.toBe(0);
+	expect(afterWake.cursor).toBeGreaterThan(0);
 	expect(afterWake.hashed).toBeGreaterThan(0);
 	expect(afterWake.hashed).toBeLessThan(120);
 	expect(afterWake.alarm).not.toBeNull();
@@ -996,7 +994,7 @@ it("pulls a far-future alarm forward for the continuation", async () => {
 		}
 	});
 	await runInDurableObject(workspace, async (_, state) => {
-		await state.storage.delete("replyKeyBackfillDone");
+		await state.storage.delete("replyKeyBackfill");
 	});
 	// A far-future alarm, as something unrelated could have set: the first page's more
 	// pulls it forward rather than leaving the rest of the pass hours behind it.
@@ -1009,39 +1007,103 @@ it("pulls a far-future alarm forward for the continuation", async () => {
 	expect((pulled as number) - Date.now()).toBeLessThan(60_000);
 });
 
-it("does not restart the backfill chain on an ordinary alarm after a completed pass", async () => {
-	const { workspace, as, file, sent } = await setup();
-	const request = await file("Small history", "sam@customer.test");
-	await as(owner, { name: "issue.accept", args: { id: request.id } });
-	await runAlarm(workspace);
-	expect(sent).toHaveLength(1);
-	// One row is far under a batch, so the pass completes within it and persists so.
-	const marker = await runInDurableObject(workspace, (_, state) =>
-		state.storage.get("replyKeyBackfillDone"),
-	);
-	expect(marker).toMatchObject({ at: expect.any(Number) });
-	// An unrelated later alarm leaves the pass finished: nothing immediate is scheduled, and
-	// no new crypto work starts for rows already current.
-	const digest = vi.spyOn(crypto.subtle, "digest");
-	const before = Date.now();
-	await runAlarm(workspace);
-	const alarm = await runInDurableObject(workspace, (_, state) => state.storage.getAlarm());
-	expect((alarm as number) - before).toBeGreaterThan(60_000);
-	expect(digest).not.toHaveBeenCalled();
-	vi.restoreAllMocks();
-	// A seal-context change is what starts a pass again: the marker no longer answers for it.
-	webhookSecretSettings.SECRETS_KEY = KEY_A;
-	const rotated = await restartWorkspace(workspace);
-	const reSealed = await runInDurableObject(
-		rotated,
+it("does not restart the backfill chain on an ordinary alarm after a completed large pass", async () => {
+	const { workspace } = await setup();
+	// More rows than one batch, so the pass really spans alarms before it completes.
+	await runInDurableObject(workspace, (_, state) => {
+		const db = drizzle(state.storage, { schema });
+		for (let n = 0; n < 120; n++) {
+			db.insert(schema.requesters)
+				.values({
+					issueId: `chain-${n}`,
+					workspaceId: "ws-1",
+					email: `c${n}@customer.test`,
+					replyKey: `k${n.toString(36).padStart(25, "abcdefghijklmnopqrstuv")}`.slice(0, 26),
+					replyKeyHash: null,
+					createdAt: 1,
+				})
+				.run();
+		}
+	});
+	await runInDurableObject(workspace, async (_, state) => {
+		await state.storage.delete("replyKeyBackfill");
+	});
+	const restarted = await restartWorkspace(workspace);
+	// Drain the pass across its immediate continuations until the marker says finished.
+	for (let round = 0; round < 12; round++) {
+		const state = await runInDurableObject(restarted, (_, st) =>
+			st.storage.get("replyKeyBackfill"),
+		);
+		if (state?.doneAt) break;
+		await runAlarm(restarted);
+	}
+	const done = await runInDurableObject(restarted, (_, st) => st.storage.get("replyKeyBackfill"));
+	expect(done).toMatchObject({ doneAt: expect.any(Number) });
+	const hashed = await runInDurableObject(
+		restarted,
 		(_, state) =>
 			drizzle(state.storage, { schema })
 				.select()
 				.from(schema.requesters)
 				.all()
-				.filter((row) => row.replyKey?.startsWith("v1.")).length,
+				.filter((row) => row.replyKeyHash !== null).length,
 	);
-	expect(reSealed).toBe(1);
+	expect(hashed).toBe(120);
+	// Control: without the completed-pass gate this alarm would re-scan and re-digest rows.
+	// The spy proves no crypto starts, and the alarm stays on the slow cadence.
+	const digest = vi.spyOn(crypto.subtle, "digest");
+	const before = Date.now();
+	await runAlarm(restarted);
+	const alarm = await runInDurableObject(restarted, (_, state) => state.storage.getAlarm());
+	expect((alarm as number) - before).toBeGreaterThan(60_000);
+	expect(digest).not.toHaveBeenCalled();
+	vi.restoreAllMocks();
+});
+
+it("restarts a pass from zero when the seal context changes in flight", async () => {
+	const { workspace } = await setup();
+	await runInDurableObject(workspace, (_, state) => {
+		const db = drizzle(state.storage, { schema });
+		for (let n = 0; n < 250; n++) {
+			db.insert(schema.requesters)
+				.values({
+					issueId: `inflight-${n}`,
+					workspaceId: "ws-1",
+					email: `f${n}@customer.test`,
+					replyKey: `m${n.toString(36).padStart(25, "abcdefghijklmnopqrstuv")}`.slice(0, 26),
+					replyKeyHash: null,
+					createdAt: 1,
+				})
+				.run();
+		}
+	});
+	await runInDurableObject(workspace, async (_, state) => {
+		await state.storage.delete("replyKeyBackfill");
+	});
+	// The first page of a plaintext pass runs, then the operator turns sealing on mid-pass:
+	// rows before the cursor were hashed as plaintext, rows behind it untouched.
+	const first = await restartWorkspace(workspace);
+	const midState = await runInDurableObject(first, (_, st) => st.storage.get("replyKeyBackfill"));
+	expect(midState).toMatchObject({ context: "plaintext", doneAt: null });
+	expect(midState?.cursor).toBeGreaterThan(0);
+	webhookSecretSettings.SECRETS_KEY = KEY_A;
+	// A configuration change arrives with a new deployment, so the object is reconstructed:
+	// the pass must restart from zero under the new context rather than resume behind the
+	// plaintext cursor.
+	const rotated = await restartWorkspace(first);
+	for (let round = 0; round < 12; round++) {
+		const state = await runInDurableObject(rotated, (_, st) => st.storage.get("replyKeyBackfill"));
+		if (state?.doneAt && state.context !== "plaintext") break;
+		await runAlarm(rotated);
+	}
+	const rows = await runInDurableObject(rotated, (_, state) =>
+		drizzle(state.storage, { schema }).select().from(schema.requesters).all(),
+	);
+	expect(rows.every((row) => row.replyKeyHash !== null)).toBe(true);
+	expect(rows.every((row) => row.replyKey?.startsWith("v1."))).toBe(true);
+	const final = await runInDurableObject(rotated, (_, st) => st.storage.get("replyKeyBackfill"));
+	expect(final?.context).not.toBe("plaintext");
+	expect(final?.doneAt).not.toBeNull();
 });
 
 describe("the paged backfill", () => {
