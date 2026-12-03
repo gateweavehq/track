@@ -82,6 +82,8 @@ import {
 	githubDelivery,
 	githubInstallation,
 	listGitHubConnections,
+	maintainGitHubSecrets,
+	newSecret as newGitHubSecret,
 	rotateGitHubSecret,
 	verifyGitHubDelivery,
 } from "./github";
@@ -166,10 +168,15 @@ import { nextReminderAt, remindDue } from "./reminders";
 import {
 	fileReply,
 	findReplyRequest,
+	findReplyTarget,
 	hasRequesterNotices,
+	maintainReplyKeys,
+	prepareReplyKey,
+	type PreparedReplyKey,
 	type RequesterNotice,
+	readRequesterNotices,
 	requesterReply,
-	takeRequesterNotices,
+	writeRequesterNotices,
 } from "./requesters";
 import { previewRule as evaluateRulePreview } from "./rules";
 import {
@@ -360,6 +367,7 @@ export class WorkspaceDO extends DurableObject {
 	readonly #env: Cloudflare.Env;
 	#sealer: Promise<WebhookSealer | null> | null = null;
 	#webhookSealerErrorLogged = false;
+	#replyKeyErrorLogged = false;
 	#activeSnapshotCaptures = new Map<
 		symbol,
 		{ memberId: string; capture: ReturnType<typeof readSnapshotResponse> }
@@ -400,9 +408,11 @@ export class WorkspaceDO extends DurableObject {
 				// refuse it through #webhookSealer; do not break every other use of the object here.
 				if (ctx.id.name) {
 					try {
-						await maintainWebhookSecrets(this.#db, await this.#webhookSealer(), (fn) =>
-							ctx.storage.transactionSync(fn),
-						);
+						const sealer = await this.#webhookSealer();
+						const transact = <T>(fn: () => T): T => ctx.storage.transactionSync(fn);
+						await maintainWebhookSecrets(this.#db, sealer, transact);
+						await maintainGitHubSecrets(this.#db, sealer, transact);
+						await maintainReplyKeys(this.#db, sealer, transact);
 					} catch (error) {
 						if (!(error instanceof SecretsKeyError)) throw error;
 						console.error("webhook secrets: sealing key invalid; webhook operations unavailable", {
@@ -972,14 +982,26 @@ export class WorkspaceDO extends DurableObject {
 	}
 
 	/** Adds a connection. Its secret is in the result, and never again. */
-	createGitHubConnection(
+	async createGitHubConnection(
 		member: MemberProfile,
-	): WebhookResult<{ connection: GitHubConnection; secret: string }> {
+	): Promise<WebhookResult<{ connection: GitHubConnection; secret: string }>> {
+		// Rights before the key's health, so a stranger is refused before learning the key is bad.
+		const refusal = this.#adminRefusal(member, "GitHub connections");
+		if (refusal) return refusal;
+		const secret = newGitHubSecret();
+		let storedSecret: string;
+		try {
+			storedSecret = await this.#storedWebhookSecret(secret);
+		} catch (error) {
+			if (!(error instanceof SecretsKeyError)) throw error;
+			return { ok: false, reason: "invalid", message: `${error.setting} is invalid` };
+		}
+		// Rights may change while the secret seals, so check them again beside the transaction.
 		return this.#manage(
 			member,
 			() => {
 				const now = Date.now();
-				const created = createGitHubConnection(this.#db, member.id, now);
+				const created = createGitHubConnection(this.#db, member.id, now, secret, storedSecret);
 				const row = findGitHubRow(this.#db, created.connection.id);
 				if (row) this.#audit(member, "github.connected", githubTarget(row), now, { app: false });
 				return created;
@@ -1016,11 +1038,23 @@ export class WorkspaceDO extends DurableObject {
 		);
 	}
 
-	rotateGitHubSecret(member: MemberProfile, id: string): WebhookResult<string> {
+	async rotateGitHubSecret(member: MemberProfile, id: string): Promise<WebhookResult<string>> {
+		// Rights before the key's health, so a stranger is refused before learning the key is bad.
+		const refusal = this.#adminRefusal(member, "GitHub connections");
+		if (refusal) return refusal;
+		const secret = newGitHubSecret();
+		let storedSecret: string;
+		try {
+			storedSecret = await this.#storedWebhookSecret(secret);
+		} catch (error) {
+			if (!(error instanceof SecretsKeyError)) throw error;
+			return { ok: false, reason: "invalid", message: `${error.setting} is invalid` };
+		}
+		// Rights may change while the secret seals, so check them again beside the transaction.
 		return this.#manage(
 			member,
 			() => {
-				const secret = rotateGitHubSecret(this.#db, shortId.parse(id));
+				rotateGitHubSecret(this.#db, shortId.parse(id), storedSecret);
 				const row = findGitHubRow(this.#db, shortId.parse(id));
 				if (row) this.#audit(member, "github.secretRotated", githubTarget(row), Date.now());
 				return secret;
@@ -1258,7 +1292,12 @@ export class WorkspaceDO extends DurableObject {
 		const parsed = githubDelivery.safeParse(input);
 		if (!parsed.success) return { status: 400 };
 		const delivery = parsed.data;
-		const verified = await verifyGitHubDelivery(this.#db, delivery, this.githubAppSecret());
+		const verified = await verifyGitHubDelivery(
+			this.#db,
+			delivery,
+			this.githubAppSecret(),
+			await this.#sealerOrNull(),
+		);
 		if (verified === null) return { status: 404 };
 		if (!verified) return { status: 401 };
 		this.#write(() => applyGitHubDelivery(this.#db, delivery, Date.now()));
@@ -1316,9 +1355,11 @@ export class WorkspaceDO extends DurableObject {
 	 * email gateway asks with the key alone before it reads the message, so mail to a made-up
 	 * address costs no parsing, and compares the sender once it has. Writes nothing.
 	 */
-	replyTarget(key: string): { email: string } | null {
+	async replyTarget(key: string): Promise<{ email: string } | null> {
 		const parsed = z.string().max(64).safeParse(key);
-		const request = parsed.success ? findReplyRequest(this.#db, parsed.data) : null;
+		const request = parsed.success
+			? await findReplyRequest(this.#db, parsed.data, await this.#sealerOrNull())
+			: null;
 		return request && { email: request.email };
 	}
 
@@ -1327,19 +1368,28 @@ export class WorkspaceDO extends DurableObject {
 	 * key no request has, another sender, a deleted request, or a reply that is invalid. A mail
 	 * filed already is taken again and files nothing.
 	 */
-	fileReply(input: unknown): boolean {
+	async fileReply(input: unknown): Promise<boolean> {
 		const parsed = requesterReply.safeParse(input);
 		if (!parsed.success) return false;
 		const reply = parsed.data;
 		const { deliveryId } = reply;
 		if (deliveryId && wasDelivered(this.#db, deliveryId)) return true;
+		// The key resolves beside the transaction: opening seals is asynchronous, and the write
+		// itself only needs the request it admits to. Rights cannot change meanwhile — the key is
+		// the only admission here, and it is checked again by nothing inside.
+		const target = await findReplyTarget(
+			this.#db,
+			{ key: reply.key, from: reply.from },
+			await this.#sealerOrNull(),
+		);
+		if (!target) return false;
 		let filed = false;
 		this.#write(() => {
 			const now = Date.now();
-			const outcome = fileReply(this.#db, reply, now);
-			filed = outcome !== null;
-			if (outcome && deliveryId) recordDelivery(this.#db, deliveryId, outcome.version, now);
-			return outcome ?? { version: currentVersion(this.#db), ops: [] };
+			const outcome = fileReply(this.#db, reply, target, now);
+			filed = true;
+			if (deliveryId) recordDelivery(this.#db, deliveryId, outcome.version, now);
+			return outcome;
 		});
 		return filed;
 	}
@@ -1593,7 +1643,22 @@ export class WorkspaceDO extends DurableObject {
 			),
 		);
 		if (hasRequesterNotices(this.#db)) {
-			const notices = this.ctx.storage.transactionSync(() => takeRequesterNotices(this.#db));
+			const rows = this.ctx.storage.transactionSync(() => readRequesterNotices(this.#db));
+			const sealer = await this.#sealerOrNull();
+			const keys = new Map<string, PreparedReplyKey>();
+			for (const { requester } of rows) {
+				const key = await prepareReplyKey(requester.replyKey, sealer);
+				if (key) keys.set(requester.issueId, key);
+				else if (!this.#replyKeyErrorLogged) {
+					this.#replyKeyErrorLogged = true;
+					console.error(
+						"secrets: a reply key no key of this deployment opens; its decision waits unsent",
+					);
+				}
+			}
+			const notices = this.ctx.storage.transactionSync(() =>
+				writeRequesterNotices(this.#db, rows, keys),
+			);
 			await Promise.all(
 				notices.map((notice) =>
 					this.sendRequesterNotice(notice).catch((error) => {
@@ -1705,6 +1770,26 @@ export class WorkspaceDO extends DurableObject {
 	async #storedWebhookSecret(secret: string): Promise<string> {
 		const sealer = await this.#webhookSealer();
 		return sealer ? sealer.seal(secret) : secret;
+	}
+
+	/**
+	 * The sealer for read paths that must not fail with the key: an invalid key answers null,
+	 * so sealed rows simply never open and their operations fail closed, as they do when no key
+	 * of the deployment opens them.
+	 */
+	async #sealerOrNull(): Promise<WebhookSealer | null> {
+		try {
+			return await this.#webhookSealer();
+		} catch (error) {
+			if (!(error instanceof SecretsKeyError)) throw error;
+			if (!this.#webhookSealerErrorLogged) {
+				this.#webhookSealerErrorLogged = true;
+				console.error("secrets: sealing key invalid; sealed rows fail closed", {
+					setting: error.setting,
+				});
+			}
+			return null;
+		}
 	}
 
 	/** Runs an admin's change to the workspace's settings in a transaction. Anyone else is refused. */

@@ -7,6 +7,7 @@ import { notifyOfReply } from "./inbox";
 import { ChangeSet, type WriteResult } from "./log";
 import { indexComment } from "./search";
 import { type Db, toComment } from "./state";
+import { isSealedSecret, sealedKeyId, type WebhookSealer } from "./webhook-secrets";
 import { queueDeliveries } from "./webhooks";
 
 const EMAIL_ACTOR: WebhookActor = { id: INTAKE_EMAIL_ACTOR_ID, name: "Email", type: "system" };
@@ -74,13 +75,20 @@ export function hasRequesterNotices(db: Db): boolean {
 	);
 }
 
+/** A decision waiting to be emailed, as it stands when the sweep first reads it. */
+export interface RequesterNoticeRow {
+	requester: typeof schema.requesters.$inferSelect;
+	title: string;
+	team: string;
+}
+
 /**
- * Takes the decisions waiting to be emailed: each is told once. The email goes after the
- * transaction, so a failure loses it rather than sending it twice, as inbox digests do. The
- * requester stays, with the key of the address their reply goes to, until the request is deleted.
+ * Reads the decisions waiting to be emailed. Sealing is asynchronous, so the sweep reads in one
+ * transaction, prepares the keys beside it and writes in another: `writeRequesterNotices` takes
+ * only rows whose decision has not changed since, and a changed one is swept again next time.
  */
-export function takeRequesterNotices(db: Db): RequesterNotice[] {
-	const rows = db
+export function readRequesterNotices(db: Db): RequesterNoticeRow[] {
+	return db
 		.select({
 			requester: schema.requesters,
 			title: schema.issues.title,
@@ -91,13 +99,69 @@ export function takeRequesterNotices(db: Db): RequesterNotice[] {
 		.innerJoin(schema.teams, eq(schema.teams.id, schema.issues.teamId))
 		.where(isNotNull(schema.requesters.notice))
 		.all();
+}
+
+/** The key a notice's reply address carries, with what the requester's row stores for it. */
+export interface PreparedReplyKey {
+	plaintext: string;
+	stored: string;
+}
+
+/**
+ * Prepares the reply key of one notice outside the write transaction: the row's key opened, or a
+ * new one, sealed for storage where the deployment seals. Null when the row's key is sealed and
+ * no key of this deployment opens it — the notice waits rather than going out with an address
+ * whose replies nothing can file.
+ */
+export async function prepareReplyKey(
+	stored: string | null,
+	sealer: WebhookSealer | null,
+): Promise<PreparedReplyKey | null> {
+	let plaintext: string;
+	if (stored !== null && sealer && isSealedSecret(stored)) {
+		try {
+			plaintext = await sealer.open(stored);
+		} catch {
+			return null;
+		}
+		if (sealedKeyId(stored) === sealer.currentId) return { plaintext, stored };
+	} else if (stored !== null) {
+		plaintext = stored;
+	} else {
+		plaintext = newReplyKey();
+	}
+	return { plaintext, stored: sealer ? await sealer.seal(plaintext) : plaintext };
+}
+
+/**
+ * Writes the sweep of the decisions read before, each with its prepared key: every notice goes
+ * once. The email goes after the transaction, so a failure loses it rather than sending it
+ * twice, as inbox digests do. A row whose decision changed since the read is left for the next
+ * sweep. The requester stays, with the key of the address their reply goes to, until the
+ * request is deleted.
+ */
+export function writeRequesterNotices(
+	db: Db,
+	rows: RequesterNoticeRow[],
+	keys: Map<string, PreparedReplyKey>,
+): RequesterNotice[] {
 	const notices: RequesterNotice[] = [];
 	for (const { requester, title, team } of rows) {
-		const replyKey = requester.replyKey ?? newReplyKey();
-		db.update(schema.requesters)
-			.set({ notice: null, reply: null, replyKey })
-			.where(eq(schema.requesters.issueId, requester.issueId))
-			.run();
+		const key = keys.get(requester.issueId);
+		const notice = requester.notice;
+		if (!key || notice === null) continue;
+		const updated = db
+			.update(schema.requesters)
+			.set({ notice: null, reply: null, replyKey: key.stored })
+			.where(
+				and(
+					eq(schema.requesters.issueId, requester.issueId),
+					eq(schema.requesters.notice, notice),
+				),
+			)
+			.returning({ issueId: schema.requesters.issueId })
+			.get();
+		if (!updated) continue;
 		notices.push({
 			workspaceId: requester.workspaceId,
 			email: requester.email,
@@ -105,7 +169,7 @@ export function takeRequesterNotices(db: Db): RequesterNotice[] {
 			reply: requester.reply,
 			request: { title },
 			team,
-			replyKey,
+			replyKey: key.plaintext,
 		});
 	}
 	return notices;
@@ -132,14 +196,38 @@ export interface ReplyAddress {
 /**
  * The request a reply to `key` would be filed on, with the address its decision went to, the only
  * one whose replies it takes. Null for a key no request has, or a deleted request. Reads only.
+ * Where the deployment seals, stored keys no longer compare in SQL, so each row's key opens in
+ * memory — one no key of this deployment opens simply never matches, which fails the reply
+ * closed without exposing what is stored.
  */
-export function findReplyRequest(db: Db, key: string): { id: string; email: string } | null {
+export async function findReplyRequest(
+	db: Db,
+	key: string,
+	sealer: WebhookSealer | null = null,
+): Promise<{ id: string; email: string } | null> {
 	if (!REPLY_KEY.test(key)) return null;
-	const requester = db
+	const rows = db
 		.select()
 		.from(schema.requesters)
-		.where(eq(schema.requesters.replyKey, key))
-		.get();
+		.where(isNotNull(schema.requesters.replyKey))
+		.all();
+	let requester: typeof schema.requesters.$inferSelect | null = null;
+	for (const row of rows) {
+		const stored = row.replyKey;
+		if (stored === null) continue;
+		let plaintext: string | null = stored;
+		if (sealer && isSealedSecret(stored)) {
+			try {
+				plaintext = await sealer.open(stored);
+			} catch {
+				continue;
+			}
+		}
+		if (plaintext === key) {
+			requester = row;
+			break;
+		}
+	}
 	if (!requester) return null;
 	const issue = db
 		.select({ id: schema.issues.id })
@@ -153,8 +241,12 @@ export function findReplyRequest(db: Db, key: string): { id: string; email: stri
  * The request a reply to `key` from `from` would be filed on, or null for a key no request has,
  * another sender, or a deleted request. Reads only.
  */
-export function findReplyTarget(db: Db, { key, from }: ReplyAddress): { id: string } | null {
-	const request = findReplyRequest(db, key);
+export async function findReplyTarget(
+	db: Db,
+	{ key, from }: ReplyAddress,
+	sealer: WebhookSealer | null = null,
+): Promise<{ id: string } | null> {
+	const request = await findReplyRequest(db, key, sealer);
 	if (!request || request.email !== from.trim().toLowerCase()) return null;
 	return { id: request.id };
 }
@@ -169,10 +261,9 @@ export function findReplyTarget(db: Db, { key, from }: ReplyAddress): { id: stri
 export function fileReply(
 	db: Db,
 	reply: RequesterReply,
+	issue: { id: string },
 	now: number,
-): (WriteResult & { commentId: string }) | null {
-	const issue = findReplyTarget(db, reply);
-	if (!issue) return null;
+): WriteResult & { commentId: string } {
 
 	const changes = new ChangeSet(db, EMAIL_ACTOR.id, now);
 	const row: schema.CommentRow = {
@@ -192,6 +283,47 @@ export function fileReply(
 	const result = changes.result();
 	const queued = queueDeliveries(db, EMAIL_ACTOR, changes.events, result.version, now);
 	return { ...result, queued, wake, commentId: row.id };
+}
+
+/**
+ * Seals plaintext reply keys and reseals ones under the previous key when the object wakes, as
+ * webhook secrets are. Rows no key opens are left alone: their replies fail closed, and the
+ * notice sweep leaves them waiting rather than mailing an address nothing can file to.
+ */
+export async function maintainReplyKeys(
+	db: Db,
+	sealer: WebhookSealer | null,
+	transact: <T>(fn: () => T) => T = (fn) => fn(),
+): Promise<void> {
+	if (!sealer) return;
+	const rows = db
+		.select({ issueId: schema.requesters.issueId, replyKey: schema.requesters.replyKey })
+		.from(schema.requesters)
+		.where(isNotNull(schema.requesters.replyKey))
+		.all();
+	const sealed: { issueId: string; replyKey: string }[] = [];
+	for (const row of rows) {
+		if (row.replyKey === null) continue;
+		try {
+			const plaintext = isSealedSecret(row.replyKey)
+				? await sealer.open(row.replyKey)
+				: row.replyKey;
+			if (isSealedSecret(row.replyKey) && sealedKeyId(row.replyKey) === sealer.currentId) {
+				continue;
+			}
+			sealed.push({ issueId: row.issueId, replyKey: await sealer.seal(plaintext) });
+		} catch {
+			// A bad row must not keep the workspace asleep; its replies fail closed on their own.
+		}
+	}
+	transact(() => {
+		for (const row of sealed) {
+			db.update(schema.requesters)
+				.set({ replyKey: row.replyKey })
+				.where(eq(schema.requesters.issueId, row.issueId))
+				.run();
+		}
+	});
 }
 
 function newReplyKey(): string {
