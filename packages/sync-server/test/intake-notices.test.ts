@@ -918,36 +918,81 @@ it("answers null for the key of a deleted request", async () => {
 });
 
 it("persists the page cursor in object storage and consumes it after a restart", async () => {
-	const { workspace, as, file, sent } = await setup();
-	for (let n = 0; n < 4; n++) {
-		const issue = await file(`Paged ${n}`, `p${n}@customer.test`);
-		await as(owner, { name: "issue.accept", args: { id: issue.id } });
-	}
-	await runAlarm(workspace);
-	expect(sent).toHaveLength(4);
+	const { workspace } = await setup();
+	// 120 keyed rows with their backfill unwound, as a workspace from before the migration
+	// carries them — more than one batch, so the first page cannot finish the pass.
 	await runInDurableObject(workspace, (_, state) => {
-		drizzle(state.storage, { schema }).update(schema.requesters).set({ replyKeyHash: null }).run();
-		state.storage.delete("replyKeyBackfillCursor");
+		const db = drizzle(state.storage, { schema });
+		for (let n = 0; n < 120; n++) {
+			db.insert(schema.requesters)
+				.values({
+					issueId: `paged-${n}`,
+					workspaceId: "ws-1",
+					email: `p${n}@customer.test`,
+					replyKey: `k${n.toString(36).padStart(25, "abcdefghijklmnopqrstuv")}`.slice(0, 26),
+					replyKeyHash: null,
+					createdAt: 1,
+				})
+				.run();
+		}
 	});
-	// One row per page: the durable cursor advances exactly one page per run.
-	const page = async (stub: typeof workspace, cursor: number) =>
-		runInDurableObject(stub, async (_, state) => {
-			const db = drizzle(state.storage, { schema });
-			const { maintainReplyKeys } = await import("../src/requesters");
-			return maintainReplyKeys(db, null, (fn) => fn(), cursor, 1);
-		});
-	const first = await page(workspace, 0);
-	expect(first.more).toBe(true);
-	// The durable key round-trips in object storage — what the restart carries is storage
-	// itself, so a persisted cursor is the same one the next wake reads.
-	const storedCursor = await runInDurableObject(workspace, async (_, state) => {
-		await state.storage.put("replyKeyBackfillCursor", first.cursor);
-		return state.storage.get("replyKeyBackfillCursor");
+	// The restart runs the real constructor: one page of one hundred, the durable cursor
+	// persisted behind it, and the continuation pulled to now rather than hours away.
+	const restarted = await restartWorkspace(workspace);
+	const afterWake = await runInDurableObject(restarted, async (_, state) => ({
+		cursor: await state.storage.get("replyKeyBackfillCursor"),
+		alarm: await state.storage.getAlarm(),
+		hashed: drizzle(state.storage, { schema })
+			.select()
+			.from(schema.requesters)
+			.all()
+			.filter((row) => row.replyKeyHash !== null).length,
+	}));
+	expect(afterWake.cursor).not.toBe(0);
+	expect(afterWake.hashed).toBeGreaterThan(0);
+	expect(afterWake.hashed).toBeLessThan(120);
+	expect(afterWake.alarm).not.toBeNull();
+	expect((afterWake.alarm as number) - Date.now()).toBeLessThan(60_000);
+	// The persisted cursor is what the next alarm consumes: rows behind it, not before it.
+	await runAlarm(restarted);
+	const drained = await runInDurableObject(
+		restarted,
+		(_, state) =>
+			drizzle(state.storage, { schema })
+				.select()
+				.from(schema.requesters)
+				.all()
+				.filter((row) => row.replyKeyHash !== null).length,
+	);
+	expect(drained).toBeGreaterThan(afterWake.hashed);
+});
+
+it("pulls a far-future alarm forward for the continuation", async () => {
+	const { workspace } = await setup();
+	await runInDurableObject(workspace, (_, state) => {
+		const db = drizzle(state.storage, { schema });
+		for (let n = 0; n < 110; n++) {
+			db.insert(schema.requesters)
+				.values({
+					issueId: `alarm-${n}`,
+					workspaceId: "ws-1",
+					email: `a${n}@customer.test`,
+					replyKey: `q${n.toString(36).padStart(25, "abcdefghijklmnopqrstuv")}`.slice(0, 26),
+					replyKeyHash: null,
+					createdAt: 1,
+				})
+				.run();
+		}
 	});
-	expect(storedCursor).toBe(first.cursor);
-	// And the continuation consumes it: rows behind the cursor, not the page before it.
-	const second = await page(workspace, storedCursor as number);
-	expect(second.cursor).toBeGreaterThan(first.cursor);
+	// A far-future alarm, as something unrelated could have set: the first page's more
+	// pulls it forward rather than leaving the rest of the pass hours behind it.
+	await runInDurableObject(workspace, async (_, state) => {
+		await state.storage.setAlarm(Date.now() + 3_600_000);
+	});
+	const restarted = await restartWorkspace(workspace);
+	const pulled = await runInDurableObject(restarted, (_, state) => state.storage.getAlarm());
+	expect(pulled).not.toBeNull();
+	expect((pulled as number) - Date.now()).toBeLessThan(60_000);
 });
 
 describe("the paged backfill", () => {

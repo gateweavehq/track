@@ -407,7 +407,8 @@ export class WorkspaceDO extends DurableObject {
 				// An object reached only by an id has no name to scope seals to. Webhook operations
 				// refuse it through #webhookSealer; do not break every other use of the object here.
 				// When the first page of the backfill says more, the continuation is prompt — but
-				// never at the cost of an alarm something else already set earlier.
+				// never at the cost of an alarm already due. One clock reading times it all.
+				const now = Date.now();
 				let backfillMore = false;
 				if (ctx.id.name) {
 					try {
@@ -427,8 +428,13 @@ export class WorkspaceDO extends DurableObject {
 						);
 					}
 				}
-				if ((await ctx.storage.getAlarm()) === null) {
-					await ctx.storage.setAlarm(Date.now() + (backfillMore ? 0 : COMPACTION_INTERVAL_MS));
+				const alarmAt = await ctx.storage.getAlarm();
+				if (backfillMore) {
+					// The first page says more: continue promptly — but never delay an alarm
+					// already due, and never leave the rest behind a far-future one.
+					if (alarmAt === null || alarmAt > now) await ctx.storage.setAlarm(now);
+				} else if (alarmAt === null) {
+					await ctx.storage.setAlarm(now + COMPACTION_INTERVAL_MS);
 				}
 			}
 		});
