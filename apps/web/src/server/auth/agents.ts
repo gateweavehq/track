@@ -103,7 +103,7 @@ export async function findAgentByKey(db: Database, key: string): Promise<AgentKe
 		.get();
 	if (!row) return { status: "invalid" };
 	const now = Date.now();
-	if (row.expiresAt && row.expiresAt.getTime() <= now) return { status: "expired" };
+	if (agentKeyExpired(row.expiresAt, now)) return { status: "expired" };
 	if (!row.lastUsedAt || now - row.lastUsedAt.getTime() > LAST_USED_PRECISION_MS) {
 		await db
 			.update(agentKey)
@@ -136,7 +136,7 @@ export async function hasAgentKey(
 			),
 		)
 		.get();
-	return row !== undefined && (!row.expiresAt || row.expiresAt.getTime() > Date.now());
+	return row !== undefined && !agentKeyExpired(row.expiresAt);
 }
 
 /**
@@ -213,11 +213,26 @@ export interface AgentInfo {
 
 const agentName = z.string().trim().min(1).max(80);
 const id = z.string().min(1).max(64);
-const keyExpiry = z
+/** The largest millisecond value a JavaScript Date represents. */
+export const MAX_AGENT_KEY_EXPIRY = 8_640_000_000_000_000;
+
+/** A key expiry the database can faithfully represent later: finite, integral, future, in range. */
+export const agentKeyExpiry = z
 	.number()
 	.int()
 	.positive()
+	.refine(
+		(value) => Number.isFinite(value) && value <= MAX_AGENT_KEY_EXPIRY,
+		"The expiry must be a representable date",
+	)
 	.refine((value) => value > Date.now(), "The expiry must be in the future");
+
+/** Whether a stored expiry refuses the key now. An invalid non-null one fails closed. */
+export function agentKeyExpired(expiresAt: Date | null, now = Date.now()): boolean {
+	if (expiresAt === null) return false;
+	const time = expiresAt.getTime();
+	return !Number.isFinite(time) || time <= now;
+}
 
 export interface AgentMembersOptions {
 	db: Database;
@@ -376,7 +391,11 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 				"/agents/create",
 				{
 					method: "POST",
-					body: z.object({ organizationId: id, name: agentName, expiresAt: keyExpiry.optional() }),
+					body: z.object({
+						organizationId: id,
+						name: agentName,
+						expiresAt: agentKeyExpiry.optional(),
+					}),
 					use: [sessionMiddleware],
 				},
 				async (ctx) => {
@@ -476,7 +495,7 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 				"/agents/create-key",
 				{
 					method: "POST",
-					body: z.object({ agentId: id, expiresAt: keyExpiry.optional() }),
+					body: z.object({ agentId: id, expiresAt: agentKeyExpiry.optional() }),
 					use: [sessionMiddleware],
 				},
 				async (ctx) => {

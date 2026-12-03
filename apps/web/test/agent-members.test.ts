@@ -712,6 +712,15 @@ describe("agent members, in the Workers runtime", () => {
 		const expired = await mcpResponse(second.secret);
 		expect(expired.status).toBe(401);
 		expect(await expired.text()).toContain("Agent key expired");
+
+		// A stored value outside the representable Date range is expired too, never live.
+		await track.db
+			.prepare("UPDATE agent_key SET expires_at = ? WHERE id = ?")
+			.bind(Number.MAX_SAFE_INTEGER, second.key.id)
+			.run();
+		const invalid = await mcpResponse(second.secret);
+		expect(invalid.status).toBe(401);
+		expect(await invalid.text()).toContain("Agent key expired");
 	});
 
 	it("keeps an agent to the workspace its key was made for", async () => {
