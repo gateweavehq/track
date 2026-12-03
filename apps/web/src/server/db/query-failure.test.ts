@@ -14,10 +14,17 @@ import { READ_ATTEMPTS } from "./retry-reads";
 // read, token included, and a page showed the one for its own read.
 
 let real: D1Database;
+let database: (binding: string) => Promise<D1Database>;
 let dispose: () => Promise<void>;
 
 beforeAll(async () => {
-	({ d1: real, dispose } = await migratedD1("query-failure-test"));
+	({
+		d1: real,
+		database,
+		dispose,
+	} = await migratedD1("query-failure-test", {
+		extraDatabases: ["EMPTY"],
+	}));
 });
 
 afterAll(async () => {
@@ -419,26 +426,21 @@ describe("a Drizzle that is not as expected", () => {
 // reading the failure's causes for SQLite's words.
 describe("a database that has not been migrated yet", () => {
 	it("is still what the oauth-provider takes a missing table for", async () => {
-		const { d1, dispose: disposeEmpty } = await migratedD1("query-failure-empty", {
-			migrate: false,
+		// EMPTY is another database in the same local runtime, so this does not start a second
+		// Miniflare; only `DB` has the migrations.
+		const auth = createAuth({
+			db: createDb(await database("EMPTY")),
+			secret: "a-test-secret-that-is-long-enough-for-better-auth",
+			baseURL: "https://track.test",
+			mcpResource: "https://track.test/mcp",
 		});
-		try {
-			const auth = createAuth({
-				db: createDb(d1),
-				secret: "a-test-secret-that-is-long-enough-for-better-auth",
-				baseURL: "https://track.test",
-				mcpResource: "https://track.test/mcp",
-			});
-			await auth.$context;
+		await auth.$context;
 
-			// It did ask, and the table was not there.
-			expect(failures().map(({ kind }) => kind)).toContain(
-				"D1_ERROR, SQLITE_ERROR, no such table: oauth_resource",
-			);
-			expect(logged()).not.toContain("could not seed");
-		} finally {
-			await disposeEmpty();
-		}
+		// It did ask, and the table was not there.
+		expect(failures().map(({ kind }) => kind)).toContain(
+			"D1_ERROR, SQLITE_ERROR, no such table: oauth_resource",
+		);
+		expect(logged()).not.toContain("could not seed");
 	});
 });
 

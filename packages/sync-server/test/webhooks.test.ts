@@ -1743,6 +1743,72 @@ describe("sealing signing secrets", () => {
 		);
 	});
 
+	it("refuses empty key settings as invalid, never as absent", async () => {
+		await expect(webhookSealer({ SECRETS_KEY: "" }, "w-one")).rejects.toThrow("at least 32 bytes");
+		await expect(
+			webhookSealer({ SECRETS_KEY: KEY_A, SECRETS_KEY_PREVIOUS: "" }, "w-one"),
+		).rejects.toThrow("at least 32 bytes");
+
+		for (const [setting, settings] of [
+			["SECRETS_KEY", { SECRETS_KEY: "" }],
+			["SECRETS_KEY_PREVIOUS", { SECRETS_KEY: KEY_A, SECRETS_KEY_PREVIOUS: "" }],
+		] as const) {
+			clearSecretKeys();
+			Object.assign(webhookSecretSettings, settings);
+			const workspace = freshWorkspace();
+			expect(
+				await workspace.createWebhook(owner, link, {
+					url: HOOK_URL,
+					events: ["issue.created"],
+					teamId: null,
+					agentId: null,
+				}),
+			).toMatchObject({ ok: false, reason: "invalid", message: `${setting} is invalid` });
+		}
+	});
+
+	it("refuses a previous key without a current one as an incomplete rotation", async () => {
+		await expect(webhookSealer({ SECRETS_KEY_PREVIOUS: KEY_A }, "w-one")).rejects.toThrow(
+			"SECRETS_KEY is unset",
+		);
+
+		webhookSecretSettings.SECRETS_KEY_PREVIOUS = KEY_A;
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		const workspace = freshWorkspace();
+		expect(workspace.snapshot(owner)).toBeTruthy();
+		expect(
+			await workspace.createWebhook(owner, link, {
+				url: HOOK_URL,
+				events: ["issue.created"],
+				teamId: null,
+				agentId: null,
+			}),
+		).toMatchObject({
+			ok: false,
+			reason: "invalid",
+			message: "SECRETS_KEY_PREVIOUS is invalid",
+		});
+		expect(errors).toHaveBeenCalledWith(
+			"webhook secrets: sealing key invalid; webhook operations unavailable",
+			{ setting: "SECRETS_KEY_PREVIOUS" },
+		);
+		vi.restoreAllMocks();
+	});
+
+	it("keeps sealing optional only while both settings are absent", async () => {
+		expect(await webhookSealer({}, "w-one")).toBeNull();
+		const workspace = freshWorkspace();
+		const created = ok(
+			await workspace.createWebhook(owner, link, {
+				url: HOOK_URL,
+				events: ["issue.created"],
+				teamId: null,
+				agentId: null,
+			}),
+		);
+		expect(await storedSecret(workspace, created.webhook.id)).toBe(created.secret);
+	});
+
 	it("keeps reads and writes available with an invalid sealing key", async () => {
 		for (const [setting, settings] of [
 			["SECRETS_KEY", { SECRETS_KEY: "YQ==" }],
