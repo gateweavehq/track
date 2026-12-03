@@ -64,7 +64,7 @@ async function setup({ link = true } = {}) {
 
 	const digests: InboxDigest[] = [];
 	const pushes: PushNotice[] = [];
-	await runInDurableObject(workspace, (instance: WorkspaceDO) => {
+	await runInDurableObject(workspace, async (instance: WorkspaceDO) => {
 		const hook = instance as unknown as {
 			sendInboxDigest(digest: InboxDigest): Promise<void>;
 			sendPush(notice: PushNotice): Promise<void>;
@@ -462,13 +462,13 @@ describe("inbox push", () => {
 
 		// Read in the same moment, before the alarm can run, the news is dealt with.
 		await workspace.updateNotificationSettings(alice, { comment: "email" });
-		await runInDurableObject(workspace, (instance: WorkspaceDO) => {
-			const write = (member: MemberProfile, id: string, mutation: MutationInput) => {
-				const result = instance.mutate(member, `client-${member.id}`, id, mutation);
+		await runInDurableObject(workspace, async (instance: WorkspaceDO) => {
+			const write = async (member: MemberProfile, id: string, mutation: MutationInput) => {
+				const result = await instance.mutate(member, `client-${member.id}`, id, mutation);
 				if (!result.ok) throw new Error(result.message);
 			};
-			write(bob, "m-push-1", comment("comment-2"));
-			write(alice, "m-push-2", {
+			await write(bob, "m-push-1", comment("comment-2"));
+			await write(alice, "m-push-2", {
 				name: "inbox.update",
 				args: { items: [{ issueId: ISSUE_ID, seen: Date.now() + 1000 }], patch: { read: true } },
 			});

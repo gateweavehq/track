@@ -101,12 +101,26 @@ export interface Actor {
  * Applies a client mutation. Must run inside a storage transaction so a rejection rolls back
  * every write. Re-applying a mutation id returns the original version without writing again.
  */
+/**
+ * Key material prepared for a mutation outside its transaction, since sealing and digests are
+ * asynchronous. Only the server's own preparation fills this; a client's mutation never carries
+ * it, and tests that apply a mutation directly get plaintext keys without digests, which the
+ * backfill then covers exactly as it covers legacy rows.
+ */
+export interface MutationPreparation {
+	intakeKeys?: {
+		form?: { plaintext: string; stored: string; digest: string };
+		email?: { plaintext: string; stored: string; digest: string };
+	};
+}
+
 export function applyMutation(
 	db: Db,
 	actor: Actor,
 	mutationId: string,
 	mutation: Mutation,
 	now: number,
+	preparation?: MutationPreparation,
 ): WriteResult {
 	if (
 		(mutation.name === "activity.undo" || mutation.name === "activity.undoBatch") &&
@@ -136,7 +150,7 @@ export function applyMutation(
 			createTeam(db, changes, actor, mutation.args);
 			break;
 		case "team.update":
-			updateTeam(db, changes, actor, mutation.args);
+			updateTeam(db, changes, actor, mutation.args, preparation);
 			break;
 		case "status.create":
 			requireAdmin(actor, "Only workspace admins can manage statuses");
@@ -388,6 +402,8 @@ function createTeam(db: Db, changes: ChangeSet, actor: Actor, args: MutationArgs
 		closeAfterMonths: null,
 		intakeFormKey: null,
 		intakeEmailKey: null,
+		intakeFormKeyHash: null,
+		intakeEmailKeyHash: null,
 		intakeFollowers: [],
 		issueCounter: 0,
 		createdAt: changes.now,
@@ -398,7 +414,13 @@ function createTeam(db: Db, changes: ChangeSet, actor: Actor, args: MutationArgs
 	seedStatuses(db, changes, row.id);
 }
 
-function updateTeam(db: Db, changes: ChangeSet, actor: Actor, args: MutationArgs<"team.update">) {
+function updateTeam(
+	db: Db,
+	changes: ChangeSet,
+	actor: Actor,
+	args: MutationArgs<"team.update">,
+	preparation?: MutationPreparation,
+) {
 	requireAdmin(actor, "Only workspace admins can manage teams");
 	const team = findTeam(db, args.id);
 	if (!team) throw new MutationRejected("not_found", "Team not found");
@@ -406,10 +428,25 @@ function updateTeam(db: Db, changes: ChangeSet, actor: Actor, args: MutationArgs
 
 	const { cycles: schedule, intakeForm, intakeEmail, ...patch } = args.patch;
 	const settings = schedule && { weeks: schedule.weeks, timeZone: schedule.timeZone };
-	// Turned on, the form gets a new link, which retires any it had before.
-	const form = intakeForm === undefined ? {} : { intakeFormKey: intakeForm ? newFormKey() : null };
+	// Turned on, the form gets a new link, which retires any it had before. Where the server's
+	// preparation sealed and digested one, the row stores that; the unprepared fallback stores
+	// plaintext without a digest, which the backfill covers exactly as a legacy row.
+	const formKey =
+		intakeForm === true
+			? (preparation?.intakeKeys?.form ?? { stored: newFormKey(), digest: null })
+			: null;
+	const emailKey =
+		intakeEmail === true
+			? (preparation?.intakeKeys?.email ?? { stored: newEmailKey(), digest: null })
+			: null;
+	const form =
+		intakeForm === undefined
+			? {}
+			: { intakeFormKey: formKey?.stored ?? null, intakeFormKeyHash: formKey?.digest ?? null };
 	const email =
-		intakeEmail === undefined ? {} : { intakeEmailKey: intakeEmail ? newEmailKey() : null };
+		intakeEmail === undefined
+			? {}
+			: { intakeEmailKey: emailKey?.stored ?? null, intakeEmailKeyHash: emailKey?.digest ?? null };
 	// Whoever opens a way in hears of what comes through it, until they choose not to. A new link
 	// opens nothing, so it leaves alone someone who stopped following.
 	const opened =
@@ -441,7 +478,7 @@ function updateTeam(db: Db, changes: ChangeSet, actor: Actor, args: MutationArgs
 }
 
 /** The secret in a request form's link: 128 random bits, as 32 hex digits. */
-function newFormKey(): string {
+export function newFormKey(): string {
 	return crypto.randomUUID().replaceAll("-", "");
 }
 
@@ -449,7 +486,7 @@ function newFormKey(): string {
  * The secret in an intake email address: 80 random bits as 16 lowercase base32 letters and
  * digits, which survive mail systems that change the case of addresses.
  */
-function newEmailKey(): string {
+export function newEmailKey(): string {
 	const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
 	const bytes = crypto.getRandomValues(new Uint8Array(16));
 	return Array.from(bytes, (byte) => alphabet[byte % 32]).join("");

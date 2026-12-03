@@ -189,6 +189,10 @@ describe("following a team's intake", () => {
 			db.run(sql`alter table webhooks drop column secret_start`);
 			db.run(sql`drop index requesters_reply_key_hash_idx`);
 			db.run(sql`alter table requesters drop column reply_key_hash`);
+			db.run(sql`drop index teams_intake_form_key_hash_idx`);
+			db.run(sql`drop index teams_intake_email_key_hash_idx`);
+			db.run(sql`alter table teams drop column intake_form_key_hash`);
+			db.run(sql`alter table teams drop column intake_email_key_hash`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${followed.when}`);
 			await migrate(db, migrations);
 		});

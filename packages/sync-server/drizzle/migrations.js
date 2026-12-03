@@ -46,6 +46,7 @@ import m0044 from "./0044_agent_issue_edits.sql";
 import m0045 from "./0045_activity_undo.sql";
 import m0046 from "./0046_webhook-secret-start.sql";
 import m0047 from "./0047_watery_sentinel.sql";
+import m0048 from "./0048_ambitious_jack_power.sql";
 import journal from "./meta/_journal.json";
 
 export default {
@@ -99,5 +100,6 @@ export default {
 		m0045,
 		m0046,
 		m0047,
+		m0048,
 	},
 };

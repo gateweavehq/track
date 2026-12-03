@@ -409,6 +409,8 @@ describe("workspaceToJson", () => {
 			// A row persisted before the keys left the protocol could still carry them.
 			intakeFormKey: "f".repeat(32),
 			intakeEmailKey: "e".repeat(16),
+			intakeFormKeyHash: "h".repeat(64),
+			intakeEmailKeyHash: "i".repeat(64),
 		} as typeof eng;
 		const shared = source(issues, { teams: [legacy, ops] });
 		const text = workspaceToJson(shared);
@@ -419,6 +421,8 @@ describe("workspaceToJson", () => {
 			"intakeEmail",
 			"intakeFormKey",
 			"intakeEmailKey",
+			"intakeFormKeyHash",
+			"intakeEmailKeyHash",
 			"intakeFollowers",
 		]) {
 			expect(JSON.parse(text).teams[0]).not.toHaveProperty(property);

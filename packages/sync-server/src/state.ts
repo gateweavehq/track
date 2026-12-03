@@ -59,6 +59,8 @@ export const toTeam = ({
 	issueCounter: _,
 	intakeFormKey,
 	intakeEmailKey,
+	intakeFormKeyHash: _formHash,
+	intakeEmailKeyHash: _emailHash,
 	...team
 }: schema.TeamRow): Team => ({
 	...team,

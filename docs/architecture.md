@@ -1611,7 +1611,13 @@ bits the Durable Object makes each time the form is turned on, so turning it off
 a new link, retires the old one. The key never replicates: a replica carries only whether the
 form is on (`Team.intakeForm`), and an admin reads the key itself from the object when they open
 the sharing dialog (`POST /api/intake/keys`, which checks the admin role in D1 and again in the
-object, and answers `no-store`). A replica persisted before the keys left the protocol can hold
+object, and answers `no-store`). At rest the key is sealed like the reply keys', under the
+workspace object's name: a request looks its team up by the SHA-256 of the key it presents
+(`intake_form_key_hash`, indexed), so the envelope never opens on a request's path — only the
+admin's read and the wake's resealing open one. A deployment without `SECRETS_KEY` stores it in
+the clear with the same digest, and the wake's paged backfill seals what a workspace carried
+before, or what a key it replaced still closes, each write conditional on the row it scanned so
+a pause cannot undo a team's own change. A replica persisted before the keys left the protocol can hold
 the values it downloaded until its owner reconnects — the version bump discards it then — or
 until the link is deliberately replaced by turning the form off and on again. The gateway (`apps/web/src/server/intake-form.ts`) runs before
 TanStack Start and serves the form as a small page of its own:
@@ -1639,7 +1645,8 @@ TanStack Start and serves the form as a small page of its own:
 An admin can also give a team an intake email address (`team.update` with `intakeEmail`):
 `<workspace id>.<key>@<INTAKE_EMAIL_DOMAIN>`, where the key is 80 random bits as 16 lowercase
 base32 characters, new each time the address is turned on. Like the form's key, it never
-replicates; an admin reads it through the same `no-store` read. The address
+replicates; an admin reads it through the same `no-store` read. It is sealed and digested at
+rest exactly as the form's key is (`intake_email_key_hash`). The address
 is lowercase, since mail systems may change its case, and the gateway finds the workspace by its
 id ignoring case. Teams usually forward their support address to it. Cloudflare Email Routing
 sends every address at the domain to the Worker's `email` handler, from one catch-all rule

@@ -208,9 +208,9 @@ describe("team automations", () => {
 		const ids = Array.from({ length: AUTOMATION_BATCH + 5 }, (_, i) => `issue-${i}`);
 		// Filed inside the object, through the same `mutate` as `issue`: one round trip each was
 		// most of this test's time, and enough on a loaded machine to pass five seconds.
-		await runInDurableObject(workspace, (instance) => {
+		await runInDurableObject(workspace, async (instance) => {
 			for (const id of ids) {
-				const result = instance.mutate(alice, `client-${alice.id}`, `m-${id}`, {
+				const result = await instance.mutate(alice, `client-${alice.id}`, `m-${id}`, {
 					name: "issue.create",
 					args: { id, teamId: TEAM_ID, title: `Issue ${id}`, status: "backlog", sortOrder: "a0" },
 				});

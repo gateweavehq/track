@@ -1132,9 +1132,9 @@ describe("archive", () => {
 				args: { id, teamId: TEAM_ID, title: id, status: "done", sortOrder: "a0" },
 			});
 			// Through `mutate` inside the object, rather than 27 MB over the socket.
-			await runInDurableObject(workspace, (instance) => {
+			await runInDurableObject(workspace, async (instance) => {
 				for (let n = 0; n < 15; n++) {
-					const result = instance.mutate(owner, "client-comments", `m-${id}-${n}`, {
+					const result = await instance.mutate(owner, "client-comments", `m-${id}-${n}`, {
 						name: "comment.create",
 						args: { id: `${id}-comment-${n}`, issueId: id, body: "€".repeat(100_000) },
 					});
@@ -1312,7 +1312,7 @@ describe("archive", () => {
 		// Each body is stored as 300 KB, three bytes a surrogate, but reads back as three U+FFFD
 		// each, 600 KB in structured clone: 37 MB in all, past the RPC limit. Mutations refuse lone
 		// surrogates now (TRK-79), so the bodies go straight to storage, as text stored before did.
-		await runInDurableObject(workspace, (instance, state) => {
+		await runInDurableObject(workspace, async (instance, state) => {
 			for (let n = 0; n < 62; n++) {
 				const id = `issue-${n}`;
 				const mutations: MutationInput[] = [
@@ -1327,7 +1327,7 @@ describe("archive", () => {
 					{ name: "issue.archive", args: { id, archived: true } },
 				];
 				for (const [m, mutation] of mutations.entries()) {
-					const result = instance.mutate(owner, "client-surrogates", `m-${n}-${m}`, mutation);
+					const result = await instance.mutate(owner, "client-surrogates", `m-${n}-${m}`, mutation);
 					if (!result.ok) throw new Error(result.message);
 				}
 			}
@@ -1354,7 +1354,7 @@ describe("archive", () => {
 		];
 		// The texts go straight to storage, since mutations refuse the NUL now (TRK-79) but text
 		// stored before may have one.
-		await runInDurableObject(workspace, (instance, state) => {
+		await runInDurableObject(workspace, async (instance, state) => {
 			const db = drizzle(state.storage, { schema });
 			for (const [n, text] of texts.entries()) {
 				const id = `issue-${n}`;
@@ -1372,7 +1372,7 @@ describe("archive", () => {
 					{ name: "issue.archive", args: { id, archived: true } },
 				];
 				for (const [m, mutation] of mutations.entries()) {
-					const result = instance.mutate(owner, "client-estimate", `m-${n}-${m}`, mutation);
+					const result = await instance.mutate(owner, "client-estimate", `m-${n}-${m}`, mutation);
 					if (!result.ok) throw new Error(result.message);
 				}
 				db.run(sql`update issues set title = ${text}, description = ${text} where id = ${id}`);
@@ -4487,6 +4487,10 @@ describe("search", () => {
 			db.run(sql`drop table rule_logs`);
 			db.run(sql`drop table rules`);
 			db.run(sql`alter table activities drop column undo`);
+			db.run(sql`drop index teams_intake_form_key_hash_idx`);
+			db.run(sql`drop index teams_intake_email_key_hash_idx`);
+			db.run(sql`alter table teams drop column intake_form_key_hash`);
+			db.run(sql`alter table teams drop column intake_email_key_hash`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${search.when}`);
 			await migrate(db, migrations);
 		});
@@ -4547,6 +4551,10 @@ describe("search", () => {
 			db.run(sql`alter table webhooks drop column secret_start`);
 			db.run(sql`drop index requesters_reply_key_hash_idx`);
 			db.run(sql`alter table requesters drop column reply_key_hash`);
+			db.run(sql`drop index teams_intake_form_key_hash_idx`);
+			db.run(sql`drop index teams_intake_email_key_hash_idx`);
+			db.run(sql`alter table teams drop column intake_form_key_hash`);
+			db.run(sql`alter table teams drop column intake_email_key_hash`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${apart.when}`);
 			await migrate(db, migrations);
 			return db.all<{ issueId: string; inline: number; apart: number }>(sql`

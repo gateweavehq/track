@@ -4,7 +4,7 @@ import {
 	userText,
 	type WebhookActor,
 } from "@gateweave/track-protocol";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as schema from "./db/schema";
 import { emailDeliveryId } from "./email-deliveries";
@@ -14,6 +14,7 @@ import { recordRequester } from "./requesters";
 import { indexIssue } from "./search";
 import { type Db, toReplicaIssue } from "./state";
 import { defaultStatusKey, isClosedStatus } from "./statuses";
+import { isSealedSecret, sealedKeyId, type WebhookSealer } from "./webhook-secrets";
 import { queueDeliveries } from "./webhooks";
 
 /**
@@ -24,14 +25,21 @@ const CHANNELS = {
 	form: {
 		key: /^[0-9a-f]{32}$/,
 		column: schema.teams.intakeFormKey,
+		hashColumn: schema.teams.intakeFormKeyHash,
+		stored: (row: schema.TeamRow) => row.intakeFormKey,
 		actor: { id: INTAKE_FORM_ACTOR_ID, name: "Request form", type: "system" },
 	},
 	email: {
 		key: /^[a-z2-7]{16}$/,
 		column: schema.teams.intakeEmailKey,
+		hashColumn: schema.teams.intakeEmailKeyHash,
+		stored: (row: schema.TeamRow) => row.intakeEmailKey,
 		actor: { id: INTAKE_EMAIL_ACTOR_ID, name: "Email", type: "system" },
 	},
-} satisfies Record<string, { key: RegExp; column: unknown; actor: WebhookActor }>;
+} satisfies Record<
+	string,
+	{ key: RegExp; column: unknown; hashColumn: unknown; stored: unknown; actor: WebhookActor }
+>;
 
 export type IntakeChannel = keyof typeof CHANNELS;
 
@@ -64,16 +72,44 @@ export interface IntakeTarget {
 	teamName: string;
 }
 
-/** The team a channel's key reaches, or null for a key no team has, as when it is off. */
-export function findIntake(db: Db, via: IntakeChannel, key: string): IntakeTarget | null {
+/** The team a key resolves to, with the row's stored key as read, so the write can tell the row unchanged since. */
+export interface IntakeResolution extends IntakeTarget {
+	storedKey: string;
+}
+
+/** SHA-256 of an intake key in hex, so a presented key finds its team on the index. */
+export async function intakeKeyDigest(plaintext: string): Promise<string> {
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(plaintext));
+	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * The team a channel's key reaches, with what its row stored when it was read, or null for a
+ * key no team has, as when it is off. The lookup is one indexed equality on the key's digest,
+ * however many teams the workspace holds: the keys are random enough that the digest tells
+ * nothing, and the row's envelope never opens on a request's path. Rows not yet backfilled — a
+ * legacy plaintext row stores no digest — fall back to the exact-key equality their unique
+ * index answers just as directly. Reads only.
+ */
+export async function findIntake(
+	db: Db,
+	via: IntakeChannel,
+	key: string,
+): Promise<IntakeResolution | null> {
 	const channel = CHANNELS[via];
 	if (!channel.key.test(key)) return null;
-	const team = db
-		.select({ id: schema.teams.id, name: schema.teams.name })
-		.from(schema.teams)
-		.where(eq(channel.column, key))
-		.get();
-	return team ? { teamId: team.id, teamName: team.name } : null;
+	const digest = await intakeKeyDigest(key);
+	const team =
+		db.select().from(schema.teams).where(eq(channel.hashColumn, digest)).get() ??
+		db
+			.select()
+			.from(schema.teams)
+			.where(and(eq(channel.column, key), isNull(channel.hashColumn)))
+			.get();
+	if (!team) return null;
+	const storedKey = channel.stored(team);
+	if (storedKey === null) return null;
+	return { teamId: team.id, teamName: team.name, storedKey };
 }
 
 /**
@@ -85,12 +121,16 @@ export function findIntake(db: Db, via: IntakeChannel, key: string): IntakeTarge
 export function fileRequest(
 	db: Db,
 	request: IntakeRequest,
+	resolution: IntakeResolution,
 	now: number,
 ): { result: WriteResult; issueId: string } | null {
-	const target = findIntake(db, request.via, request.key);
-	if (!target) return null;
+	const target = resolution;
 	const team = db.select().from(schema.teams).where(eq(schema.teams.id, target.teamId)).get();
 	if (!team) return null;
+	// The key resolved beside the transaction, since its digest is asynchronous. The write
+	// grants nothing the row does not still hold: a key renewed or removed since the read
+	// stores another value, and files nothing.
+	if (CHANNELS[request.via].stored(team) !== resolution.storedKey) return null;
 	const { actor } = CHANNELS[request.via];
 	// A request is never closed, so a team whose first status closes takes none.
 	const status = defaultStatusKey(db, team.id);
@@ -135,4 +175,114 @@ export function fileRequest(
 	const result = changes.result();
 	const queued = queueDeliveries(db, actor, changes.events, result.version, now);
 	return { result: { ...result, queued, wake }, issueId: row.id };
+}
+
+/**
+ * One page of the intake-key backfill: legacy plaintext rows gain their digest and, where the
+ * deployment seals, a sealed envelope; envelopes under a rotated-out key are resealed. Reads
+ * span awaits, so each write is conditional on exactly the row that was read — a team turned or
+ * renewed meanwhile keeps its newer row, and the next pass covers it. Rows no key of this
+ * deployment opens are left to the bounded retry a finished pass earns, never logged with what
+ * they hold. The page binds before the key filter: at most `limit` rows of the table are read
+ * however sparse the keyed ones are.
+ */
+export async function maintainIntakeKeys(
+	db: Db,
+	sealer: WebhookSealer | null,
+	transact: <T>(fn: () => T) => T = (fn) => fn(),
+	cursor = 0,
+	limit = 100,
+): Promise<{ cursor: number; more: boolean }> {
+	const rows = db
+		.select({
+			id: schema.teams.id,
+			intakeFormKey: schema.teams.intakeFormKey,
+			intakeFormKeyHash: schema.teams.intakeFormKeyHash,
+			intakeEmailKey: schema.teams.intakeEmailKey,
+			intakeEmailKeyHash: schema.teams.intakeEmailKeyHash,
+			rowid: sql<number>`rowid`,
+		})
+		.from(schema.teams)
+		.where(sql`rowid > ${cursor}`)
+		.orderBy(sql`rowid`)
+		.limit(limit)
+		.all();
+	if (!rows.length) return { cursor: 0, more: false };
+
+	type Row = {
+		id: string;
+		column: "intakeFormKey" | "intakeEmailKey";
+		hashColumn: "intakeFormKeyHash" | "intakeEmailKeyHash";
+		stored: string;
+		digest: string;
+		oldKey: string;
+		oldHash: string | null;
+	};
+	const updates: Row[] = [];
+	const upToDate = (stored: string, hash: string | null): boolean =>
+		hash !== null &&
+		(sealer
+			? isSealedSecret(stored) && sealedKeyId(stored) === sealer.currentId
+			: !isSealedSecret(stored));
+	for (const row of rows) {
+		for (const [column, hashColumn] of [
+			["intakeFormKey", "intakeFormKeyHash"],
+			["intakeEmailKey", "intakeEmailKeyHash"],
+		] as const) {
+			const stored = row[column];
+			if (stored === null) continue;
+			const hash = row[hashColumn];
+			if (upToDate(stored, hash)) continue;
+			let plaintext: string;
+			if (isSealedSecret(stored)) {
+				if (!sealer) continue;
+				try {
+					plaintext = await sealer.open(stored);
+				} catch {
+					// A bad row must not keep the workspace asleep; the next pass retries it.
+					continue;
+				}
+			} else {
+				plaintext = stored;
+			}
+			const digest = await intakeKeyDigest(plaintext);
+			let next = stored;
+			if (sealer && (!isSealedSecret(stored) || sealedKeyId(stored) !== sealer.currentId)) {
+				next = await sealer.seal(plaintext);
+			}
+			if (next === stored && hash === digest) continue;
+			updates.push({
+				id: row.id,
+				column,
+				hashColumn,
+				stored: next,
+				digest,
+				oldKey: stored,
+				oldHash: hash,
+			});
+		}
+	}
+	transact(() => {
+		for (const row of updates) {
+			db.update(schema.teams)
+				.set({ [row.column]: row.stored, [row.hashColumn]: row.digest })
+				.where(
+					and(
+						eq(schema.teams.id, row.id),
+						eq(schema.teams[row.column], row.oldKey),
+						row.oldHash === null
+							? isNull(schema.teams[row.hashColumn])
+							: eq(schema.teams[row.hashColumn], row.oldHash),
+					),
+				)
+				.run();
+		}
+	});
+	const last = rows[rows.length - 1]?.rowid ?? cursor;
+	if (rows.length < limit) {
+		// A short page is the end of the table: the pass is complete, and the next one starts
+		// over — which is also when the rows this pass could not read get their bounded retry.
+		return { cursor: 0, more: false };
+	}
+	return { cursor: last, more: true };
 }

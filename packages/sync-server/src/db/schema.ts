@@ -50,26 +50,39 @@ export interface FieldStamp {
 	clientId: string;
 }
 
-export const teams = sqliteTable("teams", {
-	id: text("id").primaryKey(),
-	key: text("key").notNull().unique(),
-	name: text("name").notNull(),
-	cycles: text("cycles", { mode: "json" }).$type<CycleSettings>(),
-	archiveAfterMonths: integer("archive_after_months"),
-	closeAfterMonths: integer("close_after_months"),
-	/** The secret in the link to the team's public request form; null while the form is off. */
-	intakeFormKey: text("intake_form_key").unique(),
-	/** The secret in the team's intake email address; null while it is off. */
-	intakeEmailKey: text("intake_email_key").unique(),
-	/** Who hears of each new request in the team's intake, by user id. */
-	intakeFollowers: text("intake_followers", { mode: "json" })
-		.$type<string[]>()
-		.notNull()
-		.default(sql`'[]'`),
-	issueCounter: integer("issue_counter").notNull().default(0),
-	createdAt: integer("created_at").notNull(),
-	updatedAt: integer("updated_at").notNull(),
-});
+export const teams = sqliteTable(
+	"teams",
+	{
+		id: text("id").primaryKey(),
+		key: text("key").notNull().unique(),
+		name: text("name").notNull(),
+		cycles: text("cycles", { mode: "json" }).$type<CycleSettings>(),
+		archiveAfterMonths: integer("archive_after_months"),
+		closeAfterMonths: integer("close_after_months"),
+		/** The secret in the link to the team's public request form, sealed where the deployment
+		 * seals; null while the form is off. */
+		intakeFormKey: text("intake_form_key").unique(),
+		/** The secret in the team's intake email address, sealed likewise; null while it is off. */
+		intakeEmailKey: text("intake_email_key").unique(),
+		/** SHA-256 of the form key in hex: what a presented key looks its team up by, so the row's
+		 * envelope never opens on a request's path. Null until the backfill reaches the row. */
+		intakeFormKeyHash: text("intake_form_key_hash"),
+		/** SHA-256 of the email key in hex, the same way. */
+		intakeEmailKeyHash: text("intake_email_key_hash"),
+		/** Who hears of each new request in the team's intake, by user id. */
+		intakeFollowers: text("intake_followers", { mode: "json" })
+			.$type<string[]>()
+			.notNull()
+			.default(sql`'[]'`),
+		issueCounter: integer("issue_counter").notNull().default(0),
+		createdAt: integer("created_at").notNull(),
+		updatedAt: integer("updated_at").notNull(),
+	},
+	(table) => [
+		index("teams_intake_form_key_hash_idx").on(table.intakeFormKeyHash),
+		index("teams_intake_email_key_hash_idx").on(table.intakeEmailKeyHash),
+	],
+);
 
 /**
  * Each team's statuses, keyed by team and key (see `statusId`). Removed ones keep their row, so

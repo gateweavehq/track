@@ -337,6 +337,13 @@
       "when": 1796262563607,
       "tag": "0047_watery_sentinel",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1796274696094,
+      "tag": "0048_ambitious_jack_power",
+      "breakpoints": true
     }
   ]
 }

@@ -851,13 +851,13 @@ it("rolls back the issue, mutation id and journal when the journal insert fails"
 		`);
 	});
 	// Catch inside the object so Workerd does not report the injected fault as an unhandled RPC rejection.
-	await runInDurableObject(workspace, (instance) => {
-		expect(() =>
+	await runInDurableObject(workspace, async (instance) => {
+		await expect(
 			instance.mutate(agent, `client-${agent.id}`, "edit", {
 				name: "issue.update",
 				args: { id: ISSUE_ID, baseVersion, patch: { priority: 1, estimate: 5 } },
 			}),
-		).toThrow("test journal write failed");
+		).rejects.toThrow("test journal write failed");
 	});
 	expect(await stored(workspace, "edit")).toEqual(before);
 	expect(await workspace.snapshot(owner)).toEqual(snapshotBefore);
@@ -882,6 +882,10 @@ it("migrates a workspace with existing issues and mutation ids", async () => {
 		db.run(sql`alter table webhooks drop column secret_start`);
 		db.run(sql`drop index requesters_reply_key_hash_idx`);
 		db.run(sql`alter table requesters drop column reply_key_hash`);
+		db.run(sql`drop index teams_intake_form_key_hash_idx`);
+		db.run(sql`drop index teams_intake_email_key_hash_idx`);
+		db.run(sql`alter table teams drop column intake_form_key_hash`);
+		db.run(sql`alter table teams drop column intake_email_key_hash`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${migration.when}`);
 		await migrate(db, migrations);
 	});
@@ -1126,6 +1130,10 @@ it("does not offer undo for a mixed patch or retrofit legacy activity with a mat
 		db.run(sql`alter table webhooks drop column secret_start`);
 		db.run(sql`drop index requesters_reply_key_hash_idx`);
 		db.run(sql`alter table requesters drop column reply_key_hash`);
+		db.run(sql`drop index teams_intake_form_key_hash_idx`);
+		db.run(sql`drop index teams_intake_email_key_hash_idx`);
+		db.run(sql`alter table teams drop column intake_form_key_hash`);
+		db.run(sql`alter table teams drop column intake_email_key_hash`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${migration.when}`);
 		await migrate(db, migrations);
 	});

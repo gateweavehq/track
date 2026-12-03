@@ -352,6 +352,8 @@ function portableTeam(row: Team): Omit<Team, "intakeFollowers" | "intakeForm" | 
 	} = row as Team & { intakeFormKey?: unknown; intakeEmailKey?: unknown };
 	delete (team as Record<string, unknown>).intakeFormKey;
 	delete (team as Record<string, unknown>).intakeEmailKey;
+	delete (team as Record<string, unknown>).intakeFormKeyHash;
+	delete (team as Record<string, unknown>).intakeEmailKeyHash;
 	return team;
 }
 

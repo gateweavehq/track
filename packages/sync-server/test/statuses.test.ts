@@ -323,6 +323,10 @@ describe("statuses", () => {
 			db.run(sql`drop table rules`);
 			db.run(sql`alter table activities drop column undo`);
 			db.run(sql`alter table webhooks drop column secret_start`);
+			db.run(sql`drop index teams_intake_form_key_hash_idx`);
+			db.run(sql`drop index teams_intake_email_key_hash_idx`);
+			db.run(sql`alter table teams drop column intake_form_key_hash`);
+			db.run(sql`alter table teams drop column intake_email_key_hash`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${first.when}`);
 			await migrate(db, migrations);
 		});
