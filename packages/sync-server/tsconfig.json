@@ -1,7 +1,10 @@
 {
 	"extends": "../../tsconfig.base.json",
 	"compilerOptions": {
-		"types": ["@cloudflare/vitest-plugin/types"]
+		"lib": ["ES2024", "DOM", "DOM.Iterable"],
+		"types": ["@cloudflare/vitest-plugin/types"],
+		"jsx": "react-jsx",
+		"paths": { "#/*": ["../../apps/web/src/*"] }
 	},
 	"include": ["src", "test", "*.ts", "worker-configuration.d.ts"]
 }
