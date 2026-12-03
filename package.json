@@ -8,6 +8,7 @@
 		"node": ">=22"
 	},
 	"scripts": {
+		"prepare": "node scripts/secret-scan/install-hook.mjs",
 		"dev": "pnpm --filter @gateweave/track-web dev",
 		"dev:setup": "pnpm --filter @gateweave/track-web dev:setup",
 		"dev:seed": "pnpm --filter @gateweave/track-web dev:seed",
