@@ -48,31 +48,57 @@ export function IntakeChannelsDialog({
 		};
 	}, []);
 
-	const update = (patch: { intakeForm?: boolean; intakeEmail?: boolean }) =>
-		send(client, { name: "team.update", args: { id: team.id, patch } });
 	// The keys themselves never replicate: they are read from the server when the dialog opens,
 	// and read again whenever the team changes, since turning a way in anew replaces its key
-	// without changing the flag. Offline they stay missing, and the switches work all the same.
-	const [keys, setKeys] = useState<{ formKey: string | null; emailKey: string | null } | null>(
-		null,
-	);
+	// without changing the flag. A read is bound to the workspace, team and revision it started
+	// at, and only a read that still matches is ever shown: while one is in flight after a turn
+	// or a renew, nothing is offered, so no retired value can be copied. Offline the keys stay
+	// missing, and the switches work all the same.
+	type Keys = { formKey: string | null; emailKey: string | null };
+	const [read, setRead] = useState<{
+		workspace: string;
+		team: string;
+		revision: number;
+		keys: Keys | null;
+	} | null>(null);
 	const teamChanged = team.updatedAt;
-	// teamChanged is the trigger: the keys are read again whenever the team changes, though the
-	// effect itself does not use it.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the trigger above
 	useEffect(() => {
 		let current = true;
 		readIntakeKeys(workspaceId, team.id)
-			.then((value) => current && setKeys(value))
-			.catch(() => current && setKeys(null));
+			.then((keys) => {
+				if (current)
+					setRead({ workspace: workspaceId, team: team.id, revision: teamChanged, keys });
+			})
+			.catch(() => {
+				if (current)
+					setRead({ workspace: workspaceId, team: team.id, revision: teamChanged, keys: null });
+			});
 		return () => {
 			current = false;
 		};
 	}, [workspaceId, team.id, teamChanged]);
-	const formUrl = keys?.formKey ? intakeFormUrl(workspaceId, keys.formKey) : null;
+
+	const update = (patch: { intakeForm?: boolean; intakeEmail?: boolean }) => {
+		// Turning a way in anew retires what was read before; nothing is offered until the
+		// settled team's own read lands.
+		setRead(null);
+		send(client, { name: "team.update", args: { id: team.id, patch } });
+	};
+
+	const keys =
+		read &&
+		read.workspace === workspaceId &&
+		read.team === team.id &&
+		read.revision === team.updatedAt
+			? read.keys
+			: null;
+	const formUrl =
+		team.intakeForm && keys?.formKey ? intakeFormUrl(workspaceId, keys.formKey) : null;
 	const domain = options?.emailDomain;
 	const address =
-		keys?.emailKey && domain ? intakeAddress(workspaceId, keys.emailKey, domain) : null;
+		team.intakeEmail && keys?.emailKey && domain
+			? intakeAddress(workspaceId, keys.emailKey, domain)
+			: null;
 
 	return (
 		<Dialog open onOpenChange={(open) => !open && onClose()}>

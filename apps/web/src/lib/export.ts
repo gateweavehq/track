@@ -337,6 +337,24 @@ function emailOf(slice: Slice, id: string | null): string {
  * projects stay whole when `teamId` limits the issues, so every reference resolves; cycles and
  * statuses are the team's.
  */
+/**
+ * A team as a portable export has always carried it: without who follows its intake, whether
+ * its ways in are on, or the keys those ways once replicated. The legacy key fields cannot
+ * appear on a current row, but a fixture or a file of the old shape may still have them, so
+ * they are filtered by name rather than by type.
+ */
+function portableTeam(row: Team): Omit<Team, "intakeFollowers" | "intakeForm" | "intakeEmail"> {
+	const {
+		intakeFollowers: _followers,
+		intakeForm: _form,
+		intakeEmail: _email,
+		...team
+	} = row as Team & { intakeFormKey?: unknown; intakeEmailKey?: unknown };
+	delete (team as Record<string, unknown>).intakeFormKey;
+	delete (team as Record<string, unknown>).intakeEmailKey;
+	return team;
+}
+
 export function workspaceToJson(
 	source: ExportSource,
 	teamId: string | null = null,
@@ -351,9 +369,10 @@ export function workspaceToJson(
 			version: EXPORT_VERSION,
 			exportedAt: exportedAt.toISOString(),
 			workspace: { slug: source.workspace.slug, name: source.workspace.name },
-			// Who follows an intake means nothing away from this workspace. The keys of a
-			// team's request form and intake address never leave the server in the first place.
-			teams: slice.teams.map(({ intakeFollowers: _, ...team }) => team),
+			// The export's shape is the portable one it always had: nothing of a team's ways in
+			// travels — not who follows the intake, not whether one is on, and none of the keys a
+			// row persisted before they left the protocol could still carry.
+			teams: slice.teams.map((row) => portableTeam(row)),
 			sources: sources.map((row) => exportedSourceSchema.parse(row)),
 			signals: (source.signals ?? [])
 				.filter((row) => ids.has(row.sourceId))

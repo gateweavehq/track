@@ -400,21 +400,31 @@ describe("workspaceToJson", () => {
 		expect(content).not.toContain("undoFieldVersions");
 	});
 
-	it("leaves out who follows a team's intake", () => {
-		const shared = source(issues, {
-			teams: [
-				{
-					...eng,
-					intakeForm: true,
-					intakeEmail: true,
-					intakeFollowers: ["user-follows"],
-				},
-				ops,
-			],
-		});
+	it("leaves every intake property out, the legacy key shape included", () => {
+		const legacy = {
+			...eng,
+			intakeForm: true,
+			intakeEmail: true,
+			intakeFollowers: ["user-follows"],
+			// A row persisted before the keys left the protocol could still carry them.
+			intakeFormKey: "f".repeat(32),
+			intakeEmailKey: "e".repeat(16),
+		} as typeof eng;
+		const shared = source(issues, { teams: [legacy, ops] });
 		const text = workspaceToJson(shared);
-		expect(JSON.parse(text).teams[0]).toMatchObject({ intakeForm: true, intakeEmail: true });
-		expect(JSON.parse(text).teams[0]).not.toHaveProperty("intakeFollowers");
+		expect(text).not.toContain("f".repeat(32));
+		expect(text).not.toContain("e".repeat(16));
+		for (const property of [
+			"intakeForm",
+			"intakeEmail",
+			"intakeFormKey",
+			"intakeEmailKey",
+			"intakeFollowers",
+		]) {
+			expect(JSON.parse(text).teams[0]).not.toHaveProperty(property);
+		}
+		// The team's portable fields travel as before.
+		expect(JSON.parse(text).teams[0]).toMatchObject({ id: "t1", key: "ENG", name: "Engineering" });
 	});
 
 	it("is a tab-indented document of the protocol's shapes", () => {
