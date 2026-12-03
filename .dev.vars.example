@@ -35,6 +35,10 @@ BETTER_AUTH_SECRET=
 # Optional, staging only: serves the read-only external MCP facade at /mcp/external.
 # EXTERNAL_MCP=1
 
+# Deployment settings. The hosted Wrangler environments set their own values.
+# GATEWEAVE_ENVIRONMENT=
+# TRACK_DEMO=
+
 # Optional: Gateweave ID's issuer, which turns on read-only machine clients over MCP.
 # ID_ISSUER=
 

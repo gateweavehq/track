@@ -174,6 +174,13 @@ updating. A site key missing there means the request forms were not open.
 | `CONNECT_ORIGINS`             | Origins shown as known when an agent or source is connected. See below.             |
 | `DURABLE_OBJECT_JURISDICTION` | Keeps workspaces in a jurisdiction, such as `eu`. See above.                        |
 | `EXTERNAL_MCP`                | `1` serves the read-only external MCP façade. Staging only; see below.              |
+| `MCP_CIMD_CLIENT_IDS`         | Approved client metadata document URLs for the MCP pilot.                           |
+| `MCP_CIMD_ADVERTISE`          | Set to `1` to advertise the configured MCP pilot.                                   |
+| `TURNSTILE_SITE_KEY`          | The widget's site key. Both Turnstile keys enable public request forms.             |
+| `TURNSTILE_SECRET_KEY`        | The secret key for the same Turnstile widget.                                       |
+| `INTAKE_EMAIL_DOMAIN`         | The Email Routing domain that delivers intake mail to this Worker.                  |
+| `GATEWEAVE_ENVIRONMENT`       | Deployment mode. Use `cloud`, `staging` or `local` as described below.              |
+| `TRACK_DEMO`                  | `1` enables the public demo mode. Set by the demo Wrangler environment.             |
 
 ### Sealing webhook signing secrets
 
