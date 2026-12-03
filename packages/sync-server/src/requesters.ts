@@ -105,32 +105,39 @@ export function readRequesterNotices(db: Db): RequesterNoticeRow[] {
 export interface PreparedReplyKey {
 	plaintext: string;
 	stored: string;
+	/** The row's key was sealed under a key this deployment no longer has, so a new one replaced it. */
+	replaced: boolean;
 }
 
 /**
  * Prepares the reply key of one notice outside the write transaction: the row's key opened, or a
- * new one, sealed for storage where the deployment seals. Null when the row's key is sealed and
- * no key of this deployment opens it — the notice waits rather than going out with an address
- * whose replies nothing can file.
+ * new one, sealed for storage where the deployment seals. A stored key no key of this deployment
+ * opens is never used — the notice would carry an address whose replies nothing could file — so
+ * a new key replaces it, and the addresses in emails already sent die with the lost key, as they
+ * would however the row was handled. This fails closed: nothing the row held is exposed or used.
  */
 export async function prepareReplyKey(
 	stored: string | null,
 	sealer: WebhookSealer | null,
-): Promise<PreparedReplyKey | null> {
+): Promise<PreparedReplyKey> {
 	let plaintext: string;
+	let replaced = false;
 	if (stored !== null && sealer && isSealedSecret(stored)) {
 		try {
 			plaintext = await sealer.open(stored);
+			if (sealedKeyId(stored) === sealer.currentId) {
+				return { plaintext, stored, replaced: false };
+			}
 		} catch {
-			return null;
+			plaintext = newReplyKey();
+			replaced = true;
 		}
-		if (sealedKeyId(stored) === sealer.currentId) return { plaintext, stored };
 	} else if (stored !== null) {
 		plaintext = stored;
 	} else {
 		plaintext = newReplyKey();
 	}
-	return { plaintext, stored: sealer ? await sealer.seal(plaintext) : plaintext };
+	return { plaintext, stored: sealer ? await sealer.seal(plaintext) : plaintext, replaced };
 }
 
 /**
@@ -154,10 +161,7 @@ export function writeRequesterNotices(
 			.update(schema.requesters)
 			.set({ notice: null, reply: null, replyKey: key.stored })
 			.where(
-				and(
-					eq(schema.requesters.issueId, requester.issueId),
-					eq(schema.requesters.notice, notice),
-				),
+				and(eq(schema.requesters.issueId, requester.issueId), eq(schema.requesters.notice, notice)),
 			)
 			.returning({ issueId: schema.requesters.issueId })
 			.get();
@@ -264,7 +268,6 @@ export function fileReply(
 	issue: { id: string },
 	now: number,
 ): WriteResult & { commentId: string } {
-
 	const changes = new ChangeSet(db, EMAIL_ACTOR.id, now);
 	const row: schema.CommentRow = {
 		id: crypto.randomUUID(),

@@ -147,33 +147,33 @@ Text variables and secrets both stay through a deploy, because `wrangler.jsonc` 
 copy older than v0.28.1 lost its text variables on every deploy, so look through them after
 updating. A site key missing there means the request forms were not open.
 
-| Name                          | What it does                                                                  |
-| ----------------------------- | ----------------------------------------------------------------------------- |
-| `BETTER_AUTH_SECRET`          | Signs sessions. Required.                                                     |
-| `BETTER_AUTH_URL`             | The address people use, such as `https://track.example.com`. Turns on MCP.    |
-| `SECRETS_KEY`                 | Seals webhook signing secrets. Base64, at least 32 bytes.                     |
-| `SECRETS_KEY_PREVIOUS`        | The replaced `SECRETS_KEY`, while rows sealed under it are sealed again.      |
-| `ID_ISSUER`                   | Gateweave ID's issuer. Turns on machine readers, with `BETTER_AUTH_URL`.      |
-| `GITHUB_CLIENT_ID`            | Turns on "Sign in with GitHub", with `GITHUB_CLIENT_SECRET`.                  |
-| `GITHUB_CLIENT_SECRET`        | The client secret of the same GitHub OAuth app.                               |
-| `OIDC_ISSUER`                 | Turns on an OpenID Connect provider, with the two below. See below.           |
-| `OIDC_CLIENT_ID`              | This deployment's client ID at the provider.                                  |
-| `OIDC_CLIENT_SECRET`          | Its client secret there.                                                      |
-| `OIDC_PROVIDER_NAME`          | What the sign-in button calls it. Unset: "single sign-on".                    |
-| `GITHUB_APP_SLUG`             | Turns on the GitHub App, with the three below. See below.                     |
-| `GITHUB_APP_CLIENT_ID`        | The GitHub App's client ID.                                                   |
-| `GITHUB_APP_CLIENT_SECRET`    | The GitHub App's client secret.                                               |
-| `GITHUB_APP_WEBHOOK_SECRET`   | The secret that signs the GitHub App's deliveries.                            |
-| `EMAIL_FROM`                  | Turns on email, such as `Gateweave Track <track@example.com>`.                |
-| `PUSH_VAPID_KEY`              | Turns on push notifications. A secret; see below.                             |
-| `ATTACHMENT_QUOTA_MB`         | Limits each workspace's attached files, such as `1024`. Unset or blank: none. |
-| `LEGAL_NOTICE_URL`            | The address of your legal notice. See below.                                  |
-| `PRIVACY_POLICY_URL`          | The address of your privacy policy.                                           |
-| `TERMS_URL`                   | The address of your terms.                                                    |
-| `SIGN_UP_REQUEST_URL`         | Where to ask for an account, shown while sign-up is closed. See below.        |
-| `CONNECT_ORIGINS`             | Origins shown as known when an agent or source is connected. See below.       |
-| `DURABLE_OBJECT_JURISDICTION` | Keeps workspaces in a jurisdiction, such as `eu`. See above.                  |
-| `EXTERNAL_MCP`                | `1` serves the read-only external MCP façade. Staging only; see below.        |
+| Name                          | What it does                                                                   |
+| ----------------------------- | ------------------------------------------------------------------------------ |
+| `BETTER_AUTH_SECRET`          | Signs sessions. Required.                                                      |
+| `BETTER_AUTH_URL`             | The address people use, such as `https://track.example.com`. Turns on MCP.     |
+| `SECRETS_KEY`                 | Seals webhook and GitHub connection secrets and reply keys. Base64, 32+ bytes. |
+| `SECRETS_KEY_PREVIOUS`        | The replaced `SECRETS_KEY`, while rows sealed under it are sealed again.       |
+| `ID_ISSUER`                   | Gateweave ID's issuer. Turns on machine readers, with `BETTER_AUTH_URL`.       |
+| `GITHUB_CLIENT_ID`            | Turns on "Sign in with GitHub", with `GITHUB_CLIENT_SECRET`.                   |
+| `GITHUB_CLIENT_SECRET`        | The client secret of the same GitHub OAuth app.                                |
+| `OIDC_ISSUER`                 | Turns on an OpenID Connect provider, with the two below. See below.            |
+| `OIDC_CLIENT_ID`              | This deployment's client ID at the provider.                                   |
+| `OIDC_CLIENT_SECRET`          | Its client secret there.                                                       |
+| `OIDC_PROVIDER_NAME`          | What the sign-in button calls it. Unset: "single sign-on".                     |
+| `GITHUB_APP_SLUG`             | Turns on the GitHub App, with the three below. See below.                      |
+| `GITHUB_APP_CLIENT_ID`        | The GitHub App's client ID.                                                    |
+| `GITHUB_APP_CLIENT_SECRET`    | The GitHub App's client secret.                                                |
+| `GITHUB_APP_WEBHOOK_SECRET`   | The secret that signs the GitHub App's deliveries.                             |
+| `EMAIL_FROM`                  | Turns on email, such as `Gateweave Track <track@example.com>`.                 |
+| `PUSH_VAPID_KEY`              | Turns on push notifications. A secret; see below.                              |
+| `ATTACHMENT_QUOTA_MB`         | Limits each workspace's attached files, such as `1024`. Unset or blank: none.  |
+| `LEGAL_NOTICE_URL`            | The address of your legal notice. See below.                                   |
+| `PRIVACY_POLICY_URL`          | The address of your privacy policy.                                            |
+| `TERMS_URL`                   | The address of your terms.                                                     |
+| `SIGN_UP_REQUEST_URL`         | Where to ask for an account, shown while sign-up is closed. See below.         |
+| `CONNECT_ORIGINS`             | Origins shown as known when an agent or source is connected. See below.        |
+| `DURABLE_OBJECT_JURISDICTION` | Keeps workspaces in a jurisdiction, such as `eu`. See above.                   |
+| `EXTERNAL_MCP`                | `1` serves the read-only external MCP façade. Staging only; see below.         |
 
 ### Sealing webhook signing secrets
 
@@ -191,7 +191,9 @@ printf '%s' "$SECRETS_KEY" | pnpm wrangler secret put SECRETS_KEY
 unset SECRETS_KEY
 ```
 
-Workspaces seal plaintext rows and rows of the previous key when they wake. Each `secret put` deploys on its own, so `SECRETS_KEY_PREVIOUS` must already hold the current key before `SECRETS_KEY` changes; otherwise workspaces cannot open rows sealed under it. To rotate the key, first put the old value in `SECRETS_KEY_PREVIOUS` and the new value in `SECRETS_KEY` — or set both in one `pnpm wrangler secret bulk` update — then wait at least 24 hours so every workspace can wake and seal its rows again. After that, remove `SECRETS_KEY_PREVIOUS` (`pnpm wrangler secret delete SECRETS_KEY_PREVIOUS`). If the key is lost, no stored webhook secret can be opened: rotate every webhook's secret in its workspace settings.
+The key seals the signing secrets of webhooks and GitHub connections, and the keys of the addresses where requesters reply to decisions. With it set, a workspace database or one of its backups no longer carries them in plaintext: whoever reads one cannot sign as the workspace's webhooks, file events as its GitHub connections, or answer a decision as a requester. Without it, or before the first workspace wakes after it is set, those rows are plaintext — so backups of the workspace databases still need the care their secrets do.
+
+Workspaces seal plaintext rows and rows of the previous key when they wake. Each `secret put` deploys on its own, so `SECRETS_KEY_PREVIOUS` must already hold the current key before `SECRETS_KEY` changes; otherwise workspaces cannot open rows sealed under it. To rotate the key, first put the old value in `SECRETS_KEY_PREVIOUS` and the new value in `SECRETS_KEY` — or set both in one `pnpm wrangler secret bulk` update — then wait at least 24 hours so every workspace can wake and seal its rows again. After that, remove `SECRETS_KEY_PREVIOUS` (`pnpm wrangler secret delete SECRETS_KEY_PREVIOUS`). If the key is lost, no stored secret can be opened: rotate every webhook's and GitHub connection's secret in the workspace settings. Reply keys need nothing: a decision whose key cannot be opened goes out with a new key, and the addresses in emails already sent are dead, so requesters simply cannot reply to those — a fresh decision email is the repair.
 
 Do not roll back to a release from before sealing after rows have been sealed. That release cannot open them, so deliveries fail closed until each affected webhook secret is rotated.
 

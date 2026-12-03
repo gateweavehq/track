@@ -171,8 +171,8 @@ import {
 	findReplyTarget,
 	hasRequesterNotices,
 	maintainReplyKeys,
-	prepareReplyKey,
 	type PreparedReplyKey,
+	prepareReplyKey,
 	type RequesterNotice,
 	readRequesterNotices,
 	requesterReply,
@@ -1648,11 +1648,11 @@ export class WorkspaceDO extends DurableObject {
 			const keys = new Map<string, PreparedReplyKey>();
 			for (const { requester } of rows) {
 				const key = await prepareReplyKey(requester.replyKey, sealer);
-				if (key) keys.set(requester.issueId, key);
-				else if (!this.#replyKeyErrorLogged) {
+				keys.set(requester.issueId, key);
+				if (key.replaced && !this.#replyKeyErrorLogged) {
 					this.#replyKeyErrorLogged = true;
 					console.error(
-						"secrets: a reply key no key of this deployment opens; its decision waits unsent",
+						"secrets: a reply key no key of this deployment opens was replaced; the addresses in emails already sent are dead. Finish the key rotation, or rotate the key back",
 					);
 				}
 			}

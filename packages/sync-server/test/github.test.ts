@@ -821,7 +821,6 @@ async function storedConnectionSecret(workspace: Workspace, connectionId: string
 	);
 }
 
-
 /** Sends a delivery signed with `key` through the given object stub, as GitHub would. */
 async function deliverTo(
 	stub: Workspace,

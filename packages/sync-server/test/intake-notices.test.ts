@@ -1,4 +1,4 @@
-import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import {
 	DEFAULT_NOTIFICATIONS,
 	INTAKE_EMAIL_ACTOR_ID,
@@ -7,7 +7,9 @@ import {
 	type MutationInput,
 	privateId,
 } from "@gateweave/track-protocol";
-import { describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/durable-sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	LINK_HEADER,
 	MEMBER_HEADER,
@@ -17,7 +19,10 @@ import {
 	type WorkspaceDO,
 	type WorkspaceLink,
 } from "../src";
+import * as schema from "../src/db/schema";
+import { sealedKeyId } from "../src/webhook-secrets";
 import { freshWorkspace, SESSION, type Workspace } from "./client";
+import { webhookSecretSettings } from "./worker";
 
 // What people hear of a decision on a request (TRK-41): the members who follow it, in their
 // inbox, and whoever filed it through a form or by email, by email.
@@ -386,5 +391,155 @@ describe("replying to a decision", () => {
 		expect(comments.filter((each) => each.issueId === request.id).map((each) => each.body)).toEqual(
 			["One", "Two"],
 		);
+	});
+});
+
+const KEY_A = "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=";
+const KEY_B = "YmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmI=";
+
+function clearSecretKeys() {
+	delete webhookSecretSettings.SECRETS_KEY;
+	delete webhookSecretSettings.SECRETS_KEY_PREVIOUS;
+}
+
+async function restartWorkspace(workspace: Workspace): Promise<Workspace> {
+	await runInDurableObject(workspace, (_, state) => state.abort("restart")).catch(() => {});
+	const fresh = env.WORKSPACE.get(workspace.id);
+	await fresh.moveDigest();
+	return fresh;
+}
+
+async function storedReplyKey(workspace: Workspace, issueId: string) {
+	return runInDurableObject(
+		workspace,
+		(_, state) =>
+			drizzle(state.storage, { schema })
+				.select({ replyKey: schema.requesters.replyKey })
+				.from(schema.requesters)
+				.where(eq(schema.requesters.issueId, issueId))
+				.get()?.replyKey,
+	);
+}
+
+async function decidedRequest() {
+	const { workspace, as, file, sent } = await setup();
+	const request = await file("Export to PDF", "sam@customer.test");
+	await as(owner, { name: "issue.accept", args: { id: request.id } });
+	await runAlarm(workspace);
+	const key = sent[0]?.replyKey;
+	if (!key) throw new Error("No decision sent");
+	return { workspace, as, request, key, sent };
+}
+
+describe("sealing reply keys", () => {
+	afterEach(clearSecretKeys);
+	beforeEach(clearSecretKeys);
+
+	it("stores the reply key sealed while the email carries the plaintext", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace, request, key } = await decidedRequest();
+		expect(key).toMatch(/^[a-z2-7]{26}$/);
+		expect(await storedReplyKey(workspace, request.id)).not.toBe(key);
+		expect(await storedReplyKey(workspace, request.id)).toMatch(/^v1\./);
+
+		// The integration path still works end to end: the plaintext key files the reply.
+		expect(await workspace.fileReply({ key, from: "sam@customer.test", body: "Thanks!" })).toBe(
+			true,
+		);
+		expect(await workspace.replyTarget(key)).toMatchObject({ email: "sam@customer.test" });
+	});
+
+	it("opens the row's sealed key for a later notice rather than making another", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace, request, key, sent } = await decidedRequest();
+		expect(await storedReplyKey(workspace, request.id)).toMatch(/^v1\./);
+
+		// A decision noted while the row already holds a sealed key, as a retried sweep leaves it.
+		await runInDurableObject(workspace, (_, state) =>
+			drizzle(state.storage, { schema })
+				.update(schema.requesters)
+				.set({ notice: "declined", reply: "Not now." })
+				.where(eq(schema.requesters.issueId, request.id))
+				.run(),
+		);
+		await runAlarm(workspace);
+		expect(sent[1]?.replyKey).toBe(key);
+		expect(sent[1]?.reply).toBe("Not now.");
+		expect(await storedReplyKey(workspace, request.id)).toMatch(/^v1\./);
+	});
+
+	it("seals a plaintext key when the workspace object wakes", async () => {
+		const { workspace, request, key } = await decidedRequest();
+		expect(await storedReplyKey(workspace, request.id)).toBe(key);
+
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const restarted = await restartWorkspace(workspace);
+		expect(await storedReplyKey(restarted, request.id)).not.toBe(key);
+		expect(await storedReplyKey(restarted, request.id)).toMatch(/^v1\./);
+
+		// A reply to the email sent before sealing still files, from the same address check.
+		expect(await restarted.replyTarget(key)).toMatchObject({ email: "sam@customer.test" });
+		expect(await restarted.fileReply({ key, from: "sam@customer.test", body: "Thanks!" })).toBe(
+			true,
+		);
+	});
+
+	it("opens keys under the previous key and seals them under the current one", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace, request, key } = await decidedRequest();
+		const before = await storedReplyKey(workspace, request.id);
+
+		webhookSecretSettings.SECRETS_KEY = KEY_B;
+		webhookSecretSettings.SECRETS_KEY_PREVIOUS = KEY_A;
+		const resealed = await restartWorkspace(workspace);
+		const after = await storedReplyKey(resealed, request.id);
+		expect(after).toMatch(/^v1\./);
+		expect(after).not.toBe(before);
+		expect(after).not.toBe(key);
+		expect(sealedKeyId(after ?? "")).not.toBe(sealedKeyId(before ?? ""));
+		expect(await resealed.replyTarget(key)).toMatchObject({ email: "sam@customer.test" });
+	});
+
+	it("refuses replies to a key no key opens, and renews it for the next decision", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace, request, key, sent } = await decidedRequest();
+
+		// Rotating away without the previous key leaves the row unopenable: fail closed.
+		webhookSecretSettings.SECRETS_KEY = KEY_B;
+		const unopened = await restartWorkspace(workspace);
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		expect(await unopened.replyTarget(key)).toBeNull();
+		expect(await unopened.fileReply({ key, from: "sam@customer.test", body: "Thanks!" })).toBe(
+			false,
+		);
+
+		// A new decision still goes out, with a new key: nothing the row held is used, and the
+		// addresses in emails already sent stay dead, as they would however the row was handled.
+		await runInDurableObject(unopened, (_, state) =>
+			drizzle(state.storage, { schema })
+				.update(schema.requesters)
+				.set({ notice: "declined", reply: "Not now." })
+				.where(eq(schema.requesters.issueId, request.id))
+				.run(),
+		);
+		// The restarted object is a new instance, so the notice hook is installed again.
+		await runInDurableObject(unopened, (instance: WorkspaceDO) => {
+			const hook = instance as unknown as {
+				sendRequesterNotice(notice: RequesterNotice): Promise<void>;
+			};
+			vi.spyOn(hook, "sendRequesterNotice").mockImplementation(async (notice) => {
+				sent.push(notice);
+			});
+		});
+		const count = sent.length;
+		await runAlarm(unopened);
+		expect(sent.length).toBeGreaterThan(count);
+		const renewed = sent[sent.length - 1]?.replyKey;
+		expect(renewed).toMatch(/^[a-z2-7]{26}$/);
+		expect(renewed).not.toBe(key);
+		expect(await unopened.replyTarget(key)).toBeNull();
+		expect(await unopened.replyTarget(renewed ?? "")).toMatchObject({
+			email: "sam@customer.test",
+		});
 	});
 });
