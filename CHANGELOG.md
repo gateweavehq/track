@@ -8,6 +8,14 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [Unreleased]
+
+### Added
+
+- **Agent keys can expire.** Settings > Agents accepts an optional expiry when an agent's first or
+  later key is created, shows each key's expiry beside its last use, and a key past its expiry is
+  refused as expired. Keys made before this change have no expiry and keep working.
+
 ## [0.52.1] - 2026-12-02
 
 Sealing webhook signing secrets fails closed: a `SECRETS_KEY` that is set but unusable no longer

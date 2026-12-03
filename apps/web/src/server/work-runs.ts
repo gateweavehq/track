@@ -78,8 +78,11 @@ export async function handleWorkRunRequest(request: Request): Promise<Response> 
 
 	// The runner uses its agent key, never a browser session or an events source key.
 	const key = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
-	const agent = key && (await findAgentByKey(db, key));
-	if (!agent) return error(401, "Invalid agent key");
+	const lookup = key ? await findAgentByKey(db, key) : null;
+	if (!lookup || lookup.status !== "live") {
+		return error(401, lookup?.status === "expired" ? "Agent key expired" : "Invalid agent key");
+	}
+	const { agent } = lookup;
 	const member = await findMembershipById(db, agent.workspaceId, agent.userId);
 	if (member?.profile.role !== "agent") return error(404, "Not found");
 	const stub = workspaceStub(member);

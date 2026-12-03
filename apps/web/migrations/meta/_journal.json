@@ -148,6 +148,13 @@
       "when": 1796214176747,
       "tag": "0020_external-mcp-audit-prune-index",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1796287549356,
+      "tag": "0021_agent-key-expiry",
+      "breakpoints": true
     }
   ]
 }

@@ -117,19 +117,25 @@ function protect(resource: string) {
 	});
 
 	const serveAgent = async (request: Request, key: string) => {
-		const agent = await findAgentByKey(db, key);
-		if (!agent) {
+		const lookup = await findAgentByKey(db, key);
+		if (lookup.status !== "live") {
 			// No resource metadata: an agent key is not something OAuth can replace.
+			const expired = lookup.status === "expired";
+			const message = expired ? "Agent key expired" : "Invalid agent key";
+			const description = expired
+				? "The agent key expired"
+				: "The agent key was revoked, or its agent deleted";
 			return Response.json(
-				{ jsonrpc: "2.0", error: { code: -32000, message: "Invalid agent key" }, id: null },
+				{ jsonrpc: "2.0", error: { code: -32000, message }, id: null },
 				{
 					status: 401,
 					headers: {
-						"WWW-Authenticate": `Bearer error="invalid_token", error_description="The agent key was revoked, or its agent deleted"`,
+						"WWW-Authenticate": `Bearer error="invalid_token", error_description="${description}"`,
 					},
 				},
 			);
 		}
+		const { agent } = lookup;
 		return mcpHandler.fetch(request, {
 			authInfo: {
 				token: key,

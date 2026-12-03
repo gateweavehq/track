@@ -77,7 +77,7 @@ async function workspace(client: string, owner: Person, name: string, slug: stri
 interface AgentInfo {
 	id: string;
 	name: string;
-	keys: { id: string; start: string; lastUsedAt: number | null }[];
+	keys: { id: string; start: string; lastUsedAt: number | null; expiresAt: number | null }[];
 }
 
 function createAgent(client: string, admin: Person, organizationId: string, name: string) {
@@ -98,7 +98,7 @@ async function connect(key: string) {
 }
 
 /** What /mcp answers to an MCP client starting a session with this key. */
-async function mcpStatus(key: string) {
+async function mcpResponse(key: string) {
 	const response = await track.fetch(`${origin}/mcp`, {
 		method: "POST",
 		headers: {
@@ -117,7 +117,11 @@ async function mcpStatus(key: string) {
 			},
 		}),
 	});
-	return response.status;
+	return response;
+}
+
+async function mcpStatus(key: string) {
+	return (await mcpResponse(key)).status;
 }
 
 async function userExists(id: string) {
@@ -661,6 +665,53 @@ describe("agent members, in the Workers runtime", () => {
 		);
 		expect(listed?.keys[0]?.lastUsedAt).toEqual(expect.any(Number));
 		expect(track.outbound).toEqual([]);
+	});
+
+	it("accepts an expiry on creation, shows it, and refuses the key one second after it", async () => {
+		const client = "203.0.113.13";
+		const owner = await signUp(client, "Expiry Owner", "expiry-owner@example.com");
+		const acme = await workspace(client, owner, "Expiry Co", "expiry-co");
+		const firstExpiry = Date.now() + 24 * 3600_000;
+		const created = await ok<{ agent: AgentInfo; key: string }>(
+			authApi("/agents/create", {
+				client,
+				cookie: owner.cookie,
+				body: { organizationId: acme, name: "Expiring triage", expiresAt: firstExpiry },
+			}),
+		);
+		expect(created.agent.keys[0]?.expiresAt).toBe(firstExpiry);
+
+		const secondExpiry = Date.now() + 48 * 3600_000;
+		const second = await ok<{ key: { id: string; expiresAt: number | null }; secret: string }>(
+			authApi("/agents/create-key", {
+				client,
+				cookie: owner.cookie,
+				body: { agentId: created.agent.id, expiresAt: secondExpiry },
+			}),
+		);
+		expect(second.key.expiresAt).toBe(secondExpiry);
+		const [listed] = await ok<AgentInfo[]>(
+			authApi(`/agents/list?organizationId=${acme}`, { client, cookie: owner.cookie }),
+		);
+		expect(listed?.keys.map(({ expiresAt }) => expiresAt)).toEqual(
+			expect.arrayContaining([firstExpiry, secondExpiry]),
+		);
+
+		// Rows written before the nullable column existed have no expiry and keep working.
+		expect(await mcpStatus(created.key)).toBe(200);
+		await track.db
+			.prepare("UPDATE agent_key SET expires_at = NULL WHERE id = ?")
+			.bind(created.agent.keys[0]?.id)
+			.run();
+		expect(await mcpStatus(created.key)).toBe(200);
+
+		await track.db
+			.prepare("UPDATE agent_key SET expires_at = ? WHERE id = ?")
+			.bind(Date.now() - 1000, second.key.id)
+			.run();
+		const expired = await mcpResponse(second.secret);
+		expect(expired.status).toBe(401);
+		expect(await expired.text()).toContain("Agent key expired");
 	});
 
 	it("keeps an agent to the workspace its key was made for", async () => {

@@ -256,7 +256,7 @@ async function uploadByAddress(
 
 async function askerIsLive({ asker, workspaceId, userId }: UploadGrant): Promise<boolean> {
 	if (asker.kind === "key") return hasAgentKey(db, asker.id, userId, workspaceId);
-	// Track's keys and consents have no expiry of their own; the access credential does.
+	// Agent keys carry their own expiry; a consent relies on the access credential's.
 	if (asker.credentialExpires * 1000 <= Date.now()) return false;
 	return hasConsent(db, userId, asker.id, MCP_SCOPE);
 }

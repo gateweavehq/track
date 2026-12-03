@@ -67,12 +67,18 @@ export interface AgentByKey {
 	slug: string;
 }
 
+/** What an agent key resolves to: the live member, an expired key, or no usable key. */
+export type AgentKeyLookup =
+	| { status: "live"; agent: AgentByKey }
+	| { status: "expired" }
+	| { status: "invalid" };
+
 /**
  * The agent a key belongs to, while it is still an agent member of the workspace the key was made
- * for. Notes the key's use, at most every few minutes.
+ * for. Notes a live key's use, at most every few minutes.
  */
-export async function findAgentByKey(db: Database, key: string): Promise<AgentByKey | null> {
-	if (!isAgentKey(key)) return null;
+export async function findAgentByKey(db: Database, key: string): Promise<AgentKeyLookup> {
+	if (!isAgentKey(key)) return { status: "invalid" };
 	const { agentKey, member, organization } = schema;
 	const row = await db
 		.select({
@@ -81,6 +87,7 @@ export async function findAgentByKey(db: Database, key: string): Promise<AgentBy
 			workspaceId: agentKey.organizationId,
 			slug: organization.slug,
 			lastUsedAt: agentKey.lastUsedAt,
+			expiresAt: agentKey.expiresAt,
 		})
 		.from(agentKey)
 		.innerJoin(
@@ -94,8 +101,9 @@ export async function findAgentByKey(db: Database, key: string): Promise<AgentBy
 		.innerJoin(organization, eq(organization.id, agentKey.organizationId))
 		.where(eq(agentKey.hash, await hashKey(key)))
 		.get();
-	if (!row) return null;
+	if (!row) return { status: "invalid" };
 	const now = Date.now();
+	if (row.expiresAt && row.expiresAt.getTime() <= now) return { status: "expired" };
 	if (!row.lastUsedAt || now - row.lastUsedAt.getTime() > LAST_USED_PRECISION_MS) {
 		await db
 			.update(agentKey)
@@ -103,7 +111,10 @@ export async function findAgentByKey(db: Database, key: string): Promise<AgentBy
 			.where(eq(agentKey.id, row.keyId))
 			.run();
 	}
-	return { keyId: row.keyId, userId: row.userId, workspaceId: row.workspaceId, slug: row.slug };
+	return {
+		status: "live",
+		agent: { keyId: row.keyId, userId: row.userId, workspaceId: row.workspaceId, slug: row.slug },
+	};
 }
 
 /** Whether this key of the agent still exists. Revoking a key, or deleting its agent, ends it. */
@@ -115,7 +126,7 @@ export async function hasAgentKey(
 ): Promise<boolean> {
 	const { agentKey } = schema;
 	const row = await db
-		.select({ id: agentKey.id })
+		.select({ id: agentKey.id, expiresAt: agentKey.expiresAt })
 		.from(agentKey)
 		.where(
 			and(
@@ -125,7 +136,7 @@ export async function hasAgentKey(
 			),
 		)
 		.get();
-	return row !== undefined;
+	return row !== undefined && (!row.expiresAt || row.expiresAt.getTime() > Date.now());
 }
 
 /**
@@ -189,6 +200,7 @@ export interface AgentKeyInfo {
 	start: string;
 	createdAt: number;
 	lastUsedAt: number | null;
+	expiresAt: number | null;
 }
 
 export interface AgentInfo {
@@ -201,6 +213,11 @@ export interface AgentInfo {
 
 const agentName = z.string().trim().min(1).max(80);
 const id = z.string().min(1).max(64);
+const keyExpiry = z
+	.number()
+	.int()
+	.positive()
+	.refine((value) => value > Date.now(), "The expiry must be in the future");
 
 export interface AgentMembersOptions {
 	db: Database;
@@ -237,19 +254,27 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 		return agent;
 	}
 
-	async function insertKey(agentId: string, organizationId: string) {
+	async function insertKey(agentId: string, organizationId: string, expiresAt?: number) {
 		const key = await newKey();
 		const createdAt = new Date();
 		const keyId = crypto.randomUUID();
 		await db
 			.insert(agentKey)
-			.values({ id: keyId, userId: agentId, organizationId, ...key, createdAt })
+			.values({
+				id: keyId,
+				userId: agentId,
+				organizationId,
+				...key,
+				createdAt,
+				expiresAt: expiresAt === undefined ? null : new Date(expiresAt),
+			})
 			.run();
 		const info: AgentKeyInfo = {
 			id: keyId,
 			start: key.start,
 			createdAt: createdAt.getTime(),
 			lastUsedAt: null,
+			expiresAt: expiresAt ?? null,
 		};
 		return { info, secret: key.secret };
 	}
@@ -288,6 +313,7 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 					hash: { type: "string", required: true, unique: true },
 					createdAt: { type: "date", required: true },
 					lastUsedAt: { type: "date", required: false },
+					expiresAt: { type: "date", required: false },
 				},
 			},
 		},
@@ -313,6 +339,7 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 								start: agentKey.start,
 								createdAt: agentKey.createdAt,
 								lastUsedAt: agentKey.lastUsedAt,
+								expiresAt: agentKey.expiresAt,
 							},
 						})
 						.from(member)
@@ -337,6 +364,7 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 								start: row.key.start,
 								createdAt: row.key.createdAt.getTime(),
 								lastUsedAt: row.key.lastUsedAt?.getTime() ?? null,
+								expiresAt: row.key.expiresAt?.getTime() ?? null,
 							});
 						}
 					}
@@ -348,7 +376,7 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 				"/agents/create",
 				{
 					method: "POST",
-					body: z.object({ organizationId: id, name: agentName }),
+					body: z.object({ organizationId: id, name: agentName, expiresAt: keyExpiry.optional() }),
 					use: [sessionMiddleware],
 				},
 				async (ctx) => {
@@ -387,7 +415,7 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 					]);
 					let key: Awaited<ReturnType<typeof insertKey>>;
 					try {
-						key = await insertKey(agentId, organizationId);
+						key = await insertKey(agentId, organizationId, ctx.body.expiresAt);
 						await changed(organizationId, agentId);
 					} catch (error) {
 						// The member is there but nobody was shown a key for it: take back exactly the rows
@@ -448,7 +476,7 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 				"/agents/create-key",
 				{
 					method: "POST",
-					body: z.object({ agentId: id }),
+					body: z.object({ agentId: id, expiresAt: keyExpiry.optional() }),
 					use: [sessionMiddleware],
 				},
 				async (ctx) => {
@@ -463,7 +491,7 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 							message: `An agent can have ${MAX_KEYS_PER_AGENT} keys. Revoke one first.`,
 						});
 					}
-					const key = await insertKey(agent.id, agent.organizationId);
+					const key = await insertKey(agent.id, agent.organizationId, ctx.body.expiresAt);
 					await audit(ctx, agent.organizationId, {
 						actorId: ctx.context.session.user.id,
 						action: "agent.keyCreated",

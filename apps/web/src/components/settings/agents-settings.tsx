@@ -148,6 +148,7 @@ function CreateAgentForm({ onCreated }: { onCreated: (key: NewKey) => void }) {
 	const { id: organizationId } = useWorkspace();
 	const router = useRouter();
 	const [name, setName] = useState("");
+	const [expiresAt, setExpiresAt] = useState("");
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
@@ -155,7 +156,11 @@ function CreateAgentForm({ onCreated }: { onCreated: (key: NewKey) => void }) {
 		event.preventDefault();
 		setPending(true);
 		setError(null);
-		const result = await authClient.agents.create({ organizationId, name: name.trim() });
+		const result = await authClient.agents.create({
+			organizationId,
+			name: name.trim(),
+			expiresAt: expiresAt ? new Date(expiresAt).getTime() : undefined,
+		});
 		setPending(false);
 		if (result.error || !result.data) {
 			setError(result.error?.message ?? "Could not create the agent");
@@ -163,6 +168,7 @@ function CreateAgentForm({ onCreated }: { onCreated: (key: NewKey) => void }) {
 		}
 		onCreated({ agentName: result.data.agent.name, secret: result.data.key });
 		setName("");
+		setExpiresAt("");
 		await router.invalidate();
 	}
 
@@ -177,6 +183,13 @@ function CreateAgentForm({ onCreated }: { onCreated: (key: NewKey) => void }) {
 					maxLength={80}
 					required
 					className="sm:flex-1"
+				/>
+				<Input
+					type="datetime-local"
+					value={expiresAt}
+					onChange={(event) => setExpiresAt(event.target.value)}
+					aria-label="First key expiry (optional)"
+					className="sm:w-56"
 				/>
 				<Button type="submit" disabled={pending || !name.trim()}>
 					<Plus />
@@ -267,9 +280,13 @@ function AgentRow({ agent, onNewKey }: { agent: AgentInfo; onNewKey: (key: NewKe
 	const router = useRouter();
 	const [action, setAction] = useState<"rename" | "delete" | null>(null);
 	const [revoking, setRevoking] = useState<AgentKeyInfo | null>(null);
+	const [keyExpiresAt, setKeyExpiresAt] = useState("");
 
 	async function newKey() {
-		const result = await authClient.agents.createKey({ agentId: agent.id });
+		const result = await authClient.agents.createKey({
+			agentId: agent.id,
+			expiresAt: keyExpiresAt ? new Date(keyExpiresAt).getTime() : undefined,
+		});
 		if (result.error || !result.data) {
 			toast.error("Could not make a key", { description: result.error?.message });
 			return;
@@ -318,6 +335,13 @@ function AgentRow({ agent, onNewKey }: { agent: AgentInfo; onNewKey: (key: NewKe
 						Created {formatShortDate(agent.createdAt)}
 					</p>
 				</div>
+				<Input
+					type="datetime-local"
+					value={keyExpiresAt}
+					onChange={(event) => setKeyExpiresAt(event.target.value)}
+					aria-label={`New key expiry for ${agent.name} (optional)`}
+					className="h-8 w-48 text-xs"
+				/>
 				<Button variant="outline" size="sm" onClick={newKey}>
 					<KeyRound />
 					New key
@@ -355,6 +379,13 @@ function AgentRow({ agent, onNewKey }: { agent: AgentInfo; onNewKey: (key: NewKe
 							<span className="font-mono">{key.start}…</span>
 							<span className="text-muted-foreground" title={formatDateTime(key.createdAt)}>
 								Made {formatShortDate(key.createdAt)}
+							</span>
+							<span className="text-muted-foreground">
+								{key.expiresAt === null
+									? "No expiry"
+									: key.expiresAt <= Date.now()
+										? `Expired ${formatRelative(key.expiresAt)}`
+										: `Expires ${formatRelative(key.expiresAt)}`}
 							</span>
 							<span className="flex-1 text-muted-foreground">
 								{key.lastUsedAt === null ? "Never used" : `Used ${formatRelative(key.lastUsedAt)}`}
