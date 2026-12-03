@@ -1699,10 +1699,8 @@ export class WorkspaceDO extends DurableObject {
 		}
 		// The key backfill resumes a batch at a time, so a workspace with a long history catches
 		// up without spending its cold start on it. Its rows reply through the fallback meanwhile.
-		const backfillRemaining = await maintainReplyKeys(
-			this.#db,
-			await this.#sealerOrNull(),
-			(fn) => this.ctx.storage.transactionSync(fn),
+		const backfillRemaining = await maintainReplyKeys(this.#db, await this.#sealerOrNull(), (fn) =>
+			this.ctx.storage.transactionSync(fn),
 		);
 		// Cycles were just moved on, reminders sent, automations run and scheduled issues made, so one
 		// that is still due is a clock disagreement, or more than a batch: look again in a minute.
@@ -1714,21 +1712,22 @@ export class WorkspaceDO extends DurableObject {
 			webhookDeliveryUnavailable && deliveryAt !== null
 				? Math.max(deliveryAt, Date.now() + 60_000)
 				: (deliveryAt ?? Number.POSITIVE_INFINITY);
-		const next = more || backfillRemaining > 0
-			? Date.now()
-			: Math.min(
-					nextCaptureExpiry ?? Number.POSITIVE_INFINITY,
-					this.#compactionDue(),
-					nextDelivery,
-					nextDigestAt(this.#db) ?? Number.POSITIVE_INFINITY,
-					nextPushAt(this.#db) ?? Number.POSITIVE_INFINITY,
-					soon(nextSignalExpiry(this.#db)),
-					soon(nextCycleChange(this.#db, Date.now())),
-					soon(nextReminderAt(this.#db, Date.now())),
-					soon(nextAutomationsAt(this.#db)),
-					soon(nextRecurringAt(this.#db)),
-					soon(nextPanelDeadline(this.#db)),
-				);
+		const next =
+			more || backfillRemaining > 0
+				? Date.now()
+				: Math.min(
+						nextCaptureExpiry ?? Number.POSITIVE_INFINITY,
+						this.#compactionDue(),
+						nextDelivery,
+						nextDigestAt(this.#db) ?? Number.POSITIVE_INFINITY,
+						nextPushAt(this.#db) ?? Number.POSITIVE_INFINITY,
+						soon(nextSignalExpiry(this.#db)),
+						soon(nextCycleChange(this.#db, Date.now())),
+						soon(nextReminderAt(this.#db, Date.now())),
+						soon(nextAutomationsAt(this.#db)),
+						soon(nextRecurringAt(this.#db)),
+						soon(nextPanelDeadline(this.#db)),
+					);
 		await this.ctx.storage.setAlarm(next);
 	}
 

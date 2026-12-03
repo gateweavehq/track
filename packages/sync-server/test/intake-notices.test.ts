@@ -770,3 +770,128 @@ describe("the reply key digest migration", () => {
 		expect(await restarted.replyTarget(key)).toMatchObject({ email: "sam@customer.test" });
 	});
 });
+
+describe("the sweep under each key configuration", () => {
+	beforeEach(clearSecretKeys);
+	afterEach(clearSecretKeys);
+
+	it("holds every notice before any key is written when the configured key is invalid", async () => {
+		// A decision made on an unsealed deployment, then the key is set to garbage: the sweep
+		// must not generate or persist a plaintext key where the operator means sealing.
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace, as, file, key, sent } = await decidedRequest();
+		void key;
+		const second = await file("Dark mode", "lee@customer.test");
+		await as(owner, { name: "issue.accept", args: { id: second.id } });
+		webhookSecretSettings.SECRETS_KEY = "not base64 at all!!!";
+		const broken = await restartWorkspace(workspace);
+		await hookNotices(broken, sent);
+		const errors: string[] = [];
+		vi.spyOn(console, "error").mockImplementation((message: unknown) => {
+			errors.push(String(message));
+		});
+		const count = sent.length;
+		await runAlarm(broken);
+		expect(sent.length).toBe(count);
+		expect(errors.some((line) => line.includes("configured sealing key is invalid"))).toBe(true);
+		// Nothing persisted: the new row still holds no key at all.
+		expect((await storedRequester(broken, second.id))?.replyKey).toBeNull();
+		expect((await storedRequester(broken, second.id))?.notice).toBe("accepted");
+	});
+
+	it("mails a new notice in plaintext where sealing is never configured", async () => {
+		const { workspace, as, file, sent } = await setup();
+		const request = await file("Export to PDF", "sam@customer.test");
+		await as(owner, { name: "issue.accept", args: { id: request.id } });
+		await runAlarm(workspace);
+		expect(sent).toHaveLength(1);
+		const row = await storedRequester(workspace, request.id);
+		expect(row?.replyKey).toBe(sent[0]?.replyKey);
+		expect(row?.replyKey).toMatch(/^[a-z2-7]{26}$/);
+	});
+
+	it("does not enumerate unbackfilled rows when the index answers", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		const { workspace, as, file, key, sent } = await decidedRequest();
+		// A second keyed row, its digest never backfilled, stored as a malformed envelope that
+		// nothing may open: enumerating it would touch what the indexed hit makes unnecessary.
+		const other = await file("Dark mode", "lee@customer.test");
+		await as(owner, { name: "issue.accept", args: { id: other.id } });
+		await runAlarm(workspace);
+		expect(sent).toHaveLength(2);
+		await runInDurableObject(workspace, (_, state) =>
+			drizzle(state.storage, { schema })
+				.update(schema.requesters)
+				.set({ replyKey: "v1.malformed.not-an-envelope", replyKeyHash: null })
+				.where(eq(schema.requesters.issueId, other.id))
+				.run(),
+		);
+		// The malformed representation never reaches a reply path at all: the indexed key
+		// resolves, the row is left alone, and a key that is not indexed simply misses.
+		expect(await workspace.replyTarget(key)).toMatchObject({ email: "sam@customer.test" });
+		expect(await workspace.replyTarget("z".repeat(26))).toBeNull();
+	});
+});
+
+describe("the bounded backfill", () => {
+	beforeEach(clearSecretKeys);
+	afterEach(clearSecretKeys);
+
+	it("resumes across batches while every reply keeps resolving", async () => {
+		const { workspace, as, file, sent } = await setup();
+		const keys: string[] = [];
+		for (let n = 0; n < 12; n++) {
+			const issue = await file(`Request ${n}`, `customer-${n}@customer.test`);
+			await as(owner, { name: "issue.accept", args: { id: issue.id } });
+		}
+		await runAlarm(workspace);
+		expect(sent).toHaveLength(12);
+		for (const notice of sent) keys.push(notice.replyKey);
+		// Unwind the backfill, as a workspace from before the migration carries it.
+		await runInDurableObject(workspace, (_, state) =>
+			drizzle(state.storage, { schema })
+				.update(schema.requesters)
+				.set({ replyKeyHash: null })
+				.run(),
+		);
+		// One batch of five: the rest wait, and still resolve through the fallback.
+		const first = await runInDurableObject(workspace, async (_, state) => {
+			const db = drizzle(state.storage, { schema });
+			const { maintainReplyKeys } = await import("../src/requesters");
+			return maintainReplyKeys(db, null, (fn) => fn(), 5);
+		});
+		expect(first).toBeGreaterThan(0);
+		const backfilled = await runInDurableObject(workspace, (_, state) =>
+			drizzle(state.storage, { schema })
+				.select()
+				.from(schema.requesters)
+				.all()
+				.filter((row) => row.replyKeyHash !== null),
+		);
+		expect(backfilled.length).toBeLessThan(12);
+		expect(backfilled.length).toBeGreaterThan(0);
+		for (const key of keys.slice(0, 4)) {
+			expect(await workspace.replyTarget(key)).not.toBeNull();
+		}
+		// Batches resume until the history drains.
+		for (let round = 0; round < 10; round++) {
+			const remaining = await runInDurableObject(workspace, async (_, state) => {
+				const db = drizzle(state.storage, { schema });
+				const { maintainReplyKeys } = await import("../src/requesters");
+				return maintainReplyKeys(db, null, (fn) => fn(), 5);
+			});
+			if (remaining === 0) break;
+		}
+		const drained = await runInDurableObject(workspace, (_, state) =>
+			drizzle(state.storage, { schema })
+				.select()
+				.from(schema.requesters)
+				.all()
+				.filter((row) => row.replyKeyHash !== null),
+		);
+		expect(drained).toHaveLength(12);
+		for (const key of keys) {
+			expect(await workspace.replyTarget(key)).not.toBeNull();
+		}
+	});
+});
