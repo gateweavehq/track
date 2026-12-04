@@ -1,4 +1,4 @@
-import { runInDurableObject } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import {
 	FEEDBACK_ACTOR_ID,
 	FEEDBACK_RECEIPT_DAYS,
@@ -304,6 +304,48 @@ describe("feedback intake grants", () => {
 		);
 		expect(after).toHaveLength(1);
 		expect(after[0]?.expiresAt).toBe(before[0]?.expiresAt);
+	});
+
+	it("prunes expired receipts during idle compaction and keeps current deliveries replayable", async () => {
+		const { ws, generation, send } = await setup();
+		const fields = { sentAt: new Date().toISOString() };
+		expect(answer(await send(fields, generation, "delivery-expired")).filed).toBe(true);
+		const current = answer(await send(fields, generation, "delivery-current"));
+		expect(current.issue?.key).toBe("ENG-2");
+		const { issues, version } = await ws.snapshot(owner);
+		expect(issues).toHaveLength(2);
+		expect(issues.map((issue) => whole(issue).intake)).toEqual([true, true]);
+
+		const receipts = () =>
+			runInDurableObject(ws, (_, state) =>
+				dbOf(state.storage).select().from(schema.feedbackReceipts).all(),
+			);
+		const before = await receipts();
+		expect(before).toHaveLength(2);
+		const retained = before.filter((receipt) => receipt.deliveryId === "delivery-current");
+		expect(retained).toHaveLength(1);
+		await runInDurableObject(ws, (_, state) => {
+			dbOf(state.storage)
+				.update(schema.feedbackReceipts)
+				.set({ expiresAt: Date.now() })
+				.where(eq(schema.feedbackReceipts.deliveryId, "delivery-expired"))
+				.run();
+		});
+
+		expect(await runDurableObjectAlarm(ws)).toBe(true);
+		expect(await receipts()).toEqual(retained);
+		expect(await ws.snapshot(owner)).toMatchObject({ issues, version });
+
+		// Make the next scheduled compaction due without waiting six hours.
+		await runInDurableObject(ws, (_, state) => {
+			dbOf(state.storage).delete(schema.meta).where(eq(schema.meta.key, "compaction_due")).run();
+		});
+		expect(await runDurableObjectAlarm(ws)).toBe(true);
+		expect(await receipts()).toEqual(retained);
+		expect(await ws.snapshot(owner)).toMatchObject({ issues, version });
+
+		expect(answer(await send(fields, generation, "delivery-current"))).toEqual(current);
+		expect((await ws.snapshot(owner)).issues).toEqual(issues);
 	});
 
 	it("fences feedback authority across real removal and deterministic restore", async () => {

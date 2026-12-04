@@ -607,6 +607,10 @@ function meetsThreshold(source: Source, severity: Signal["severity"]) {
 
 const feedbackActor = { id: FEEDBACK_ACTOR_ID, name: "Feedback", type: "system" } as const;
 
+export function pruneExpiredFeedbackReceipts(db: Db, now: number): void {
+	db.delete(schema.feedbackReceipts).where(lte(schema.feedbackReceipts.expiresAt, now)).run();
+}
+
 function processFeedbackEvent(
 	db: Db,
 	changes: ChangeSet,
@@ -617,7 +621,7 @@ function processFeedbackEvent(
 	now: number,
 ): Outcome {
 	if (!projectionHash) return { ...changes.result(), response: { status: 400 } };
-	db.delete(schema.feedbackReceipts).where(lte(schema.feedbackReceipts.expiresAt, now)).run();
+	pruneExpiredFeedbackReceipts(db, now);
 	const grant = db
 		.select()
 		.from(schema.feedbackGrants)

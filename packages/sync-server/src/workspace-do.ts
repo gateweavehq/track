@@ -192,6 +192,7 @@ import {
 	feedbackProjectionHash,
 	nextSignalExpiry,
 	processSourceEvent,
+	pruneExpiredFeedbackReceipts,
 	pruneExpiredSignals,
 	type SourceEventResult,
 } from "./source-events";
@@ -1749,6 +1750,7 @@ export class WorkspaceDO extends DurableObject {
 				compact(this.#db, now, RETENTION);
 				pruneDeliveries(this.#db, now);
 				pruneAudit(this.#db, now);
+				pruneExpiredFeedbackReceipts(this.#db, now);
 				const value = String(now + COMPACTION_INTERVAL_MS);
 				this.#db
 					.insert(schema.meta)
