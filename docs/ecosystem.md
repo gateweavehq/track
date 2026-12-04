@@ -16,27 +16,27 @@ copy of the team. Gateweave products share one account, one workspace and one wa
 data, so they work on their own and get better together. They are also built for AI agents to
 work in alongside people, not bolted onto afterwards.
 
-Every product follows the same principles as Track:
+The open products follow the same principles as Track:
 
 - **Cloudflare-native.** Workers, Durable Objects, D1 and R2. Nothing to operate, and one
   deploy per product.
 - **Local-first.** Data is replicated to the client, so the UI is instant and works offline.
-- **Open source.** AGPL-3.0, self-hostable, with a hosted cloud for teams that prefer it.
+- **Open source.** AGPL-3.0-only and self-hostable, with a hosted cloud for teams that prefer it.
 
 ## Products
 
-| Product       | What it does                                                               | Status                                                                                                             |
-| ------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| **Track**     | Issues, projects and planning for product teams                            | Early access                                                                                                       |
-| **Agents**    | Coding agents' setups, and agents and teams that run on their own          | Early access ([gateweavehq/agents](https://github.com/gateweavehq/agents))                                         |
-| **ID**        | Single sign-on, passkeys and access to internal apps                       | Early access ([gateweavehq/id](https://github.com/gateweavehq/id))                                                 |
-| **Guard**     | Security in one place for teams on Cloudflare; it only reads               | Early access ([gateweavehq/guard](https://github.com/gateweavehq/guard))                                           |
-| **Growth**    | Ranks daily marketing tasks for a workspace using Track and search metrics | Waitlist ([growth.gateweave.com](https://growth.gateweave.com)); private repository, the one exception to AGPL-3.0 |
-| **Mail**      | Mailboxes for people and agents on your own domain                         | Early access ([gateweavehq/mail](https://github.com/gateweavehq/mail))                                             |
-| **PulseGate** | Live human approval of an agent's actions that cannot be undone            | Founding Beta, full passkey flow on staging ([gateweavehq/pulse-gate](https://github.com/gateweavehq/pulse-gate))  |
-| **Backup**    | D1, Durable Object and R2 backups, encrypted and restore-tested            | In use, pre-release ([docs](https://docs.gateweave.com/backup/))                                                   |
-| **CRM**       | Contacts, companies and deals                                              | Proposed                                                                                                           |
-| **ERP**       | Invoicing, inventory and orders, one module at a time                      | Later                                                                                                              |
+| Product       | What it does                                                               | Status                                                                                                                              |
+| ------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **Track**     | Issues, projects and planning for product teams                            | Early access                                                                                                                        |
+| **Agents**    | Coding agents' setups, and agents and teams that run on their own          | Early access ([gateweavehq/agents](https://github.com/gateweavehq/agents))                                                          |
+| **ID**        | Single sign-on, passkeys and access to internal apps                       | Early access ([gateweavehq/id](https://github.com/gateweavehq/id))                                                                  |
+| **Guard**     | Security in one place for teams on Cloudflare; it only reads               | Early access ([gateweavehq/guard](https://github.com/gateweavehq/guard))                                                            |
+| **Growth**    | Ranks daily marketing tasks for a workspace using Track and search metrics | Waitlist ([growth.gateweave.com](https://growth.gateweave.com)); private repository                                                 |
+| **Mail**      | Mailboxes for people and agents on your own domain                         | Early access ([gateweavehq/mail](https://github.com/gateweavehq/mail))                                                              |
+| **PulseGate** | Live human approval of an agent's actions that cannot be undone            | Founding Beta, full passkey flow on staging; not yet licensed ([gateweavehq/pulse-gate](https://github.com/gateweavehq/pulse-gate)) |
+| **Backup**    | D1, Durable Object and R2 backups, encrypted and restore-tested            | In use, pre-release ([docs](https://docs.gateweave.com/backup/))                                                                    |
+| **CRM**       | Contacts, companies and deals                                              | Proposed                                                                                                                            |
+| **ERP**       | Invoicing, inventory and orders, one module at a time                      | Later                                                                                                                               |
 
 For Track's built-in rules and external workflow templates, see the [automation guide](automation.md).
 
@@ -76,7 +76,6 @@ It offers:
   is what Cloudflare Tunnel and Cloudflare Access already do. Gateweave ID is the identity
   provider behind Access and sets both up from one screen, so there is no tunnel server to build
   or run.
-- SAML, SCIM provisioning and audit export are enterprise features in `ee/`.
 
 ### Data stays per product
 
@@ -163,13 +162,10 @@ same time as the sync engine. Every product gets the same keyboard-first command
 
 ## Open source and business
 
-- Every product is AGPL-3.0 and self-hostable, except Growth, which is in a private repository.
-- Enterprise features (SAML SSO, audit export, advanced permissions) live in an `ee/` directory
-  under a commercial license: the open-core model.
-- **Gateweave Cloud** hosts every product. A workspace subscribes to the products it uses, and
-  bundles cost less than the sum of their parts.
-- One contributor license agreement covers every Gateweave project, so contributions can ship in
-  both the open-source and commercial editions.
+- Track, Agents, ID, Guard, Mail and Backup are AGPL-3.0-only and self-hostable. Growth is in a
+  private repository, and PulseGate is not yet licensed.
+- **Gateweave Cloud** hosts products for subscribing workspaces.
+- One contributor license agreement covers every Gateweave project.
 
 ## Decisions for the maintainer
 
