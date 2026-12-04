@@ -24,6 +24,7 @@ export function FlowsReview({ workspace, issueId }: { workspace: string; issueId
 
 function IssueFlowsReview({ workspace, issueId }: { workspace: string; issueId: string }) {
 	const [timeline, setTimeline] = useState<FlowsTimeline | null>(null);
+	const [timelineFailed, setTimelineFailed] = useState(false);
 	const [state, setState] = useState<State | null>(null);
 	const [message, setMessage] = useState("");
 	const [busy, setBusy] = useState(false);
@@ -89,7 +90,6 @@ function IssueFlowsReview({ workspace, issueId }: { workspace: string; issueId: 
 		timelineRead.current?.abort();
 		const controller = new AbortController();
 		timelineRead.current = controller;
-		setTimeline(null);
 		try {
 			const response = await fetch("/api/flows-pilot/timeline", {
 				method: "POST",
@@ -97,11 +97,19 @@ function IssueFlowsReview({ workspace, issueId }: { workspace: string; issueId: 
 				body: JSON.stringify({ workspace, issueId }),
 				signal: controller.signal,
 			});
-			if (!response.ok) return;
+			if (controller.signal.aborted) return;
+			if (response.status === 401 || response.status === 403 || response.status === 404) {
+				setTimeline(null);
+				setTimelineFailed(false);
+				return;
+			}
+			if (!response.ok) throw new Error();
 			const view: FlowsTimeline = await response.json();
-			if (!controller.signal.aborted) setTimeline(view);
+			if (controller.signal.aborted) return;
+			setTimeline(view);
+			setTimelineFailed(false);
 		} catch {
-			// Recheck can retry a failed request.
+			if (!controller.signal.aborted) setTimelineFailed(true);
 		}
 	}, [workspace, issueId]);
 	useEffect(() => {
@@ -157,7 +165,7 @@ function IssueFlowsReview({ workspace, issueId }: { workspace: string; issueId: 
 			if (!controller.signal.aborted) setBusy(false);
 		}
 	}
-	if (!available && !timeline?.linked) return null;
+	if (!available && !timeline?.linked && !timelineFailed) return null;
 	const indicator = new URLSearchParams(window.location.search).get("flows");
 	const result = ["approved", "rejected", "stale", "denied", "uncertain"].includes(indicator ?? "")
 		? indicator
@@ -185,6 +193,7 @@ function IssueFlowsReview({ workspace, issueId }: { workspace: string; issueId: 
 			)}
 			{result && <p role="status">Decision return: {result}. Recheck the current review.</p>}
 			{message && <p role="status">{message}</p>}
+			{timelineFailed && <p role="status">Timeline unavailable. Recheck to try again.</p>}
 			{item && (
 				<div className="min-w-0 space-y-1 break-words">
 					<p>

@@ -129,3 +129,49 @@ it("shows stored Growth reports when the current review is unavailable", async (
 	]);
 	expect(page.queryByRole("button", { name: "Approve" })).toBeNull();
 });
+
+it("keeps stored reports and the retry button through a failed timeline refresh", async () => {
+	const refresh = Promise.withResolvers<Response>();
+	const timeline = vi
+		.fn<() => Promise<Response>>()
+		.mockResolvedValueOnce(
+			Response.json({
+				linked: true,
+				earlier: false,
+				transitions: [{ sequence: 1, state: "waiting" }],
+			}),
+		)
+		.mockReturnValueOnce(refresh.promise)
+		.mockResolvedValueOnce(new Response(null, { status: 403 }));
+	vi.stubGlobal("fetch", async (url: string) =>
+		url.endsWith("/timeline") ? timeline() : new Response(null, { status: 404 }),
+	);
+	const page = render(<FlowsReview workspace="pilot" issueId="issue" />);
+	await page.findByRole("region", { name: "Flows timeline" });
+	const retry = page.getByRole("button", { name: "Recheck" });
+	retry.focus();
+	fireEvent.click(retry);
+	expect(page.getByText("Growth reported waiting")).toBeTruthy();
+	expect(document.activeElement).toBe(retry);
+	refresh.resolve(new Response(null, { status: 503 }));
+	await page.findByText(/Timeline unavailable/);
+	expect(page.getByText("Growth reported waiting")).toBeTruthy();
+	fireEvent.click(retry);
+	await waitFor(() => expect(page.queryByText("Growth reported waiting")).toBeNull());
+	expect(page.queryByRole("button", { name: "Recheck" })).toBeNull();
+});
+
+it("lets the member recheck an initial timeline failure when the review is absent", async () => {
+	const timeline = vi
+		.fn<() => Promise<Response>>()
+		.mockRejectedValueOnce(new Error("unavailable"))
+		.mockResolvedValueOnce(new Response(null, { status: 404 }));
+	vi.stubGlobal("fetch", async (url: string) =>
+		url.endsWith("/timeline") ? timeline() : new Response(null, { status: 404 }),
+	);
+	const page = render(<FlowsReview workspace="pilot" issueId="issue" />);
+	await page.findByText(/Timeline unavailable/);
+	await page.findByRole("region", { name: "Flows timeline" });
+	fireEvent.click(page.getByRole("button", { name: "Recheck" }));
+	await waitFor(() => expect(page.queryByRole("button", { name: "Recheck" })).toBeNull());
+});
