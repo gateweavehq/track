@@ -88,7 +88,7 @@ async function setup() {
 
 describe("feedback intake grants", () => {
 	it("files one privacy-marked intake request and a minimal receipt", async () => {
-		const { ws, send, generation } = await setup();
+		const { ws, mutate, send, generation } = await setup();
 		const response = answer(await send());
 		expect(response).toMatchObject({ filed: true, issue: { key: "ENG-1" } });
 		const issues = (await ws.snapshot(owner)).issues;
@@ -119,6 +119,10 @@ describe("feedback intake grants", () => {
 		});
 		expect(proof.receipts[0]?.projectionHash).toMatch(/^[0-9a-f]{64}$/);
 		expect(JSON.stringify(proof.receipts[0])).not.toContain("A note with");
+		expect(await ws.flowsReviewIssue(issue.id)).toBeNull();
+		expect((await mutate({ name: "issue.accept", args: { id: issue.id } })).ok).toBe(true);
+		expect((await ws.issue(issue.id))?.intake).toBe(false);
+		expect(await ws.flowsReviewIssue(issue.id)).toBeNull();
 	});
 
 	it("reuses the receipt for concurrent exact retries and refuses a changed projection", async () => {

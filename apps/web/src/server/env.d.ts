@@ -36,6 +36,10 @@ declare namespace Cloudflare {
 		 * including unset, is production as far as Turnstile's test keys are concerned.
 		 */
 		GATEWEAVE_ENVIRONMENT?: string;
+		/** Staging-only exact issue mapping; absent keeps the pilot off. */
+		TRACK_FLOWS_PILOT?: string;
+		TRACK_FLOWS_GROWTH_CLIENT_ID?: string;
+		GROWTH_FLOWS_REVIEW?: Fetcher;
 		/**
 		 * Turnstile's site key and secret key, which turn on teams' public request forms. Without
 		 * both, no form takes requests.

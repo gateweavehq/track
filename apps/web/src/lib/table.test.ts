@@ -26,6 +26,7 @@ function issue(id: string, overrides: Partial<Issue> = {}): Issue {
 		updatedAt: 0,
 		archivedAt: null,
 		intake: false,
+		outboundExcluded: false,
 		...overrides,
 	};
 }

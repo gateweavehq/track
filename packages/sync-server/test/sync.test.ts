@@ -90,7 +90,11 @@ function overhead(row: object, columns: Record<string, Column>): number {
 	let text = 0;
 	const widest = Object.entries(row).map(([key, value]) => {
 		const column = columns[key];
-		if (!column) throw new Error(`No column for ${key}`);
+		if (!column) {
+			// A derived flag the row carries beside its stored columns, fixed-width in JSON.
+			if (typeof value === "boolean") return [key, false];
+			throw new Error(`No column for ${key}`);
+		}
 		if (column.dataType === "number") return [key, Number.MAX_SAFE_INTEGER];
 		if (column.dataType === "boolean") return [key, false];
 		text += bytes(value);
@@ -801,6 +805,7 @@ describe("archive", () => {
 		cycleId: null,
 		parentId: null,
 		estimate: 3,
+		outboundExcluded: false,
 		archivedAt: expect.any(Number),
 		...fields,
 	});
@@ -1989,6 +1994,152 @@ describe("intake", () => {
 			reason: "invalid",
 			message: "Accept or decline the request before archiving it",
 		});
+	});
+});
+
+describe("outbound exclusion", () => {
+	/** The form key of the workspace's first team, with the team's form intake on. */
+	async function formKeyOf(workspace: Workspace, admin: TestClient) {
+		await admin.apply({
+			name: "team.update",
+			args: { id: TEAM_ID, patch: { intakeForm: true } },
+		});
+		const keys = await workspace.teamIntakeKeys(owner, TEAM_ID);
+		if (!keys.ok || !keys.value.formKey) throw new Error("No form key");
+		return keys.value.formKey;
+	}
+
+	it("carries a protected request's exclusion in the snapshot, ordinary issues clear", async () => {
+		const { workspace, admin } = await withTeam();
+		const key = await formKeyOf(workspace, admin);
+		await createIssue(admin, "issue-ordinary");
+		const filed = await workspace.fileRequest({
+			via: "form",
+			key,
+			title: "Respondent words",
+			description: null,
+			sortOrder: "a9",
+			outboundExcluded: true,
+		});
+		expect(filed).toBe(true);
+		const plain = await workspace.fileRequest({
+			via: "form",
+			key,
+			title: "Ordinary request",
+			description: null,
+			sortOrder: "b0",
+		});
+		expect(plain).toBe(true);
+
+		const snapshot = await snapshotOf(workspace);
+		const byTitle = new Map(snapshot.issues.map((issue) => [issue.title, issue]));
+		expect(byTitle.get("Respondent words")).toMatchObject({
+			intake: true,
+			outboundExcluded: true,
+		});
+		expect(byTitle.get("Ordinary request")).toMatchObject({
+			intake: true,
+			outboundExcluded: false,
+		});
+		expect(byTitle.get("Ship sync")).toMatchObject({
+			intake: false,
+			outboundExcluded: false,
+		});
+	});
+
+	it("carries the exclusion in the ops a live or reconnecting client hears", async () => {
+		const { workspace, admin } = await withTeam();
+		const key = await formKeyOf(workspace, admin);
+		const live = await TestClient.live(workspace, alice);
+		const before = (await snapshotOf(workspace)).version;
+		// The reconnecting client parts before the request is filed.
+		const away = await TestClient.connect(workspace, alice);
+
+		await workspace.fileRequest({
+			via: "form",
+			key,
+			title: "Private report",
+			description: null,
+			sortOrder: "a9",
+			outboundExcluded: true,
+		});
+
+		const opOf = (client: TestClient) => {
+			const op = client.ops().find((op) => op.entity === "issue" && op.op === "put");
+			return op?.op === "put" ? op.data : undefined;
+		};
+		await live.op((op) => op.entity === "issue" && op.op === "put");
+		expect(opOf(live)).toMatchObject({ outboundExcluded: true, intake: true });
+
+		const ready = await away.hello(before);
+		expect(ready.type).toBe("ready");
+		expect(opOf(away)).toMatchObject({ outboundExcluded: true, intake: true });
+	});
+
+	it("keeps the exclusion on archived rows, slim in the replica and whole in the archive", async () => {
+		const { workspace, admin } = await withTeam();
+		const key = await formKeyOf(workspace, admin);
+		await workspace.fileRequest({
+			via: "form",
+			key,
+			title: "Protected, later done",
+			description: null,
+			sortOrder: "a9",
+			outboundExcluded: true,
+		});
+		const viewer = await TestClient.live(workspace, alice);
+		const snapshot = await snapshotOf(workspace);
+		const protectedIssue = snapshot.issues.find((issue) => issue.title === "Protected, later done");
+		if (!protectedIssue) throw new Error("Not filed");
+		// Ordinary beside it, so both kinds of row load together.
+		await admin.apply({
+			name: "issue.create",
+			args: {
+				id: "issue-ordinary",
+				teamId: TEAM_ID,
+				title: "Ordinary old",
+				status: "done",
+				sortOrder: "a1",
+			},
+		});
+		const ordinary = { id: "issue-ordinary" };
+		await admin.apply({ name: "issue.archive", args: { id: ordinary.id, archived: true } });
+
+		await admin.apply({ name: "issue.accept", args: { id: protectedIssue.id } });
+		await admin.apply({
+			name: "issue.update",
+			args: { id: protectedIssue.id, baseVersion: 0, patch: { status: "done" } },
+		});
+		expect(
+			await admin.mutate({
+				name: "issue.archive",
+				args: { id: protectedIssue.id, archived: true },
+			}),
+		).toMatchObject({ type: "ack" });
+		await viewer.op(
+			(op) =>
+				op.entity === "issue" &&
+				op.op === "put" &&
+				op.id === protectedIssue.id &&
+				op.data.archivedAt !== null,
+		);
+		const putData = (op: Op | undefined) => (op?.op === "put" ? op.data : undefined);
+		const slimRow = putData(
+			viewer
+				.ops()
+				.find((op) => op.entity === "issue" && op.id === protectedIssue.id && op.op === "put"),
+		);
+		expect(slimRow).toMatchObject({ outboundExcluded: true });
+		const slimOrdinary = putData(
+			viewer.ops().find((op) => op.entity === "issue" && op.id === ordinary.id && op.op === "put"),
+		);
+		expect(slimOrdinary).toMatchObject({ outboundExcluded: false });
+
+		const whole = await workspace.archivedIssues(owner, { teamId: null });
+		if (!whole.ok || whole.value === "too_large") throw new Error("Not the whole archive");
+		const rows = new Map(whole.value.issues.map((issue) => [issue.id, issue]));
+		expect(rows.get(protectedIssue.id)).toMatchObject({ outboundExcluded: true });
+		expect(rows.get(ordinary.id)).toMatchObject({ outboundExcluded: false });
 	});
 });
 

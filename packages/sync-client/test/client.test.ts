@@ -884,6 +884,7 @@ describe("archive", () => {
 			cycleId: null,
 			parentId: null,
 			estimate: 2,
+			outboundExcluded: false,
 			archivedAt: expect.any(Number),
 		};
 		for (const client of [alice, bob]) {

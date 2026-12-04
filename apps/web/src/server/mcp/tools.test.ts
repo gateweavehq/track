@@ -287,6 +287,7 @@ class FakeWorkspace implements WorkspaceAccess {
 				updatedAt: Date.UTC(2026, 9, 27),
 				archivedAt: null,
 				intake: args.intake ?? false,
+				outboundExcluded: false,
 			});
 		} else if (mutation.name === "issue.update") {
 			const { id, patch } = mutation.args;

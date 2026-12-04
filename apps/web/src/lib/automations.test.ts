@@ -36,6 +36,7 @@ function issue(id: string, status: string, months: number, fields: Partial<Issue
 		updatedAt: NOW - months * AUTOMATION_MONTH_MS - 60_000,
 		archivedAt: null,
 		intake: false,
+		outboundExcluded: false,
 		...fields,
 	};
 }
