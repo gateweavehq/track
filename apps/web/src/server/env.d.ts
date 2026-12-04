@@ -38,6 +38,8 @@ declare namespace Cloudflare {
 		GATEWEAVE_ENVIRONMENT?: string;
 		/** Staging-only exact issue mapping; absent keeps the pilot off. */
 		TRACK_FLOWS_PILOT?: string;
+		/** Staging-only producer registry. */
+		TRACK_FLOWS_TIMELINE_SOURCES?: string;
 		TRACK_FLOWS_GROWTH_CLIENT_ID?: string;
 		GROWTH_FLOWS_REVIEW?: Fetcher;
 		/**

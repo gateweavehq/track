@@ -45,6 +45,12 @@
    The events gateway (`apps/web/src/server/events.ts`, `POST /api/events`) admits a source by its
    bearer key hash in D1 and its active source row in the workspace object, which also refuses a
    key revoked since the lookup. It reads no cookies.
+   The Flows pilot (`/api/flows-pilot/ingest`) is restricted to the exact Track staging
+   origin. It resolves a scoped source key and a fixed workspace, issue and producer role
+   before reaching the object. The same transactional source checks apply and the object
+   checks the issue is eligible in the source's team. Its private `/timeline` read follows
+   the Flows review's same-origin session and D1 membership checks and rechecks the member
+   and issue in the object.
    The intake-keys gateway (`apps/web/src/server/intake-keys.ts`, `POST /api/intake/keys`) admits
    an owner or admin's session from Track's own origin, checked against D1 membership, and the
    object checks the member's current role again before reading a team's keys. The answer is

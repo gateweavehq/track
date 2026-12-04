@@ -1,3 +1,4 @@
+import type { FlowsTimeline } from "@gateweave/track-sync-server";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "#/components/ui/button";
 
@@ -22,6 +23,7 @@ export function FlowsReview({ workspace, issueId }: { workspace: string; issueId
 }
 
 function IssueFlowsReview({ workspace, issueId }: { workspace: string; issueId: string }) {
+	const [timeline, setTimeline] = useState<FlowsTimeline | null>(null);
 	const [state, setState] = useState<State | null>(null);
 	const [message, setMessage] = useState("");
 	const [busy, setBusy] = useState(false);
@@ -32,6 +34,7 @@ function IssueFlowsReview({ workspace, issueId }: { workspace: string; issueId: 
 		Boolean(new URLSearchParams(window.location.search).get("flows")),
 	);
 	const read = useRef<AbortController | null>(null);
+	const timelineRead = useRef<AbortController | null>(null);
 	const start = useRef<AbortController | null>(null);
 	const current = useRef(0);
 	const decisionAllowed = useRef(false);
@@ -82,6 +85,29 @@ function IssueFlowsReview({ workspace, issueId }: { workspace: string; issueId: 
 			start.current?.abort();
 		};
 	}, [recheck]);
+	const loadTimeline = useCallback(async () => {
+		timelineRead.current?.abort();
+		const controller = new AbortController();
+		timelineRead.current = controller;
+		setTimeline(null);
+		try {
+			const response = await fetch("/api/flows-pilot/timeline", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ workspace, issueId }),
+				signal: controller.signal,
+			});
+			if (!response.ok) return;
+			const view: FlowsTimeline = await response.json();
+			if (!controller.signal.aborted) setTimeline(view);
+		} catch {
+			// Recheck can retry a failed request.
+		}
+	}, [workspace, issueId]);
+	useEffect(() => {
+		void loadTimeline();
+		return () => timelineRead.current?.abort();
+	}, [loadTimeline]);
 	async function decide(decision: "approve" | "reject") {
 		if (!state || !decisionAllowed.current || busy || reading || blocked) return;
 		decisionAllowed.current = false;
@@ -131,7 +157,7 @@ function IssueFlowsReview({ workspace, issueId }: { workspace: string; issueId: 
 			if (!controller.signal.aborted) setBusy(false);
 		}
 	}
-	if (!available) return null;
+	if (!available && !timeline?.linked) return null;
 	const indicator = new URLSearchParams(window.location.search).get("flows");
 	const result = ["approved", "rejected", "stale", "denied", "uncertain"].includes(indicator ?? "")
 		? indicator
@@ -139,8 +165,24 @@ function IssueFlowsReview({ workspace, issueId }: { workspace: string; issueId: 
 	const item = state?.review;
 	const actionable = item?.outcome === "pending" && !item.consumed && item.expires_at > Date.now();
 	return (
-		<section aria-label="Flows review" className="min-w-0 space-y-2 rounded-md border p-3 text-sm">
-			<h2 className="font-medium">Flows review</h2>
+		<section
+			aria-label={available ? "Flows review" : "Flows timeline"}
+			className="min-w-0 space-y-2 rounded-md border p-3 text-sm"
+		>
+			<h2 className="font-medium">{available ? "Flows review" : "Flows timeline"}</h2>
+			{timeline?.linked && (
+				<div className="space-y-1">
+					<p>Release linked</p>
+					{timeline.earlier && <p>Showing the latest 32 reports.</p>}
+					{timeline.transitions.length > 0 && (
+						<ol aria-label="Growth reports" className="list-disc pl-4">
+							{timeline.transitions.map(({ sequence, state }) => (
+								<li key={sequence}>{`Growth reported ${state}`}</li>
+							))}
+						</ol>
+					)}
+				</div>
+			)}
 			{result && <p role="status">Decision return: {result}. Recheck the current review.</p>}
 			{message && <p role="status">{message}</p>}
 			{item && (
@@ -160,7 +202,15 @@ function IssueFlowsReview({ workspace, issueId }: { workspace: string; issueId: 
 				</div>
 			)}
 			<div className="flex flex-wrap gap-2">
-				<Button variant="outline" size="sm" disabled={busy} onClick={() => void recheck(true)}>
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={busy}
+					onClick={() => {
+						void loadTimeline();
+						if (available) void recheck(true);
+					}}
+				>
 					Recheck
 				</Button>
 				{state?.canDecide && actionable && ready && !reading && !busy && !blocked && (

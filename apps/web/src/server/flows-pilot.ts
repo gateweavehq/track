@@ -1,11 +1,17 @@
 import { env } from "cloudflare:workers";
 import { createHash, randomBytes } from "node:crypto";
 import { isAdminRole } from "@gateweave/track-protocol";
+import {
+	FLOWS_BODY_LIMIT,
+	type FlowsTarget,
+	flowsSourceBinding,
+} from "@gateweave/track-sync-server/flows-contract";
 import { and, eq, gt } from "drizzle-orm";
 import { z } from "zod";
 import { db, getAuth } from "./auth";
 import { readText } from "./body";
 import { schema } from "./db";
+import { eventSource, refuseSourceKey } from "./events";
 import { findMembership, workspaceStub } from "./workspaces";
 
 const TRACK = "https://track-staging.gateweave.com";
@@ -67,26 +73,9 @@ const pending = z
 	.strict();
 
 type Config = z.infer<typeof pilot>[number];
-function settings(): { mappings: Config[]; binding: Fetcher; clientId: string } | null {
-	if (
-		env.GATEWEAVE_ENVIRONMENT !== "staging" ||
-		env.TRACK_DEMO === "1" ||
-		!env.GROWTH_FLOWS_REVIEW ||
-		!env.TRACK_FLOWS_GROWTH_CLIENT_ID ||
-		!env.TRACK_FLOWS_PILOT ||
-		env.TRACK_FLOWS_PILOT.length > 12000
-	)
-		return null;
+function mappings(): Config[] | null {
+	if (!env.TRACK_FLOWS_PILOT || env.TRACK_FLOWS_PILOT.length > 12000) return null;
 	try {
-		if (
-			!z
-				.string()
-				.min(1)
-				.max(512)
-				.regex(/^[\x21-\x7e]+$/)
-				.safeParse(env.TRACK_FLOWS_GROWTH_CLIENT_ID).success
-		)
-			return null;
 		const parsed = pilot.safeParse(JSON.parse(env.TRACK_FLOWS_PILOT));
 		if (!parsed.success) return null;
 		const seen = new Set<string>();
@@ -97,13 +86,89 @@ function settings(): { mappings: Config[]; binding: Fetcher; clientId: string } 
 			seen.add(key);
 			releases.add(item.releaseKey);
 		}
-		return {
-			mappings: parsed.data,
-			binding: env.GROWTH_FLOWS_REVIEW,
-			clientId: env.TRACK_FLOWS_GROWTH_CLIENT_ID,
-		};
+		return parsed.data;
 	} catch {
 		return null;
+	}
+}
+
+function reviewSettings(): { binding: Fetcher; clientId: string } | null {
+	const binding = env.GROWTH_FLOWS_REVIEW;
+	const clientId = z
+		.string()
+		.min(1)
+		.max(512)
+		.regex(/^[\x21-\x7e]+$/)
+		.safeParse(env.TRACK_FLOWS_GROWTH_CLIENT_ID);
+	return binding && clientId.success ? { binding, clientId: clientId.data } : null;
+}
+
+const sourceBindings = z.array(flowsSourceBinding).min(1).max(32);
+
+function timelineTargets(pilotMappings: Config[]): (Config & FlowsTarget)[] | null {
+	const raw = env.TRACK_FLOWS_TIMELINE_SOURCES;
+	if (!raw || raw.length > 12000) return null;
+	try {
+		const parsed = sourceBindings.safeParse(JSON.parse(raw));
+		if (!parsed.success) return null;
+		const sources = new Set<string>();
+		const releases = new Set<string>();
+		const targets = [];
+		for (const binding of parsed.data) {
+			const mapping = pilotMappings.find(({ releaseKey }) => releaseKey === binding.releaseKey);
+			if (!mapping || releases.has(binding.releaseKey)) return null;
+			for (const id of [binding.agentsSourceId, binding.growthSourceId]) {
+				const key = `${mapping.workspaceId}\0${id}`;
+				if (sources.has(key)) return null;
+				sources.add(key);
+			}
+			releases.add(binding.releaseKey);
+			targets.push({ ...mapping, ...binding });
+		}
+		return targets;
+	} catch {
+		return null;
+	}
+}
+
+async function ingest(request: Request, targets: (Config & FlowsTarget)[]) {
+	const found = await eventSource(request);
+	if (!found) return refuseSourceKey(request);
+	const target = targets.find(
+		({ workspaceId, agentsSourceId, growthSourceId }) =>
+			workspaceId === found.workspaceId &&
+			(found.sourceId === agentsSourceId || found.sourceId === growthSourceId),
+	);
+	if (!target) return refuseSourceKey(request);
+	const { issueId, releaseKey, agentsSourceId, growthSourceId } = target;
+	const raw = await readText(request, FLOWS_BODY_LIMIT, true);
+	const result = await workspaceStub(found).flowsSourceEvent(
+		found.sourceId,
+		found.keyId,
+		{ issueId, releaseKey, agentsSourceId, growthSourceId },
+		raw,
+	);
+	switch (result.status) {
+		case 404:
+			return refuseSourceKey(request);
+		case 429:
+		case 503:
+			return Response.json(
+				{ error: result.status === 429 ? "too_many_requests" : "try_again" },
+				{
+					status: result.status,
+					headers: {
+						"cache-control": "no-store",
+						"retry-after": result.status === 429 ? String(result.retryAfter) : "60",
+					},
+				},
+			);
+		case 400:
+			return fail(400, "Invalid event");
+		case 409:
+			return fail(409, "Release timeline conflict");
+		case 200:
+			return json({ ok: true });
 	}
 }
 function json(value: unknown, status = 200) {
@@ -146,7 +211,7 @@ async function responseText(response: Response, limit: number): Promise<string |
 }
 
 export function isFlowsRequest(url: URL): boolean {
-	return /^\/api\/flows-pilot\/(review|start|callback)$/.test(url.pathname);
+	return /^\/api\/flows-pilot\/(review|start|callback|ingest|timeline)$/.test(url.pathname);
 }
 
 async function accessible(config: Config, slug: string, issueId: string, userId: string) {
@@ -189,18 +254,25 @@ function redirect(issue: z.infer<typeof pending>, outcome: string) {
 }
 
 export async function handleFlowsRequest(request: Request): Promise<Response> {
-	const config = settings();
-	if (!config) return fail(404, "Not found");
 	const url = new URL(request.url);
-	if (url.origin !== TRACK) return fail(404, "Not found");
+	if (url.origin !== TRACK || env.GATEWEAVE_ENVIRONMENT !== "staging" || env.TRACK_DEMO === "1")
+		return fail(404, "Not found");
+	const pilotMappings = mappings();
+	if (!pilotMappings) return fail(404, "Not found");
 	const callback = url.pathname.endsWith("/callback");
+	const timeline = url.pathname.endsWith("/timeline");
+	const delivery = url.pathname.endsWith("/ingest");
+	const targets = timeline || delivery ? timelineTargets(pilotMappings) : null;
+	const config = timeline || delivery ? null : reviewSettings();
+	if (!targets && !config) return fail(404, "Not found");
 	if (request.method !== (callback ? "GET" : "POST")) return fail(405, "Method not allowed");
+	if (delivery && targets) return ingest(request, targets);
 	if (request.headers.has("authorization")) return fail(403, "Session required");
 	if (!callback && request.headers.get("origin") !== TRACK)
 		return fail(403, "Cross-origin request");
 	const session = await getAuth().api.getSession({ headers: request.headers });
 	if (!session) return fail(401, "Not signed in");
-	if (callback) {
+	if (callback && config) {
 		const params = url.searchParams;
 		if (["state", "code", "error", "iss"].some((key) => params.getAll(key).length > 1))
 			return fail(400, "Invalid callback");
@@ -237,7 +309,7 @@ export async function handleFlowsRequest(request: Request): Promise<Response> {
 		}
 		if (value.sessionId !== session.session.id || value.userId !== session.user.id)
 			return fail(403, "Wrong session");
-		const mapping = config.mappings.find(
+		const mapping = pilotMappings.find(
 			(item) =>
 				item.workspaceId === value.workspaceId &&
 				item.issueId === value.issueId &&
@@ -313,12 +385,21 @@ export async function handleFlowsRequest(request: Request): Promise<Response> {
 	const input = action.data;
 	const member = await findMembership(db, input.workspace, session.user.id);
 	if (!member) return fail(404, "Not found");
-	const mapping = config.mappings.find(
+	const mapping = (targets ?? pilotMappings).find(
 		(item) => item.workspaceId === member.workspaceId && item.issueId === input.issueId,
 	);
 	if (!mapping) return fail(404, "Not found");
 	const access = await accessible(mapping, input.workspace, input.issueId, session.user.id);
 	if (!access) return fail(404, "Not found");
+	if (timeline) {
+		const view = await workspaceStub(access.member).flowsTimeline(
+			access.member.profile.id,
+			mapping.issueId,
+			mapping.releaseKey,
+		);
+		return view ? json(view) : fail(404, "Not found");
+	}
+	if (!config) return fail(404, "Not found");
 	if (url.pathname.endsWith("/start") && !isAdminRole(access.member.profile.role))
 		return fail(403, "Only workspace admins can decide");
 	const current = await canonical(config.binding, mapping.releaseKey);

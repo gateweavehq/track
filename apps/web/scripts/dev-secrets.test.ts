@@ -4,14 +4,18 @@ import { expect, it } from "vitest";
 import { unstable_readConfig } from "wrangler";
 import { devSecrets, OPTIONAL_SECRETS } from "./dev-secrets";
 
+// The timeline's producer registry is configured only on the staging Worker.
+const timelineSources = "TRACK_FLOWS_TIMELINE_SOURCES";
+
 // Scalar settings load from .dev.vars. Platform service bindings come from Wrangler.
-it("lets local dev load every optional string setting the Worker reads", () => {
+it("lets local dev load every optional local string setting", () => {
 	const declared = readFileSync(new URL("../src/server/env.d.ts", import.meta.url), "utf8");
-	const optional = [...declared.matchAll(/^\s+([A-Z][A-Z0-9_]+)\?:\s*string;/gm)].map(
-		(match) => match[1],
+	const optional = new Set(
+		Array.from(declared.matchAll(/^\s+([A-Z][A-Z0-9_]+)\?:\s*string;/gm), (match) => match[1]),
 	);
-	expect(optional).toContain("TURNSTILE_SECRET_KEY");
-	expect(new Set(OPTIONAL_SECRETS)).toEqual(new Set(optional));
+	expect(optional.has("TURNSTILE_SECRET_KEY")).toBe(true);
+	expect(optional.delete(timelineSources)).toBe(true);
+	expect(new Set(OPTIONAL_SECRETS)).toEqual(optional);
 });
 
 it("keeps the self-hosted settings table and example aligned with the declared names", () => {
@@ -40,8 +44,9 @@ it("keeps the self-hosted settings table and example aligned with the declared n
 	const documentedNames = new Set(
 		Array.from((table ?? "").matchAll(/^\|\s*`([A-Z][A-Z0-9_]+)`\s*\|/gm), (match) => match[1]),
 	);
-	expect.soft(exampleNames, ".dev.vars.example").toEqual(names);
 	expect(documentedNames, "Self-hosting settings table").toEqual(names);
+	expect(names.delete(timelineSources)).toBe(true);
+	expect(exampleNames, ".dev.vars.example").toEqual(names);
 });
 
 it("adds only the optional settings that .dev.vars sets", () => {

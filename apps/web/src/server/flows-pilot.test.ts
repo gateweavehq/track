@@ -1,10 +1,14 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { handleFlowsRequest } from "./flows-pilot";
+import { handleFlowsRequest, isFlowsRequest } from "./flows-pilot";
 
+const releaseKeys = vi.hoisted(() => ({
+	first: "release:gateweave-fixture/mmo-71@v1.2.3-rc1:linkedin",
+	second: "release:gateweave-fixture/mmo-71@v1.2.4:linkedin",
+}));
 const fixture = vi.hoisted(() => {
 	const review = {
 		approval_id: "4a135de0-f72c-4820-ae17-11cc266f3edd",
-		release_key: "fixture-release",
+		release_key: releaseKeys.first,
 		destination: { channel: "linkedin", account: "Exact account" },
 		text: "Exact draft",
 		source_evidence: "Exact evidence",
@@ -19,6 +23,10 @@ const fixture = vi.hoisted(() => {
 		review,
 		role: "owner",
 		session: "session-a",
+		member: true,
+		source: null as null | { sourceId: string; keyId: string; workspaceId: string; slug: string },
+		sourceEvent: vi.fn<(...args: unknown[]) => Promise<{ status: number; retryAfter?: number }>>(),
+		timeline: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
 		user: "user-a",
 		workspaceId: "workspace-a",
 		issue: { id: "issue-a", teamId: "team-a", number: 1, archivedAt: null, intake: false },
@@ -32,9 +40,10 @@ const env = vi.hoisted(() => ({
 	GATEWEAVE_ENVIRONMENT: "staging",
 	TRACK_DEMO: undefined as string | undefined,
 	TRACK_FLOWS_PILOT: JSON.stringify([
-		{ workspaceId: "workspace-a", issueId: "issue-a", releaseKey: "fixture-release" },
-		{ workspaceId: "workspace-b", issueId: "issue-b", releaseKey: "second-release" },
+		{ workspaceId: "workspace-a", issueId: "issue-a", releaseKey: releaseKeys.first },
+		{ workspaceId: "workspace-b", issueId: "issue-b", releaseKey: releaseKeys.second },
 	]),
+	TRACK_FLOWS_TIMELINE_SOURCES: undefined as string | undefined,
 	TRACK_FLOWS_GROWTH_CLIENT_ID: "public-client",
 	GROWTH_FLOWS_REVIEW: {
 		fetch: async (url: string, init: RequestInit) => {
@@ -55,7 +64,10 @@ const env = vi.hoisted(() => ({
 vi.mock("cloudflare:workers", () => ({ env }));
 vi.mock("./auth", () => ({
 	getAuth: () => ({
-		api: { getSession: () => ({ session: { id: fixture.session }, user: { id: fixture.user } }) },
+		api: {
+			getSession: () =>
+				fixture.session ? { session: { id: fixture.session }, user: { id: fixture.user } } : null,
+		},
 	}),
 	db: {
 		select: () => ({ from: () => ({ where: () => ({ get: async () => fixture.row }) }) }),
@@ -79,12 +91,23 @@ vi.mock("./auth", () => ({
 		}),
 	},
 }));
+vi.mock("./source-keys", () => ({
+	findSourceByKey: async (_db: unknown, key: string | null) => (key ? fixture.source : null),
+}));
+vi.mock("./rate-limit", () => ({
+	limitBadSourceKeys: async () => ({ allowed: true }),
+}));
 vi.mock("./workspaces", () => ({
-	findMembership: async () => ({
-		workspaceId: fixture.workspaceId,
-		profile: { id: fixture.user, role: fixture.role },
-	}),
+	findMembership: async () =>
+		fixture.member
+			? {
+					workspaceId: fixture.workspaceId,
+					profile: { id: fixture.user, role: fixture.role },
+				}
+			: null,
 	workspaceStub: () => ({
+		flowsSourceEvent: fixture.sourceEvent,
+		flowsTimeline: fixture.timeline,
 		flowsReviewIssue: async () =>
 			fixture.excluded || fixture.issue.intake || fixture.issue.archivedAt !== null
 				? null
@@ -109,6 +132,11 @@ const desired = {
 beforeEach(() => {
 	env.GATEWEAVE_ENVIRONMENT = "staging";
 	env.TRACK_DEMO = undefined;
+	env.TRACK_FLOWS_TIMELINE_SOURCES = undefined;
+	fixture.member = true;
+	fixture.source = null;
+	fixture.sourceEvent.mockReset().mockResolvedValue({ status: 200 });
+	fixture.timeline.mockReset().mockResolvedValue({ linked: true, earlier: false, transitions: [] });
 	fixture.role = "owner";
 	fixture.session = "session-a";
 	fixture.workspaceId = "workspace-a";
@@ -129,8 +157,8 @@ it("stays inert outside staging and rejects duplicate pilot mappings", async () 
 	env.TRACK_DEMO = undefined;
 	const original = env.TRACK_FLOWS_PILOT;
 	env.TRACK_FLOWS_PILOT = JSON.stringify([
-		{ workspaceId: "workspace-a", issueId: "issue-a", releaseKey: "fixture-release" },
-		{ workspaceId: "workspace-b", issueId: "issue-b", releaseKey: "fixture-release" },
+		{ workspaceId: "workspace-a", issueId: "issue-a", releaseKey: releaseKeys.first },
+		{ workspaceId: "workspace-b", issueId: "issue-b", releaseKey: releaseKeys.first },
 	]);
 	expect((await handleFlowsRequest(post("review", target))).status).toBe(404);
 	env.TRACK_FLOWS_PILOT = original;
@@ -196,7 +224,7 @@ it("dispatches exactly once after the same Track session returns with consent", 
 	expect(result.status).toBe(303);
 	expect(result.headers.get("location")).toContain("flows=approved");
 	expect(fixture.calls[1]?.body).toMatchObject({
-		release_key: "fixture-release",
+		release_key: releaseKeys.first,
 		approval_id: desired.approvalId,
 		revision: desired.revision,
 		decision: "approve",
@@ -271,4 +299,152 @@ it("lost decision response stays uncertain and the next read sees approved", asy
 	expect(visible.review.outcome).toBe("approved");
 	expect(visible.review.release_key).toBeUndefined();
 	expect(fixture.calls.filter((call) => call.url.endsWith("/decide"))).toHaveLength(1);
+});
+
+const sourceBindings = [
+	{ releaseKey: releaseKeys.first, agentsSourceId: "agents-a", growthSourceId: "growth-a" },
+	{ releaseKey: releaseKeys.second, agentsSourceId: "agents-b", growthSourceId: "growth-b" },
+];
+const sourceKey = `Bearer gws_${"a".repeat(43)}`;
+const syntheticEvent = { kind: "release_link", releaseKey: releaseKeys.first };
+
+function delivery(
+	body: unknown,
+	authorization = sourceKey,
+	origin = "https://track-staging.gateweave.com",
+) {
+	return new Request(`${origin}/api/flows-pilot/ingest`, {
+		method: "POST",
+		headers: { authorization, "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+it("recognizes the timeline routes, disables them by default and keeps legacy review with invalid source config", async () => {
+	expect(isFlowsRequest(new URL(delivery(syntheticEvent).url))).toBe(true);
+	expect(isFlowsRequest(new URL(post("timeline", target).url))).toBe(true);
+	for (const config of [
+		undefined,
+		"invalid-json",
+		JSON.stringify([{ ...sourceBindings[0], growthSourceId: "agents-a" }]),
+		JSON.stringify([{ ...sourceBindings[0], releaseKey: "not-mapped" }]),
+		JSON.stringify([sourceBindings[0], sourceBindings[0]]),
+	]) {
+		env.TRACK_FLOWS_TIMELINE_SOURCES = config;
+		expect((await handleFlowsRequest(delivery(syntheticEvent))).status).toBe(404);
+		expect((await handleFlowsRequest(post("timeline", target))).status).toBe(404);
+		expect((await handleFlowsRequest(post("review", target))).status).toBe(200);
+	}
+	expect(fixture.sourceEvent).not.toHaveBeenCalled();
+	expect(fixture.timeline).not.toHaveBeenCalled();
+});
+
+it("serves the timeline only at the exact staging origin outside demo or production", async () => {
+	env.TRACK_FLOWS_TIMELINE_SOURCES = JSON.stringify(sourceBindings);
+	for (const [environment, demo] of [
+		["cloud", undefined],
+		["staging", "1"],
+	]) {
+		env.GATEWEAVE_ENVIRONMENT = environment ?? "staging";
+		env.TRACK_DEMO = demo;
+		expect((await handleFlowsRequest(delivery(syntheticEvent))).status).toBe(404);
+		expect((await handleFlowsRequest(post("timeline", target))).status).toBe(404);
+	}
+	env.GATEWEAVE_ENVIRONMENT = "staging";
+	env.TRACK_DEMO = undefined;
+	for (const origin of [
+		"http://track-staging.gateweave.com",
+		"https://track-staging.gateweave.com:8443",
+		"https://track-staging.gateweave.com.example.test",
+	])
+		expect((await handleFlowsRequest(delivery(syntheticEvent, sourceKey, origin))).status).toBe(
+			404,
+		);
+	expect(fixture.sourceEvent).not.toHaveBeenCalled();
+	expect(fixture.timeline).not.toHaveBeenCalled();
+});
+
+it("dispatches only a recognized workspace/source tuple and never uses a session or Growth binding", async () => {
+	env.TRACK_FLOWS_TIMELINE_SOURCES = JSON.stringify(sourceBindings);
+	fixture.session = "";
+	fixture.source = {
+		workspaceId: "workspace-a",
+		sourceId: "agents-a",
+		keyId: "lookup-key",
+		slug: "pilot",
+	};
+	expect((await handleFlowsRequest(delivery(syntheticEvent, ""))).status).toBe(404);
+	fixture.source.workspaceId = "workspace-b";
+	expect((await handleFlowsRequest(delivery(syntheticEvent))).status).toBe(404);
+	fixture.source.workspaceId = "workspace-a";
+	fixture.source.sourceId = "unbound-source";
+	expect((await handleFlowsRequest(delivery(syntheticEvent))).status).toBe(404);
+	expect(fixture.sourceEvent).not.toHaveBeenCalled();
+	fixture.source.sourceId = "agents-a";
+	const payload = { ...syntheticEvent, workspaceId: "workspace-b", issueId: "issue-b" };
+	expect((await handleFlowsRequest(delivery(payload))).status).toBe(200);
+	expect(fixture.sourceEvent).toHaveBeenLastCalledWith(
+		"agents-a",
+		"lookup-key",
+		{ ...sourceBindings[0], issueId: "issue-a" },
+		JSON.stringify(payload),
+	);
+	fixture.source.sourceId = "growth-a";
+	fixture.sourceEvent.mockResolvedValue({ status: 409 });
+	expect((await handleFlowsRequest(delivery(syntheticEvent))).status).toBe(409);
+	expect(fixture.sourceEvent).toHaveBeenLastCalledWith(
+		"growth-a",
+		"lookup-key",
+		{ ...sourceBindings[0], issueId: "issue-a" },
+		JSON.stringify(syntheticEvent),
+	);
+	fixture.sourceEvent.mockResolvedValue({ status: 400 });
+	expect((await handleFlowsRequest(delivery("x".repeat(2049)))).status).toBe(400);
+	expect(fixture.sourceEvent).toHaveBeenLastCalledWith(
+		"growth-a",
+		"lookup-key",
+		{ ...sourceBindings[0], issueId: "issue-a" },
+		null,
+	);
+	expect(fixture.calls).toHaveLength(0);
+});
+
+it("projects only a live mapped issue to a same-origin member without querying Growth", async () => {
+	env.TRACK_FLOWS_TIMELINE_SOURCES = JSON.stringify(sourceBindings);
+	const req = () => post("timeline", target);
+	const crossOrigin = req();
+	crossOrigin.headers.set("origin", "https://another.example.test");
+	expect((await handleFlowsRequest(crossOrigin)).status).toBe(403);
+	const bearer = req();
+	bearer.headers.set("authorization", sourceKey);
+	expect((await handleFlowsRequest(bearer)).status).toBe(403);
+	fixture.session = "";
+	expect((await handleFlowsRequest(req())).status).toBe(401);
+	fixture.session = "current-session";
+	fixture.member = false;
+	expect((await handleFlowsRequest(req())).status).toBe(404);
+	fixture.member = true;
+	fixture.workspaceId = "workspace-b";
+	expect((await handleFlowsRequest(req())).status).toBe(404);
+	fixture.workspaceId = "workspace-a";
+	expect(
+		(await handleFlowsRequest(post("timeline", { ...target, issueId: "issue-b" }))).status,
+	).toBe(404);
+	fixture.excluded = true;
+	expect((await handleFlowsRequest(req())).status).toBe(404);
+	expect(fixture.timeline).not.toHaveBeenCalled();
+	fixture.excluded = false;
+	fixture.role = "member";
+	const projection = {
+		linked: true,
+		earlier: false,
+		transitions: [{ sequence: 1, state: "waiting" }],
+	};
+	fixture.timeline.mockResolvedValue(projection);
+	const response = await handleFlowsRequest(req());
+	expect(response.status).toBe(200);
+	expect(response.headers.get("cache-control")).toBe("no-store");
+	expect(await response.json()).toEqual(projection);
+	expect(fixture.timeline).toHaveBeenCalledWith(fixture.user, "issue-a", releaseKeys.first);
+	expect(fixture.calls).toHaveLength(0);
 });

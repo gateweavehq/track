@@ -17,10 +17,17 @@ function missing(retryAfter?: number) {
 	);
 }
 
-async function refuseKey(request: Request) {
+export async function refuseSourceKey(request: Request) {
 	const counted = await countedByWhoSentIt(new Request(request.url, { headers: request.headers }));
 	const limit = await limitBadSourceKeys(counted.headers.get("cf-connecting-ip") ?? "unknown");
 	return missing(limit.allowed ? undefined : (limit.retryAfter ?? undefined));
+}
+
+export function eventSource(request: Request) {
+	const key = /^Bearer (gws_[A-Za-z0-9_-]{43})$/i.exec(
+		request.headers.get("authorization") ?? "",
+	)?.[1];
+	return findSourceByKey(db, key ?? null);
 }
 
 export async function handleEvent(request: Request): Promise<Response> {
@@ -31,11 +38,8 @@ export async function handleEvent(request: Request): Promise<Response> {
 			{ status: 405, headers: { allow: "POST" } },
 		);
 	}
-	const key = /^Bearer (gws_[A-Za-z0-9_-]{43})$/i.exec(
-		request.headers.get("authorization") ?? "",
-	)?.[1];
-	const found = await findSourceByKey(db, key ?? null);
-	if (!found) return refuseKey(request);
+	const found = await eventSource(request);
+	if (!found) return refuseSourceKey(request);
 
 	const base = new URL(`/${encodeURIComponent(found.slug)}`, appOrigin(request));
 	const raw = await readText(request, fitsEventBudget, true);
@@ -52,7 +56,7 @@ export async function handleEvent(request: Request): Promise<Response> {
 				{ status: 503, headers: { "retry-after": "60" } },
 			);
 		case 404:
-			return refuseKey(request);
+			return refuseSourceKey(request);
 		case 400:
 			return Response.json({ error: "invalid_event" }, { status: 400 });
 		case 429:

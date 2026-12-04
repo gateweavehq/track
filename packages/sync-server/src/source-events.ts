@@ -518,14 +518,8 @@ function processRunEvent(
 			event.waitDetail,
 		].join(""),
 	).length;
-	let excess = bytes + usage.reduce((total, entry) => total + entry.bytes, 0) - BYTES_PER_DAY;
-	if (excess > 0) {
-		for (const entry of usage) {
-			excess -= entry.bytes;
-			if (excess <= 0) return reject("BYTES_PER_DAY", entry.at + DAY);
-		}
-		return reject("BYTES_PER_DAY");
-	}
+	const bytesReset = sourceBytesReset(usage, bytes, now);
+	if (bytesReset !== null) return reject("BYTES_PER_DAY", bytesReset);
 	db.insert(schema.signals)
 		.values(signal)
 		.onConflictDoUpdate({ target: schema.signals.id, set: signal })
@@ -654,19 +648,16 @@ function processFeedbackEvent(
 	if (!receipt && sentAt <= now - FEEDBACK_SEND_WINDOW_DAYS * DAY)
 		return { ...changes.result(), response: { status: 400 } };
 
-	const usage = source.usage.filter((entry) => entry.at > now - DAY);
+	const bytes = new TextEncoder().encode(JSON.stringify(canonicalFeedbackProjection(event))).length;
+	const budget = sourceWriteBudget(source, bytes, now);
+	const { usage } = budget;
 	const reject = (limit: string, reset: number = now + DAY) =>
 		refuse(db, changes, source, limit, reset);
-	if (usage.length >= WRITES_PER_DAY) return reject("WRITES_PER_DAY", (usage[0]?.at ?? now) + DAY);
-	const bytes = new TextEncoder().encode(JSON.stringify(canonicalFeedbackProjection(event))).length;
-	let excess = bytes + usage.reduce((total, entry) => total + entry.bytes, 0) - BYTES_PER_DAY;
-	if (excess > 0) {
-		for (const entry of usage) {
-			excess -= entry.bytes;
-			if (excess <= 0) return reject("BYTES_PER_DAY", entry.at + DAY);
-		}
-		return reject("BYTES_PER_DAY");
-	}
+	if (budget.reset !== null)
+		return reject(
+			usage.length >= WRITES_PER_DAY ? "WRITES_PER_DAY" : "BYTES_PER_DAY",
+			budget.reset,
+		);
 	if (!receipt) {
 		const filed = usage.filter((entry) => entry.filed);
 		if (filed.length >= ISSUES_PER_DAY)
@@ -758,6 +749,58 @@ function processFeedbackEvent(
 
 const closedFirstStatus = "The team's first status is closed.";
 
+export function hasActiveFeedbackGrant(db: Db, sourceId: string): boolean {
+	return (
+		db
+			.select({ generation: schema.feedbackGrants.generation })
+			.from(schema.feedbackGrants)
+			.where(
+				and(eq(schema.feedbackGrants.sourceId, sourceId), isNull(schema.feedbackGrants.revokedAt)),
+			)
+			.get() !== undefined
+	);
+}
+
+/** Called within the workspace write, after the gateway finds the key in D1. */
+export function admitSourceEvent(db: Db, changes: ChangeSet, sourceId: string, keyId: string) {
+	const now = changes.now;
+	liveConnectSeal(db, changes, sourceId);
+	const source = db.select().from(schema.sources).where(eq(schema.sources.id, sourceId)).get();
+	if (!source || !matchesRestore(db, sourceId, keyId) || keyRevoked(db, source.id, keyId))
+		return { status: 404 } as const;
+	if (source.removing) return { status: 503 } as const;
+	if (source.paused) return { status: 404 } as const;
+	const calls = source.callTimes.filter((at) => at > now - 60_000);
+	const recent = [...calls, now].slice(-CALLS_PER_MINUTE);
+	// Admission accounting never takes a workspace version, even for late or unchanged events.
+	db.update(schema.sources)
+		.set({ callTimes: recent })
+		.where(eq(schema.sources.id, source.id))
+		.run();
+	if (calls.length >= CALLS_PER_MINUTE)
+		return { status: 429, source, reset: (recent[0] ?? now) + 60_000 } as const;
+	return { status: 200, source } as const;
+}
+
+function sourceBytesReset(usage: SourceRow["usage"], bytes: number, now: number): number | null {
+	let excess = bytes + usage.reduce((total, entry) => total + entry.bytes, 0) - BYTES_PER_DAY;
+	if (excess <= 0) return null;
+	for (const entry of usage) {
+		excess -= entry.bytes;
+		if (excess <= 0) return entry.at + DAY;
+	}
+	return now + DAY;
+}
+
+export function sourceWriteBudget(source: SourceRow, bytes: number, now: number) {
+	const usage = source.usage.filter((entry) => entry.at > now - DAY);
+	const reset =
+		usage.length >= WRITES_PER_DAY
+			? (usage[0]?.at ?? now) + DAY
+			: sourceBytesReset(usage, bytes, now);
+	return { usage, reset };
+}
+
 export function processSourceEvent(
 	db: Db,
 	sourceId: string,
@@ -769,21 +812,12 @@ export function processSourceEvent(
 ): Outcome {
 	const feedback = feedbackEventFromRaw(raw);
 	const changes = new ChangeSet(db, feedback ? FEEDBACK_ACTOR_ID : SOURCE_ACTOR_ID, now);
-	liveConnectSeal(db, changes, sourceId);
-	const source = db.select().from(schema.sources).where(eq(schema.sources.id, sourceId)).get();
-	if (!source || !matchesRestore(db, sourceId, keyId) || keyRevoked(db, source.id, keyId))
-		return { ...changes.result(), response: { status: 404 } };
-	if (source.removing) return { ...changes.result(), response: { status: 503 } };
-	if (source.paused) return { ...changes.result(), response: { status: 404 } };
-	const calls = source.callTimes.filter((at) => at > now - 60_000);
-	const recent = [...calls, now].slice(-CALLS_PER_MINUTE);
-	// Admission accounting never takes a workspace version, even for late or unchanged events.
-	db.update(schema.sources)
-		.set({ callTimes: recent })
-		.where(eq(schema.sources.id, source.id))
-		.run();
-	if (calls.length >= CALLS_PER_MINUTE)
-		return refuse(db, changes, source, "CALLS_PER_MINUTE", (recent[0] ?? now) + 60_000);
+	const admission = admitSourceEvent(db, changes, sourceId, keyId);
+	if (admission.status === 429)
+		return refuse(db, changes, admission.source, "CALLS_PER_MINUTE", admission.reset);
+	if (admission.status !== 200)
+		return { ...changes.result(), response: { status: admission.status } };
+	const { source } = admission;
 	const parsed = parsedEvent(raw);
 	if (!parsed) return { ...changes.result(), response: { status: 400 } };
 	if ("feedback" in parsed) {
@@ -801,15 +835,7 @@ export function processSourceEvent(
 	}
 	const event = parsed.signal;
 	// A feedback grant is exclusive: its key admits feedback intake only, never ordinary signals.
-	if (
-		db
-			.select({ generation: schema.feedbackGrants.generation })
-			.from(schema.feedbackGrants)
-			.where(
-				and(eq(schema.feedbackGrants.sourceId, source.id), isNull(schema.feedbackGrants.revokedAt)),
-			)
-			.get()
-	)
+	if (hasActiveFeedbackGrant(db, source.id))
 		return { ...changes.result(), response: { status: 404 } };
 	if (Date.parse(event.sentAt) > now + EVENT_CLOCK_SKEW_MS)
 		return { ...changes.result(), response: { status: 400 } };
@@ -961,14 +987,8 @@ export function processSourceEvent(
 			comment,
 		].join(""),
 	).length;
-	let excess = bytes + usage.reduce((total, entry) => total + entry.bytes, 0) - BYTES_PER_DAY;
-	if (excess > 0) {
-		for (const entry of usage) {
-			excess -= entry.bytes;
-			if (excess <= 0) return reject("BYTES_PER_DAY", entry.at + DAY);
-		}
-		return reject("BYTES_PER_DAY");
-	}
+	const bytesReset = sourceBytesReset(usage, bytes, now);
+	if (bytesReset !== null) return reject("BYTES_PER_DAY", bytesReset);
 	if (expiredId) {
 		db.delete(schema.signals).where(eq(schema.signals.id, expiredId)).run();
 		changes.delete("signal", expiredId);

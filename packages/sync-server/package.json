@@ -5,7 +5,8 @@
 	"license": "AGPL-3.0-only",
 	"type": "module",
 	"exports": {
-		".": "./src/index.ts"
+		".": "./src/index.ts",
+		"./flows-contract": "./src/flows-contract.ts"
 	},
 	"scripts": {
 		"typegen": "wrangler types --config test/wrangler.jsonc",

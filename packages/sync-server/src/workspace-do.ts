@@ -74,6 +74,8 @@ import { type BackupRow, readForBackup } from "./backup";
 import { advanceCycles, nextCycleChange } from "./cycles";
 import * as schema from "./db/schema";
 import { emailDeliveryId, recordDelivery, wasDelivered } from "./email-deliveries";
+import { flowsReleaseKey, flowsTarget } from "./flows-contract";
+import { findFlowsIssue, readFlowsTimeline, writeFlowsEvent } from "./flows-timeline";
 import { forgetPerson } from "./forget";
 import {
 	applyGitHubDelivery,
@@ -743,14 +745,24 @@ export class WorkspaceDO extends DurableObject {
 
 	/** A live issue that may be sent to an external review service. */
 	flowsReviewIssue(id: string): Issue | null {
-		const issue = findIssueById(this.#db, shortId.parse(id));
-		if (!issue || issue.archivedAt !== null || issue.intake) return null;
-		const excluded = this.#db
-			.select({ issueId: schema.outboundExcludedIssues.issueId })
-			.from(schema.outboundExcludedIssues)
-			.where(eq(schema.outboundExcludedIssues.issueId, issue.id))
-			.get();
-		return excluded ? null : issue;
+		return findFlowsIssue(this.#db, shortId.parse(id));
+	}
+
+	/** The gateway has admitted the source and selected its one configured Track mapping. */
+	flowsSourceEvent(sourceId: string, keyId: string, target: unknown, raw: string | null) {
+		if (this.#move) return { status: 503 } as const;
+		const parsed = flowsTarget.safeParse(target);
+		if (!parsed.success) return { status: 400 } as const;
+		return this.#write(() =>
+			writeFlowsEvent(this.#db, parsed.data, sourceId, keyId, raw, Date.now()),
+		).response;
+	}
+
+	/** The gateway has checked the session and its workspace membership. */
+	flowsTimeline(memberId: string, issueId: string, releaseKey: string) {
+		if (this.#move || !activeMember(this.#db, memberId) || !this.flowsReviewIssue(issueId))
+			return null;
+		return readFlowsTimeline(this.#db, issueId, flowsReleaseKey.parse(releaseKey));
 	}
 
 	issueByKey(teamKey: string, number: number): Issue | null {

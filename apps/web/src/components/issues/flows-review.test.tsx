@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+
 import { FlowsReview } from "./flows-review";
 
 const review = {
@@ -16,15 +17,19 @@ const review = {
 	outcome: "pending",
 	consumed: false,
 };
+function mockFetch(reviewFetch: (url: string, init: RequestInit) => Promise<Response>) {
+	vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
+		url.endsWith("/timeline")
+			? Promise.resolve(new Response(null, { status: 404 }))
+			: reviewFetch(url, init),
+	);
+}
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
 });
 it("shows exact Growth facts and hides decisions from a member", async () => {
-	vi.stubGlobal(
-		"fetch",
-		vi.fn(async () => Response.json({ review, canDecide: false })),
-	);
+	mockFetch(async () => Response.json({ review, canDecide: false }));
 	const page = render(<FlowsReview workspace="pilot" issueId="issue" />);
 	expect(await page.findByText(/Exact Account/)).toBeTruthy();
 	expect(page.getByText(/Exact draft/).textContent).toContain("line two");
@@ -38,7 +43,7 @@ it("does not replay after a stale start and requires a recheck", async () => {
 			? Response.json({ error: "stale" }, { status: 409 })
 			: Response.json({ review, canDecide: true }),
 	);
-	vi.stubGlobal("fetch", calls);
+	mockFetch(calls);
 	const page = render(<FlowsReview workspace="pilot" issueId="issue" />);
 	fireEvent.click(await page.findByRole("button", { name: "Approve" }));
 	await waitFor(() => expect(page.getByText(/Review changed/)).toBeTruthy());
@@ -58,7 +63,7 @@ it("blocks decisions through a failed Recheck until a later explicit successful 
 			});
 		return Response.json({ review, canDecide: true });
 	});
-	vi.stubGlobal("fetch", fetcher);
+	mockFetch(fetcher);
 	const page = render(<FlowsReview workspace="pilot" issueId="issue" />);
 	const approve = await page.findByRole("button", { name: "Approve" });
 	fireEvent.click(page.getByRole("button", { name: "Recheck" }));
@@ -74,14 +79,11 @@ it("blocks decisions through a failed Recheck until a later explicit successful 
 
 it("ignores an older reply that arrives after a newer Recheck", async () => {
 	const replies: Array<(response: Response) => void> = [];
-	vi.stubGlobal(
-		"fetch",
-		vi.fn(
-			() =>
-				new Promise<Response>((resolve) => {
-					replies.push(resolve);
-				}),
-		),
+	mockFetch(
+		() =>
+			new Promise<Response>((resolve) => {
+				replies.push(resolve);
+			}),
 	);
 	const page = render(<FlowsReview workspace="pilot" issueId="issue" />);
 	await waitFor(() => expect(replies).toHaveLength(1));
@@ -97,10 +99,33 @@ it("ignores an older reply that arrives after a newer Recheck", async () => {
 
 it("does not show the previous issue's review during navigation", async () => {
 	const fetcher = vi.fn(async () => Response.json({ review, canDecide: true }));
-	vi.stubGlobal("fetch", fetcher);
+	mockFetch(fetcher);
 	const page = render(<FlowsReview workspace="pilot" issueId="first" />);
 	expect(await page.findByText(/Exact draft/)).toBeTruthy();
 	page.rerender(<FlowsReview workspace="pilot" issueId="second" />);
 	expect(page.queryByText(/Exact draft/)).toBeNull();
+	expect(page.queryByRole("button", { name: "Approve" })).toBeNull();
+});
+
+it("shows stored Growth reports when the current review is unavailable", async () => {
+	vi.stubGlobal("fetch", async (url: string) =>
+		url.endsWith("/timeline")
+			? Response.json({
+					linked: true,
+					earlier: false,
+					transitions: [
+						{ sequence: 1, state: "waiting" },
+						{ sequence: 3, state: "sent" },
+					],
+				})
+			: new Response(null, { status: 503 }),
+	);
+	const page = render(<FlowsReview workspace="pilot" issueId="issue" />);
+	expect(await page.findByText("Release linked")).toBeTruthy();
+	expect(await page.findByText(/Review unavailable/)).toBeTruthy();
+	expect(page.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+		"Growth reported waiting",
+		"Growth reported sent",
+	]);
 	expect(page.queryByRole("button", { name: "Approve" })).toBeNull();
 });

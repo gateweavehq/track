@@ -42,7 +42,14 @@ import {
 	WORK_RUN_EXECUTORS,
 } from "@gateweave/track-protocol";
 import { sql } from "drizzle-orm";
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+	index,
+	integer,
+	primaryKey,
+	sqliteTable,
+	text,
+	uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 
 /** Which write last touched a field. Used to detect concurrent edits to the same field. */
 export interface FieldStamp {
@@ -892,4 +899,32 @@ export const panelSeats = sqliteTable(
 		alias: text("alias"),
 	},
 	(table) => [uniqueIndex("panel_seats_member").on(table.panelId, table.memberId)],
+);
+
+export const flowsReleaseLinks = sqliteTable("flows_release_links", {
+	issueId: text("issue_id").primaryKey(),
+	releaseKey: text("release_key").notNull().unique(),
+	agentsSourceId: text("agents_source_id").notNull(),
+	growthSourceId: text("growth_source_id").notNull(),
+	agentsWorkspaceId: text("agents_workspace_id").notNull(),
+	agentsRunId: text("agents_run_id").notNull(),
+	flowRevision: text("flow_revision").notNull(),
+	signedSourceDigest: text("signed_source_digest").notNull(),
+});
+
+export const flowsTransitions = sqliteTable(
+	"flows_transitions",
+	{
+		releaseKey: text("release_key")
+			.notNull()
+			.references(() => flowsReleaseLinks.releaseKey),
+		transitionId: text("transition_id").notNull(),
+		sequence: integer("sequence").notNull(),
+		state: text("state", { enum: ["waiting", "unknown", "sent", "rejected", "failed"] }).notNull(),
+		providerRef: text("provider_ref"),
+	},
+	(t) => [
+		primaryKey({ columns: [t.releaseKey, t.transitionId] }),
+		uniqueIndex("flows_transition_sequence_idx").on(t.releaseKey, t.sequence),
+	],
 );

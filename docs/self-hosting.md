@@ -175,6 +175,7 @@ updating. A site key missing there means the request forms were not open.
 | `DURABLE_OBJECT_JURISDICTION`  | Keeps workspaces in a jurisdiction, such as `eu`. See above.                        |
 | `EXTERNAL_MCP`                 | `1` serves the read-only external MCP façade. Staging only; see below.              |
 | `TRACK_FLOWS_PILOT`            | Staging-only JSON array of exact workspace, issue and release mappings.             |
+| `TRACK_FLOWS_TIMELINE_SOURCES` | Optional staging-only JSON array of Agents and Growth source bindings per release.  |
 | `TRACK_FLOWS_GROWTH_CLIENT_ID` | Public Growth OAuth client ID for the staged Flows pilot.                           |
 | `MCP_CIMD_CLIENT_IDS`          | Approved client metadata document URLs for the MCP pilot.                           |
 | `MCP_CIMD_ADVERTISE`           | Set to `1` to advertise the configured MCP pilot.                                   |
@@ -184,10 +185,49 @@ updating. A site key missing there means the request forms were not open.
 | `GATEWEAVE_ENVIRONMENT`        | Deployment mode. Use `cloud`, `staging` or `local` as described below.              |
 | `TRACK_DEMO`                   | `1` enables the public demo mode. Set by the demo Wrangler environment.             |
 
-The Flows pilot requires `GATEWEAVE_ENVIRONMENT=staging`, the two `TRACK_FLOWS_*` settings,
-and the private `GROWTH_FLOWS_REVIEW` service binding. Deploy Growth's `TrackFlowsReview`
-entrypoint before enabling the Track staging binding. The mapping is a bounded JSON array of
+The Flows review requires `GATEWEAVE_ENVIRONMENT=staging`, `TRACK_FLOWS_PILOT`,
+`TRACK_FLOWS_GROWTH_CLIENT_ID`, and the private `GROWTH_FLOWS_REVIEW` service binding. Deploy
+Growth's `TrackFlowsReview` entrypoint before enabling the Track staging binding. The mapping is a bounded JSON array of
 `{"workspaceId":"…","issueId":"…","releaseKey":"…"}` entries; omit it to keep the pilot off.
+
+The durable timeline also requires `TRACK_FLOWS_TIMELINE_SOURCES`. Each entry has
+`releaseKey`, `agentsSourceId`, and `growthSourceId`. The release must appear in
+`TRACK_FLOWS_PILOT`. Use a distinct Track source for each role on each mapped issue's team.
+Within a workspace a source can appear only once in this array. A missing or invalid array
+disables ingest and timeline reads, while the current Growth review keeps its existing settings.
+
+Both producers POST JSON of at most 2,048 UTF-8 bytes to
+`https://track-staging.gateweave.com/api/flows-pilot/ingest` with their own scoped Track source
+bearer key. Track chooses the destination from the key's workspace and source. Producers send
+only the fields listed below. The release key must match the configured value. IDs and references
+are opaque ASCII tokens starting with a letter or digit, with letters, digits, dots, underscores,
+colons, and hyphens allowed. Release keys allow up to 200 characters and also allow `/` and `@`,
+as in `release:gateweave-fixture/mmo-71@v1.2.3-rc1:linkedin`. Producer IDs and references allow
+up to 128 characters. Use dedicated sources and rotate their keys on the same source ID.
+
+- **Agents** sends `kind: "release_link"`, `releaseKey`, `agentsWorkspaceId`, `agentsRunId`,
+  `flowRevision`, and `signedSourceDigest`. The digest is the 64-character lowercase hex
+  SHA-256 digest of the signed source supplied by the bound Agents producer. Track keeps the
+  reported digest and the exact revision. It does not retrieve the signed source or verify a
+  detached signature. The first accepted link pins those values and both configured source IDs.
+- **Growth** sends `kind: "growth_transition"`, `releaseKey`, `transitionId`, `sequence`,
+  and `state` after the Agents link is acknowledged. Use the ID and positive safe integer
+  sequence of the saved canonical transition within each release. Reuse both values on retries.
+  Track accepts gaps and late arrivals and displays the records by sequence.
+  States are `waiting`, `unknown`, `sent`, `rejected`, and `failed`. For `sent`, include
+  `evidence: { "kind": "provider_confirmed", "ref": "<opaque receiver reference>" }`.
+  Emit that state only after the receiver confirms delivery. The reference can name a synthetic
+  receiver receipt during staging tests. The other states take no evidence object.
+
+New and exact repeated records return 200. A missing link or conflicting release, transition
+identity, sequence, or content returns 409 without changing the timeline. Malformed reports
+return 400. An inactive or unbound source and an ineligible issue return 404. A source removal
+or workspace move in progress returns 503, and source rate limits return 429. Admission counts
+requests, including retries, against the source's existing limits.
+
+Track does not contact providers on either timeline path. The issue page reads the latest 32
+recorded states in sequence order with a same-origin session and current workspace membership.
+Producer IDs, evidence references, and digests stay in the workspace database.
 
 ### Sealing webhook signing secrets
 
