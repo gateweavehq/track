@@ -595,8 +595,10 @@ deployment, the `demo` environment in `wrangler.jsonc`. You do not need it: it i
 ## Leaving Cloudflare
 
 Cloudflare is the supported platform. Track's core production bundle has run on the open-source
-`workerd` runtime in a local rehearsal: sign-in, workspace creation, realtime sync, attached files
-and persistence across a process restart worked after the database schema was applied by hand.
+`workerd` runtime in a local rehearsal: the login page rendered, email sign-up created a session,
+workspace creation, realtime sync, experimental R2 attachment writes and reads, and persistence
+across a process restart worked after the database schema was applied by hand. A separate sign-in
+was not measured.
 That is not a deployment you can use. It has no migration runner, scheduler, email replacement,
 supported object store, packaging, upgrade path or operations guide, and email sending and intake
 are Cloudflare services.
