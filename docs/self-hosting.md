@@ -592,6 +592,23 @@ deployment, the `demo` environment in `wrangler.jsonc`. You do not need it: it i
 `TRACK_DEMO` variable is `"1"`, which only that environment sets. See
 [the architecture notes](architecture.md#the-public-demo).
 
+## Leaving Cloudflare
+
+Cloudflare is the supported platform. Track's core production bundle has run on the open-source
+`workerd` runtime in a local rehearsal: sign-in, workspace creation, realtime sync, attached files
+and persistence across a process restart worked after the database schema was applied by hand.
+That is not a deployment you can use. It has no migration runner, scheduler, email replacement,
+supported object store, packaging, upgrade path or operations guide, and email sending and intake
+are Cloudflare services.
+
+What you can take away today is a workspace export from **Settings → Export**. JSON carries the
+workspace's teams, statuses, members, labels, projects, cycles, live issues, comments, history,
+relations and portable source rows; archived issues are included when the browser can reach the
+server. CSV carries one row per issue. It is not a whole-installation migration: attachment bytes,
+webhooks, credentials and agent keys, operational settings, intake settings, saved views,
+templates, automation rules and their logs, subscriptions, proposals and linked pull requests do
+not travel. Source keys are deliberately stripped, and protected respondent feedback is omitted.
+
 ## Updating
 
 **Command line:** `git pull`, `pnpm install`, `pnpm run deploy`.
