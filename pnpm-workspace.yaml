@@ -43,5 +43,5 @@ overrides:
   # calls transform and transformSync and never starts that server.
   esbuild@<0.25.0: 0.25.12
   # Keep the affected ranges of these transitive dependencies on their patched versions.
-  cross-spawn@>=7.0.0 <7.1.0: 7.1.0 # GHSA-ghv9-86vm-4v8m
+  cross-spawn@>=7.0.0 <7.1.1: 7.1.1 # GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f
   ws@>=8.0.0 <8.23.0: 8.23.0 # GHSA-37g9-w4hg-h9qr
