@@ -62,6 +62,40 @@ test("path order does not affect the exact dependency shape", () => {
 	assert.deepEqual(result.errors, []);
 });
 
+function multiFindingAdvisory() {
+	const advisory = auditEntry();
+	advisory.findings = [
+		{ version: "2.0.0", dev: true, paths: ["tools>example", "dev>example"] },
+		{ version: "1.0.0", dev: false, paths: ["shared>example", "app>example"] },
+	];
+	return advisory;
+}
+
+test("accepts multiple findings with mixed dev flags independent of finding and path order", () => {
+	const advisory = multiFindingAdvisory();
+	const accepted = policyEntry(advisory);
+	accepted.findings.reverse();
+	accepted.findings[0].paths.reverse();
+	const result = evaluateAudit(auditOf([advisory]), {
+		version: 1,
+		acceptedHighAdvisories: [accepted],
+	});
+	assert.deepEqual(result.errors, []);
+	assert.equal(result.acceptedHighCount, 1);
+});
+
+test("rejects a multi-finding advisory when one mixed dev flag changes", () => {
+	const advisory = multiFindingAdvisory();
+	const accepted = policyEntry(advisory);
+	accepted.findings.find((finding) => finding.version === "2.0.0").dev = false;
+	const result = evaluateAudit(auditOf([advisory]), {
+		version: 1,
+		acceptedHighAdvisories: [accepted],
+	});
+	assert.ok(result.errors.some((error) => error.includes("changed dependency shape")));
+	assert.ok(result.errors.some((error) => error.includes("2.0.0 dev")));
+});
+
 test("rejects a critical advisory even when a high-acceptance entry exists for it", () => {
 	const advisory = auditEntry({ severity: "critical" });
 	const result = evaluateAudit(auditOf([advisory]), {
