@@ -30,7 +30,7 @@
 		"@testing-library/react": "catalog:",
 		"@types/react": "19.3.3",
 		"@types/react-dom": "19.3.0",
-		"fake-indexeddb": "6.2.8",
+		"fake-indexeddb": "6.2.9",
 		"happy-dom": "catalog:",
 		"react": "19.3.1",
 		"react-dom": "19.3.1",
