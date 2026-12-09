@@ -119,7 +119,11 @@ function serviceWorker(): Plugin {
 		async generateBundle(_options, bundle) {
 			const { publicDir } = this.environment.config;
 			const publicFiles = readdirSync(publicDir, { withFileTypes: true })
-				.filter((entry) => entry.isFile())
+				// `_headers` and `_redirects` are Workers static-asset metadata, not files a browser
+				// can download, so the service worker must not keep them as app files.
+				.filter(
+					(entry) => entry.isFile() && entry.name !== "_headers" && entry.name !== "_redirects",
+				)
 				.map((entry) => entry.name);
 			const bundled = Object.values(bundle)
 				.map((output) => output.fileName)
