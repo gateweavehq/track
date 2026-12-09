@@ -229,7 +229,7 @@ Track does not contact providers on either timeline path. The issue page reads t
 recorded states in sequence order with a same-origin session and current workspace membership.
 Producer IDs, evidence references, and digests stay in the workspace database.
 
-### Sealing webhook signing secrets
+### Sealing stored secrets
 
 Set `SECRETS_KEY` to 32 random bytes encoded as base64. One way to make one is:
 
@@ -245,11 +245,11 @@ printf '%s' "$SECRETS_KEY" | pnpm wrangler secret put SECRETS_KEY
 unset SECRETS_KEY
 ```
 
-The key seals the signing secrets of webhooks and GitHub connections, and the keys of the addresses where requesters reply to decisions. With it set, a workspace database or one of its backups no longer carries them in plaintext: whoever reads one cannot sign as the workspace's webhooks, file events as its GitHub connections, or answer a decision as a requester. Without it, or before the first workspace wakes after it is set, those rows are plaintext — so backups of the workspace databases still need the care their secrets do.
+The key seals the signing secrets of webhooks and GitHub connections, the keys of the addresses where requesters reply to decisions, and the keys inside each team's request form link and intake email address. With it set, a workspace database or one of its backups no longer carries them in plaintext: whoever reads one cannot sign as the workspace's webhooks, file events as its GitHub connections, answer a decision as a requester, or file requests through a team's form link or intake address. Without it, or until a workspace has finished sealing after it is set, those rows are plaintext. A workspace seals a page of rows each time it wakes and continues on later alarms, so a workspace with many teams can take more than one pass — so backups of the workspace databases still need the care their secrets do.
 
-Workspaces seal plaintext rows and rows of the previous key when they wake. Each `secret put` deploys on its own, so `SECRETS_KEY_PREVIOUS` must already hold the current key before `SECRETS_KEY` changes; otherwise workspaces cannot open rows sealed under it. To rotate the key, first put the old value in `SECRETS_KEY_PREVIOUS` and the new value in `SECRETS_KEY` — or set both in one `pnpm wrangler secret bulk` update — then wait at least 24 hours so every workspace can wake and seal its rows again. After that, remove `SECRETS_KEY_PREVIOUS` (`pnpm wrangler secret delete SECRETS_KEY_PREVIOUS`). If the key is lost, no stored secret can be opened: rotate every webhook's and GitHub connection's secret in the workspace settings. Reply keys fail closed too: replies to an address whose key nothing opens are refused, and a decision whose key cannot be opened waits — its notice pending, a fixed error in the logs — until the deployment opens it again, so keep the key recoverable.
+Workspaces seal plaintext rows and rows of the previous key when they wake. Each `secret put` deploys on its own, so `SECRETS_KEY_PREVIOUS` must already hold the current key before `SECRETS_KEY` changes; otherwise workspaces cannot open rows sealed under it. To rotate the key, first put the old value in `SECRETS_KEY_PREVIOUS` and the new value in `SECRETS_KEY` — or set both in one `pnpm wrangler secret bulk` update — then wait at least 24 hours so every workspace can wake and seal its rows again. After that, remove `SECRETS_KEY_PREVIOUS` (`pnpm wrangler secret delete SECRETS_KEY_PREVIOUS`). If the key is lost, no stored secret can be opened: rotate every webhook's and GitHub connection's secret in the workspace settings. Reply keys fail closed too: replies to an address whose key nothing opens are refused, and a decision whose key cannot be opened waits — its notice pending, a fixed error in the logs — until the deployment opens it again. Request forms and intake addresses keep taking requests, because they are matched by a digest, but an admin can no longer read their link or address in the sharing dialog; turning each off and on again makes new ones. Keep the key recoverable.
 
-Do not roll back to a release from before sealing after rows have been sealed. That release cannot open them, so deliveries fail closed until each affected webhook secret is rotated.
+Do not roll back to a release from before sealing after rows have been sealed. That release cannot open them: webhook and GitHub deliveries fail closed until each affected secret is rotated, replies are refused, and request form links and intake addresses stop filing requests.
 
 ### Your legal pages
 
