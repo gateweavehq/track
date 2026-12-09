@@ -100,8 +100,9 @@ to 38, and there is one D1 migration and five workspace migrations.
 ### If you run your own
 
 - **The protocol goes from 33 to 38.** Open tabs ask to be reloaded, then sync again. The local
-  copy of each workspace is discarded and fetched fresh, and unsent changes survive and are sent
-  after the reload.
+  copy of each workspace is discarded and fetched fresh. Unsent changes are sent after the reload,
+  unless they have waited on the device past the resend window of about four weeks; those are
+  refused as expired.
 - **One D1 migration.** `pnpm run deploy` applies it before the new code goes live:
   - `0021_agent-key-expiry`: an `expires_at` column on agent keys.
 - **Five workspace migrations** run on their own when each workspace wakes:
