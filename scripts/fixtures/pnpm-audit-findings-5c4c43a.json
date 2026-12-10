@@ -1,0 +1,37 @@
+{
+	"advisories": {
+		"1251581": {
+			"findings": [
+				{
+					"version": "7.1.0",
+					"paths": ["apps__web>@modelcontextprotocol/client>cross-spawn"],
+					"dev": true,
+					"optional": false,
+					"bundled": false
+				}
+			],
+			"id": 1251581,
+			"title": "cross-spawn: Command injection on Windows when the command is not a plain program name or path",
+			"module_name": "cross-spawn",
+			"vulnerable_versions": ">=7.0.0 <7.1.1",
+			"patched_versions": ">=7.1.1",
+			"severity": "high",
+			"cwe": "CWE-78",
+			"github_advisory_id": "GHSA-w3gc-668g-rf8f",
+			"url": "https://github.com/advisories/GHSA-w3gc-668g-rf8f"
+		}
+	},
+	"metadata": {
+		"vulnerabilities": {
+			"info": 0,
+			"low": 0,
+			"moderate": 0,
+			"high": 1,
+			"critical": 0
+		},
+		"dependencies": 359,
+		"devDependencies": 243,
+		"optionalDependencies": 224,
+		"totalDependencies": 717
+	}
+}
