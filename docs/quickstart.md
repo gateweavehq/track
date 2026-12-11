@@ -63,15 +63,15 @@ through [mcp.md](mcp.md).
    <summary>Expected output</summary>
 
    ```text
-   Packages: +519
+   Packages: +…
    ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-   Progress: resolved 519, reused 0, downloaded 509, added 519, done
+   Progress: resolved …, reused …, downloaded …, added …, done
 
    devDependencies:
-   + @biomejs/biome 2.6.8
+   + @biomejs/biome 2.6.10
    + typescript 7.0.2
 
-   Done in 22s using pnpm v12.4.2
+   Done in …s using pnpm v12.4.2
    ```
 
    Postinstall lines for esbuild and workerd may come before `devDependencies`. The numbers and the
@@ -131,19 +131,19 @@ through [mcp.md](mcp.md).
    <summary>Expected output</summary>
 
    ```text
-   vite v8.3.8 building client environment for production...
+   vite v8.4.1 building client environment for production...
    ...
-   ✓ built in 4.25s
-   vite v8.3.8 building ssr environment for production...
+   ✓ built in …s
+   vite v8.4.1 building ssr environment for production...
    ...
    WARNING Missing required secrets: BETTER_AUTH_SECRET. Add them to .dev.vars, .env, or set as environment variables.
    ...
-   ✓ built in 15.39s
+   ✓ built in …s
    Created the R2 bucket gateweave-track-files for attached files.
-    ⛅️ wrangler 4.166.0
+    ⛅️ wrangler 4.171.0 (update available …)
    ───────────────────────────────────────────────
    ...
-   Total Upload: 6929.47 KiB / gzip: 1623.92 KiB
+   Total Upload: … KiB / gzip: … KiB
    The following bindings need to be provisioned:
    Binding        Resource
    env.DB         D1 Database
@@ -155,7 +155,7 @@ through [mcp.md](mcp.md).
    🎉 Resources provisioned, continuing with deployment...
    Durable Object exports reconciliation:
      Created: RateLimiter, WorkspaceDO
-   Worker Startup Time: 116 ms
+   Worker Startup Time: … ms
    Your Worker has access to the following bindings:
    Binding                                         Resource
    env.WORKSPACE (WorkspaceDO)                     Durable Object
@@ -164,20 +164,21 @@ through [mcp.md](mcp.md).
    env.DB (gateweave-track)                        D1 Database
    env.FILES (gateweave-track-files)               R2 Bucket
    env.BETTER_AUTH_SECRET ("(hidden)")             Environment Variable
-   Uploaded gateweave-track (17.52 sec)
-   Deployed gateweave-track triggers (2.36 sec)
+   Uploaded gateweave-track (… sec)
+   Deployed gateweave-track triggers (… sec)
      https://gateweave-track.<your-subdomain>.workers.dev
      schedule: 23 3 * * *
-   Current Version ID: 0f3c1a52-7d4e-4b8a-9c61-2e5b8d7a1f34
+   Current Version ID: …
    ...
-   About to apply 18 migration(s)
+   About to apply … migration(s)
    ...
-   │ 0017_workspace_deletion.sql     │ ✅     │
+   │ …                             │ ✅     │
    ```
 
-   The address on the line after `Deployed` is yours. Wrangler's version and the sizes and times
-   differ. The migration table is redrawn as each migration applies, and the last drawing lists all
-   18 with a tick. The deploy takes about a minute and a half.
+   The address on the line after `Deployed` is yours. Sizes, timings, migration details and
+   version IDs differ. The migration table is redrawn as each migration applies, and the last
+   drawing lists every migration with a tick; one row is shown above. The deploy takes about a
+   minute and a half.
 
    </details>
 
