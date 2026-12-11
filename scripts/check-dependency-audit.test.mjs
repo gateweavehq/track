@@ -171,6 +171,32 @@ test("parses audit JSON when pnpm exits nonzero for findings", async () => {
 	assert.deepEqual(await runPnpmAudit({ exec }), audit);
 });
 
+test("reads the real pnpm audit output shape with findings", () => {
+	const audit = JSON.parse(
+		readFileSync(new URL("./fixtures/pnpm-audit-findings-5c4c43a.json", import.meta.url), "utf8"),
+	);
+	const result = evaluateAudit(audit, { version: 1, acceptedHighAdvisories: [] });
+	assert.equal(result.counts.critical, 0);
+	assert.equal(result.counts.high, 1);
+	assert.ok(result.errors.some((error) => error.includes("unaccepted high advisory")));
+});
+
+test("accepts the real pnpm audit output shape with zero findings", () => {
+	const audit = JSON.parse(
+		readFileSync(new URL("./fixtures/pnpm-audit-zero.json", import.meta.url), "utf8"),
+	);
+	const result = evaluateAudit(audit, { version: 1, acceptedHighAdvisories: [] });
+	assert.deepEqual(result.errors, []);
+	assert.deepEqual(result.counts, { critical: 0, high: 0, moderate: 0, low: 0, info: 0 });
+});
+
+test("fails closed when the advisories object is absent or malformed", () => {
+	for (const audit of [{}, { advisories: null }, { advisories: [] }]) {
+		const result = evaluateAudit(audit, { version: 1, acceptedHighAdvisories: [] });
+		assert.ok(result.errors.includes("pnpm audit JSON must include an advisories object"));
+	}
+});
+
 test("the checked-in policy is structurally valid and exact", () => {
 	const policy = JSON.parse(
 		readFileSync(new URL("./dependency-audit-policy.json", import.meta.url), "utf8"),
