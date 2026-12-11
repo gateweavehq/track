@@ -17,6 +17,24 @@ This is the shortest path: no custom domain, no sign-in provider and no email. T
 - [Node.js](https://nodejs.org) 24, the version in `.node-version`, and [pnpm](https://pnpm.io/installation) 12.
 - A browser, for signing in to Cloudflare and for Track itself.
 
+## For AI agents
+
+Do not drive the interactive prompts in the steps below. From any directory, use the Gateweave
+CLI's machine-readable deploy instead:
+
+```sh
+NO_DNA=1 npx --yes gateweave@0.3.0 deploy track --json
+```
+
+`NO_DNA=1` makes JSON the default and means the CLI never asks. Without `--yes` it stops before
+creating anything with exit code 7 and JSON error code `needs-confirmation`; the error carries the
+Cloudflare account and the plan. Show that plan to the person you act for, and only after they
+approve rerun the same command with `--yes`. `NO_DNA` is never approval.
+
+Use `NO_DNA=1 npx --yes gateweave@0.3.0 help --json` for the exact commands, options and exit
+codes instead of guessing flags or scraping text. After the deployment exists, connect agents
+through [mcp.md](mcp.md).
+
 ## Steps
 
 1. Get the code.
