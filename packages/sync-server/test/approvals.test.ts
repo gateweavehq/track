@@ -5,7 +5,11 @@ import { drizzle } from "drizzle-orm/durable-sqlite";
 import { generateKeyPair, jwtVerify } from "jose";
 import { describe, expect, it } from "vitest";
 import type { MemberProfile } from "../src";
-import { issueTrackApprovalReceipt, trackApprovalActionHash } from "../src/approval-receipt";
+import {
+	issueTrackApprovalReceipt,
+	redeemTrackApprovalReceipt,
+	trackApprovalActionHash,
+} from "../src/approval-receipt";
 import { approveIssue, consumeApproval, readActiveApproval } from "../src/approvals";
 import * as schema from "../src/db/schema";
 import type { Db } from "../src/state";
@@ -569,5 +573,157 @@ describe("shared approval receipt issuance", () => {
 		expect(await approvalRows(workspace, issue.id)).toEqual([
 			expect.objectContaining({ id: args.id, receiptId: null }),
 		]);
+	});
+});
+
+async function withSignedReceipt() {
+	const { workspace, admin, issue } = await withIssue();
+	const now = Date.now();
+	const target = approvalArgs(issue);
+	await admin.apply({ name: "issue.approve", args: target });
+	const { privateKey, publicKey } = await generateKeyPair("Ed25519");
+	const signer = {
+		issuer: "https://track.example.test",
+		audience: "dispatch",
+		keyId: "test-key",
+		key: privateKey,
+	};
+	const verifier = {
+		issuer: signer.issuer,
+		audience: signer.audience,
+		keys: new Map([[signer.keyId, publicKey]]),
+	};
+	const workspaceId = "workspace-1";
+	const token = await approvalsDb(workspace, (db) =>
+		issueTrackApprovalReceipt(db, workspaceId, target, signer, () => now),
+	);
+	if (!token) throw new Error("Missing signed approval receipt");
+	return { workspace, admin, issue, target, workspaceId, now, token, verifier };
+}
+
+describe("shared approval receipt redemption", () => {
+	it("matches the authenticated dispatch scope and consumes the exact signed receipt once", async () => {
+		const { workspace, target, workspaceId, now, token, verifier } = await withSignedReceipt();
+		const clock = () => now;
+		await approvalsDb(workspace, async (db) => {
+			expect(
+				await redeemTrackApprovalReceipt(
+					db,
+					"other-workspace",
+					target,
+					"run",
+					token,
+					verifier,
+					clock,
+				),
+			).toBeNull();
+			expect(
+				await redeemTrackApprovalReceipt(
+					db,
+					workspaceId,
+					{ ...target, issueVersion: target.issueVersion + 1 },
+					"run",
+					token,
+					verifier,
+					clock,
+				),
+			).toBeNull();
+			expect(
+				await redeemTrackApprovalReceipt(
+					db,
+					workspaceId,
+					{ ...target, id: "another-approval" },
+					"run",
+					token,
+					verifier,
+					clock,
+				),
+			).toBeNull();
+			expect(
+				await redeemTrackApprovalReceipt(
+					db,
+					workspaceId,
+					target,
+					"run",
+					token,
+					{ ...verifier, audience: "other-executor" },
+					clock,
+				),
+			).toBeNull();
+			expect(
+				await redeemTrackApprovalReceipt(
+					db,
+					workspaceId,
+					target,
+					"run",
+					token,
+					{ ...verifier, keys: new Map() },
+					clock,
+				),
+			).toBeNull();
+			const source = readActiveApproval(db, target.issueId, target.lane, target.bindingId, now);
+			if (!source?.receiptId) throw new Error("Missing stored receipt");
+			db.update(schema.issueApprovals)
+				.set({ receiptId: "different-receipt" })
+				.where(eq(schema.issueApprovals.id, target.id))
+				.run();
+			expect(
+				await redeemTrackApprovalReceipt(db, workspaceId, target, "run", token, verifier, clock),
+			).toBeNull();
+			db.update(schema.issueApprovals)
+				.set({ receiptId: source.receiptId })
+				.where(eq(schema.issueApprovals.id, target.id))
+				.run();
+			const consumed = await Promise.all(
+				["run-1", "run-2"].map((runId) =>
+					redeemTrackApprovalReceipt(db, workspaceId, target, runId, token, verifier, clock),
+				),
+			);
+			expect(consumed.filter(Boolean)).toHaveLength(1);
+			expect(consumed.find(Boolean)).toMatchObject({ id: target.id, consumedAt: now });
+		});
+		const rows = await approvalRows(workspace, target.issueId);
+		expect(["run-1", "run-2"]).toContain(rows[0]?.consumedBy);
+	});
+
+	it("leaves a replacement approval untouched when the old signed receipt is presented", async () => {
+		const { workspace, admin, issue, target, workspaceId, now, token, verifier } =
+			await withSignedReceipt();
+		const replacement = approvalArgs(issue);
+		await admin.apply({ name: "issue.approve", args: replacement });
+		expect(
+			await approvalsDb(workspace, (db) =>
+				redeemTrackApprovalReceipt(
+					db,
+					workspaceId,
+					target,
+					"stale-run",
+					token,
+					verifier,
+					() => now,
+				),
+			),
+		).toBeNull();
+		expect(await lookup(workspace, issue.id, now)).toMatchObject({
+			id: replacement.id,
+			consumedAt: null,
+			receiptId: null,
+		});
+	});
+
+	it("refuses a receipt that expires during verification", async () => {
+		const { workspace, target, workspaceId, now, token, verifier } = await withSignedReceipt();
+		const [row] = await approvalRows(workspace, target.issueId);
+		const expires = row?.receiptExpiresAt;
+		if (expires == null) throw new Error("Missing reserved receipt expiry");
+		let checks = 0;
+		const clock = () => (++checks === 3 ? expires : now);
+		expect(
+			await approvalsDb(workspace, (db) =>
+				redeemTrackApprovalReceipt(db, workspaceId, target, "late-run", token, verifier, clock),
+			),
+		).toBeNull();
+		expect(checks).toBe(3);
+		expect((await approvalRows(workspace, target.issueId))[0]?.consumedAt).toBeNull();
 	});
 });

@@ -4,7 +4,7 @@
  * Dispatch will call consumeApproval in the next slice.
  */
 import { MAX_APPROVAL_TTL_MS, type MutationArgs } from "@gateweave/track-protocol";
-import { and, eq, gt, gte, inArray, isNull } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, isNull, lte, type SQL } from "drizzle-orm";
 import * as schema from "./db/schema";
 import type { Actor } from "./mutations";
 import { MutationRejected } from "./rejected";
@@ -13,7 +13,7 @@ import type { Db } from "./state";
 export type IssueApprovalRow = typeof schema.issueApprovals.$inferSelect;
 
 type ApprovalTarget = Pick<IssueApprovalRow, "id" | "issueId" | "lane" | "bindingId">;
-type ReceiptReservation = Pick<
+type ReceiptFields = Pick<
 	IssueApprovalRow,
 	| "receiptId"
 	| "receiptIssuer"
@@ -50,6 +50,8 @@ export function findActiveApproval(
 		.where(unrevokedApproval(issueId, lane, bindingId))
 		.get();
 }
+
+type ReceiptReservation = { [K in keyof ReceiptFields]: NonNullable<ReceiptFields[K]> };
 
 function liveApproval(db: Db, issueId: string, lane: string, bindingId: string, now: number) {
 	const { issueApprovals, issues } = schema;
@@ -92,24 +94,39 @@ export function readActiveApproval(
 export function reserveApprovalReceipt(
 	db: Db,
 	expected: ApprovalTarget,
-	receipt: { [K in keyof ReceiptReservation]: NonNullable<ReceiptReservation[K]> },
+	receipt: ReceiptReservation,
 	now: number,
 ): boolean {
 	const { issueApprovals } = schema;
-	const { id, issueId, lane, bindingId } = expected;
 	return !!db
 		.update(issueApprovals)
 		.set(receipt)
 		.where(
 			and(
-				eq(issueApprovals.id, id),
-				liveApproval(db, issueId, lane, bindingId, now),
+				exactLiveApproval(db, expected, now),
 				gte(issueApprovals.expiresAt, receipt.receiptExpiresAt),
 				isNull(issueApprovals.receiptId),
 			),
 		)
 		.returning({ id: issueApprovals.id })
 		.get();
+}
+
+function exactLiveApproval(db: Db, expected: ApprovalTarget, now: number) {
+	const { id, issueId, lane, bindingId } = expected;
+	return and(eq(schema.issueApprovals.id, id), liveApproval(db, issueId, lane, bindingId, now));
+}
+
+function consumeMatchingApproval(db: Db, conditions: SQL | undefined, runId: string, now: number) {
+	if (!conditions) return null;
+	return (
+		db
+			.update(schema.issueApprovals)
+			.set({ consumedAt: now, consumedBy: runId })
+			.where(conditions)
+			.returning()
+			.get() ?? null
+	);
 }
 
 /** A replacement approval cannot authorize a dispatch pinned to an earlier decision. */
@@ -119,15 +136,31 @@ export function consumeApproval(
 	runId: string,
 	now: number,
 ): IssueApprovalRow | null {
-	const { id, issueId, lane, bindingId } = expected;
-	return (
-		db
-			.update(schema.issueApprovals)
-			.set({ consumedAt: now, consumedBy: runId })
-			.where(and(eq(schema.issueApprovals.id, id), liveApproval(db, issueId, lane, bindingId, now)))
-			.returning()
-			.get() ?? null
+	return consumeMatchingApproval(db, exactLiveApproval(db, expected, now), runId, now);
+}
+
+/** Apply signature-verified receipt constraints in the same write as source consumption. */
+export function consumeApprovalReceipt(
+	db: Db,
+	expected: ApprovalTarget & Pick<IssueApprovalRow, "issueVersion">,
+	receipt: ReceiptReservation,
+	runId: string,
+	now: number,
+): IssueApprovalRow | null {
+	const { issueApprovals } = schema;
+	const conditions = and(
+		exactLiveApproval(db, expected, now),
+		eq(issueApprovals.issueVersion, expected.issueVersion),
+		eq(issueApprovals.receiptId, receipt.receiptId),
+		eq(issueApprovals.receiptIssuer, receipt.receiptIssuer),
+		eq(issueApprovals.receiptAudience, receipt.receiptAudience),
+		eq(issueApprovals.receiptActionHash, receipt.receiptActionHash),
+		eq(issueApprovals.receiptIssuedAt, receipt.receiptIssuedAt),
+		eq(issueApprovals.receiptExpiresAt, receipt.receiptExpiresAt),
+		lte(issueApprovals.receiptIssuedAt, now),
+		gt(issueApprovals.receiptExpiresAt, now),
 	);
+	return consumeMatchingApproval(db, conditions, runId, now);
 }
 
 /**
