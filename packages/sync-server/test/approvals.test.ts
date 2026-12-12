@@ -306,29 +306,43 @@ describe("issue approvals", () => {
 		expect(await approvalRows(workspace, issue.id)).toEqual([]);
 	});
 
-	it("reads no approval once its issue is archived or read as intake, whatever the pin", async () => {
+	it("denies specifically because of archivedAt, the version pin untouched", async () => {
 		const { workspace, admin, issue } = await withIssue();
 		await admin.apply(approve(issue));
 		expect(await lookup(workspace, issue.id, Date.now())).not.toBeNull();
 
-		await admin.apply({
-			name: "issue.update",
-			args: { id: issue.id, baseVersion: issue.version, patch: { status: "done" } },
+		// Only the flag moves: the issue keeps the exact version the approval names, so the
+		// denial cannot be the version comparison's doing.
+		await approvalsDb(workspace, (db) => {
+			db.run(sql`update issues set archived_at = ${Date.now()} where id = 'issue-1'`);
 		});
-		await admin.apply({
-			name: "issue.archive",
-			args: { id: issue.id, archived: true },
-		} as MutationInput);
-		expect(await approvalRows(workspace, issue.id)).toHaveLength(1);
+		const rows = await approvalsDb(workspace, (db) =>
+			db
+				.select({ version: schema.issues.version })
+				.from(schema.issues)
+				.where(eq(schema.issues.id, "issue-1"))
+				.all(),
+		);
+		expect(rows[0]?.version).toBe(issue.version);
 		expect(await lookup(workspace, issue.id, Date.now())).toBeNull();
+	});
 
-		// No public mutation returns an issue to intake, so the lookup's intake branch is
-		// exercised on the row itself: the fail-closed read is the contract under test.
+	it("denies specifically because of intake, the version pin untouched", async () => {
+		const { workspace, admin, issue } = await withIssue();
+		await admin.apply(approve(issue));
+		expect(await lookup(workspace, issue.id, Date.now())).not.toBeNull();
+
 		await approvalsDb(workspace, (db) => {
 			db.run(sql`update issues set intake = 1 where id = 'issue-1'`);
 		});
-		const second = approvalArgs(issue);
-		void second;
+		const rows = await approvalsDb(workspace, (db) =>
+			db
+				.select({ version: schema.issues.version })
+				.from(schema.issues)
+				.where(eq(schema.issues.id, "issue-1"))
+				.all(),
+		);
+		expect(rows[0]?.version).toBe(issue.version);
 		expect(await lookup(workspace, issue.id, Date.now())).toBeNull();
 	});
 
