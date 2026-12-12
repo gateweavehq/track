@@ -891,6 +891,7 @@ it("migrates a workspace with existing issues and mutation ids", async () => {
 		db.run(sql`drop table outbound_excluded_issues`);
 		db.run(sql`drop table flows_transitions`);
 		db.run(sql`drop table flows_release_links`);
+		db.run(sql`drop table issue_approvals`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${migration.when}`);
 		await migrate(db, migrations);
 	});
@@ -1144,6 +1145,7 @@ it("does not offer undo for a mixed patch or retrofit legacy activity with a mat
 		db.run(sql`drop table outbound_excluded_issues`);
 		db.run(sql`drop table flows_transitions`);
 		db.run(sql`drop table flows_release_links`);
+		db.run(sql`drop table issue_approvals`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${migration.when}`);
 		await migrate(db, migrations);
 	});

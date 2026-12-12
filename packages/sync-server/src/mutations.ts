@@ -29,6 +29,7 @@ import {
 } from "@gateweave/track-protocol";
 import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { type ActivityRecording, recordActivity } from "./activity";
+import { approveIssue, revokeApproval } from "./approvals";
 import { syncArchive } from "./archive";
 import { auditMutation } from "./audit";
 import { automationsDueNow } from "./automations";
@@ -236,6 +237,19 @@ export function applyMutation(
 			break;
 		case "issue.decline":
 			declineIssue(db, changes, actor, mutation.args);
+			break;
+		case "issue.approve":
+			// Two independent guards on purpose: a person, and an owner or admin. An agent must
+			// never hold approval authority, whatever workspace role it carries — and role and
+			// personhood stay separate questions, so both are asked.
+			requirePerson(actor, "Only people hold approval authority");
+			requireAdmin(actor, "Only owners and admins hold approval authority");
+			approveIssue(db, now, actor, mutation.args);
+			break;
+		case "issue.revokeApproval":
+			requirePerson(actor, "Only people hold approval authority");
+			requireAdmin(actor, "Only owners and admins hold approval authority");
+			revokeApproval(db, now, actor, mutation.args);
 			break;
 		case "issue.addLabel":
 			addLabel(db, changes, actor, mutation.args);

@@ -662,6 +662,36 @@ export const outboundExcludedIssues = sqliteTable("outbound_excluded_issues", {
 });
 
 /**
+ * A human owner or admin's approval of one exact issue revision, for one lane and binding.
+ * The row is the durable evidence: who approved, what they saw, until when, and who revoked.
+ * No cascade and no update of the pin: an edit to the issue does not touch the row — the
+ * reader compares `issueVersion` with the issue's current version, and a stale approval fails
+ * closed. Approving again supersedes the active row for the same triple, which keeps its
+ * evidence with `revokedAt`/`revokedBy` set.
+ */
+export const issueApprovals = sqliteTable(
+	"issue_approvals",
+	{
+		id: text("id").primaryKey(),
+		issueId: text("issue_id").notNull(),
+		issueVersion: integer("issue_version").notNull(),
+		lane: text("lane").notNull(),
+		bindingId: text("binding_id").notNull(),
+		approvedBy: text("approved_by").notNull(),
+		createdAt: integer("created_at").notNull(),
+		expiresAt: integer("expires_at").notNull(),
+		revokedAt: integer("revoked_at"),
+		revokedBy: text("revoked_by"),
+	},
+	(table) => [
+		uniqueIndex("issue_approvals_active_idx")
+			.on(table.issueId, table.lane, table.bindingId)
+			.where(sql`${table.revokedAt} IS NULL`),
+		index("issue_approvals_issue_idx").on(table.issueId),
+	],
+);
+
+/**
  * A source's exclusive authority to file feedback. The generation is random and immutable; a
  * retarget revokes this row and adds another. No cascade: receipts for a removed source must
  * still prove what they accepted, and an old generation must stay refused.
