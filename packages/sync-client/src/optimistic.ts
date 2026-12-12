@@ -200,6 +200,12 @@ export function applyOptimistic(draft: Draft, pending: PendingMutation, userId: 
 			archive(draft, issue, now);
 			return;
 		}
+		case "holds.initialize":
+		case "holds.set":
+		case "holds.clear":
+			// Holds live inside the workspace object only: nothing of them replicates,
+			// so there is nothing to predict. The server's acceptance or rejection stands alone.
+			return;
 		case "issue.accept": {
 			const { id, status } = mutation.args;
 			const issue = wholeIssue(draft, id);

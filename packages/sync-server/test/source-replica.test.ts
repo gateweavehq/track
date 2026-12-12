@@ -141,6 +141,8 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 		db.run(sql`drop table outbound_excluded_issues`);
 		db.run(sql`drop table flows_transitions`);
 		db.run(sql`drop table flows_release_links`);
+		db.run(sql`drop table hold_state`);
+		db.run(sql`drop table holds`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
 		const previous = tables().filter(
 			({ name }) =>
@@ -154,6 +156,8 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 			"feedback_receipts",
 			"flows_release_links",
 			"flows_transitions",
+			"hold_state",
+			"holds",
 			"outbound_excluded_issues",
 			"panel_seats",
 			"panels",
@@ -261,6 +265,8 @@ it("WEB-86: attempts claimed before numbering get their number, and other runs k
 		db.run(sql`drop table outbound_excluded_issues`);
 		db.run(sql`drop table flows_transitions`);
 		db.run(sql`drop table flows_release_links`);
+		db.run(sql`drop table hold_state`);
+		db.run(sql`drop table holds`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
 		await migrate(db, migrations);
 	});
@@ -349,6 +355,8 @@ it("WEB-84: attempts claimed before 0039 get their registration's repository, ot
 		db.run(sql`drop table outbound_excluded_issues`);
 		db.run(sql`drop table flows_transitions`);
 		db.run(sql`drop table flows_release_links`);
+		db.run(sql`drop table hold_state`);
+		db.run(sql`drop table holds`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
 		await migrate(db, migrations);
 	});
