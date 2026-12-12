@@ -3,6 +3,7 @@ import { and, eq, isNull, lt, type SQLWrapper, sql } from "drizzle-orm";
 import { forgetInAudit } from "./audit";
 import * as schema from "./db/schema";
 import { forgetMember } from "./inbox";
+import { retireMemberLanes } from "./lanes";
 import { ChangeSet, currentVersion, type WriteResult } from "./log";
 import { indexComment, indexIssue, optimizeSearch } from "./search";
 import {
@@ -61,6 +62,10 @@ export function forgetPerson(db: Db, userId: string, now: number): WriteResult {
 		db.update(schema.members).set(forgotten).where(eq(schema.members.userId, userId)).run();
 		changes.put("member", toMember(forgotten));
 	}
+	// The tombstone itself can never be restored — upsertMember returns early for a forgotten
+	// row — but the registry slot is retired all the same, in this write: the audit says the
+	// lane died with the membership, and the lane and binding are free for their successors.
+	retireMemberLanes(db, userId, now);
 
 	scrubLog(db, person, forgotten);
 	scrubDeliveries(db, person);

@@ -45,6 +45,25 @@ export function findActiveApproval(
 }
 
 /**
+ * The live-ownership predicate write and read share: the registration exists, is not
+ * revoked, fronts exactly this lane and binding, its member is still an active agent, and
+ * the issue is still assigned to that member. Admission asks it before any write; the
+ * lookup asks it of every read. One definition, so the two can never drift apart.
+ */
+function ownershipLive(
+	db: Db,
+	registration: typeof schema.laneRegistrations.$inferSelect | undefined,
+	lane: string,
+	bindingId: string,
+	issue: { assigneeId: string | null },
+): boolean {
+	if (!registration || registration.revokedAt !== null) return false;
+	if (registration.lane !== lane || registration.bindingId !== bindingId) return false;
+	if (!isActiveAgentMember(db, registration.agentMemberId)) return false;
+	return issue.assigneeId === registration.agentMemberId;
+}
+
+/**
  * The fail-closed internal lookup: the approval only when it is alive right now — not revoked,
  * not expired, and still naming the issue's current revision. Anything less is no approval:
  * an edit, an archive, a deletion, an expiry one millisecond past all read the same, because
@@ -76,10 +95,7 @@ export function readActiveApproval(
 		.from(schema.laneRegistrations)
 		.where(eq(schema.laneRegistrations.generation, row.registrationGeneration))
 		.get();
-	if (!registration || registration.revokedAt !== null) return null;
-	if (registration.lane !== row.lane || registration.bindingId !== row.bindingId) return null;
-	if (!isActiveAgentMember(db, registration.agentMemberId)) return null;
-	if (issue.assigneeId !== registration.agentMemberId) return null;
+	if (!ownershipLive(db, registration, row.lane, row.bindingId, issue)) return null;
 	return row;
 }
 
@@ -139,6 +155,15 @@ export function approveIssue(
 		throw new MutationRejected(
 			"invalid",
 			"The pinned registration fronts a different lane or binding",
+		);
+	}
+	// The same predicate the lookup will ask, answered before anything is superseded: an
+	// approval that would read dead the moment it lands — member re-roled, issue assigned
+	// away — is refused as invalid, so a bad request can never consume a good grant's row.
+	if (!ownershipLive(db, registration, args.lane, args.bindingId, issue)) {
+		throw new MutationRejected(
+			"invalid",
+			"The lane's member does not hold this issue; assign it before approving",
 		);
 	}
 	if (args.expiresAt <= now) {

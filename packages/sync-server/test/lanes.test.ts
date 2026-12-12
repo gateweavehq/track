@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { MemberProfile } from "../src";
 import { readActiveApproval } from "../src/approvals";
 import * as schema from "../src/db/schema";
-import { readActiveRegistration } from "../src/lanes";
+import { LANE_RETIRED_BY_MEMBERSHIP, readActiveRegistration } from "../src/lanes";
 import { freshWorkspace, TestClient, whole } from "./client";
 
 const owner: MemberProfile = {
@@ -186,13 +186,27 @@ describe("lane registrations", () => {
 
 		const sameLane = await admin.mutate(register({ id: "gen-other" }));
 		expect(sameLane).toMatchObject({ type: "reject", reason: "conflict" });
-		expect((sameLane as { message?: string }).message).toMatch(/already have an active/);
+		expect((sameLane as { message?: string }).message).toMatch(/lane already has an active/);
 
 		const sameMember = await admin.mutate(
 			register({ id: "gen-other", lane: "release", bindingId: "binding-9" }),
 		);
 		expect(sameMember).toMatchObject({ type: "reject", reason: "conflict" });
 		expect((sameMember as { message?: string }).message).toMatch(/at most one/);
+
+		// A lane repeats under no other binding, and a binding under no other lane: the
+		// consumer pairs them one-to-one, so each is unique alone.
+		const laneAgain = await admin.mutate(
+			register({ id: "gen-lane-again", bindingId: "binding-other", agentMemberId: ops.id }),
+		);
+		expect(laneAgain).toMatchObject({ type: "reject", reason: "conflict" });
+		expect((laneAgain as { message?: string }).message).toMatch(/lane already has an active/);
+
+		const bindingAgain = await admin.mutate(
+			register({ id: "gen-binding-again", lane: "release", agentMemberId: ops.id }),
+		);
+		expect(bindingAgain).toMatchObject({ type: "reject", reason: "conflict" });
+		expect((bindingAgain as { message?: string }).message).toMatch(/binding already has an active/);
 
 		// A second member fronts a second lane without conflict.
 		await admin.apply(
@@ -228,11 +242,27 @@ describe("lane registrations", () => {
 		} as MutationInput);
 		expect(missing).toMatchObject({ type: "reject", reason: "not_found" });
 
-		// Revocation frees the lane and the member: a retarget is a new generation.
+		// Revocation frees the lane, the binding and the member: a retarget of the very same
+		// pair is a new generation, never a revival.
 		await admin.apply(register({ id: "gen-retarget" }));
 		const retargeted = await registrationRows(workspace);
 		expect(retargeted).toHaveLength(2);
 		expect((await activeRegistration(workspace))?.generation).toBe("gen-retarget");
+	});
+
+	it("refuses lane and binding shapes the consumer can never admit", async () => {
+		const { workspace, admin } = await withWorkspace();
+		for (const bad of [
+			{ lane: "Worker" },
+			{ lane: "1worker" },
+			{ lane: `w${"o".repeat(64)}` },
+			{ bindingId: "Binding-1" },
+			{ bindingId: `b${"i".repeat(32)}` },
+		]) {
+			const refused = await admin.mutate(register(bad));
+			expect(refused).toMatchObject({ type: "reject", reason: "invalid" });
+		}
+		expect(await registrationRows(workspace)).toEqual([]);
 	});
 
 	it("refuses a reused generation id before any other check", async () => {
@@ -376,5 +406,136 @@ describe("ownership-pinned approvals", () => {
 			),
 		);
 		expect(asLaneB).toBeNull();
+	});
+});
+
+describe("membership writes retire lane generations", () => {
+	async function approved() {
+		const fixture = await withOwnedIssue();
+		await fixture.admin.apply(approveIssueMutation(fixture.issue, GENERATION));
+		expect(await approvalLookup(fixture.workspace, fixture.issue.id, Date.now())).not.toBeNull();
+		return fixture;
+	}
+
+	it("removal retires the generation in the same write, and re-adding cannot revive it", async () => {
+		const { workspace, admin, issue } = await approved();
+
+		await workspace.removeMember(triage.id);
+		// The registration died with the membership: revoked, and the audit names the
+		// membership write — never a person — as the revoker.
+		const rows = await registrationRows(workspace);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.revokedAt).not.toBeNull();
+		expect(rows[0]?.revokedBy).toBe(LANE_RETIRED_BY_MEMBERSHIP);
+		expect(await approvalLookup(workspace, issue.id, Date.now())).toBeNull();
+
+		// The member returns with the same user id, an agent once more. The generation stays
+		// dead: revival is exactly what the retirement exists to prevent.
+		await workspace.syncMember(triage);
+		expect(await activeRegistration(workspace)).toBeNull();
+		const stillDead = await registrationRows(workspace);
+		expect(stillDead[0]?.revokedBy).toBe(LANE_RETIRED_BY_MEMBERSHIP);
+		expect(await approvalLookup(workspace, issue.id, Date.now())).toBeNull();
+
+		// What revives the lane is a new registration and a new approval, never the old rows.
+		await admin.apply(register({ id: "gen-after-return" }));
+		const current = whole(
+			(await workspace.snapshot(owner)).issues.find((row) => row.id === issue.id),
+		);
+		await admin.apply(approveIssueMutation(current, "gen-after-return"));
+		expect(await approvalLookup(workspace, issue.id, Date.now())).not.toBeNull();
+	});
+
+	it("role loss retires the generation, and regaining the role cannot revive it", async () => {
+		const { workspace, issue } = await approved();
+
+		await workspace.syncMember({ ...triage, role: "member" });
+		const rows = await registrationRows(workspace);
+		expect(rows[0]?.revokedAt).not.toBeNull();
+		expect(rows[0]?.revokedBy).toBe(LANE_RETIRED_BY_MEMBERSHIP);
+		expect(await approvalLookup(workspace, issue.id, Date.now())).toBeNull();
+
+		await workspace.syncMember(triage);
+		expect(await activeRegistration(workspace)).toBeNull();
+		expect(await approvalLookup(workspace, issue.id, Date.now())).toBeNull();
+	});
+
+	it("forgetting retires the registry slot, though the tombstone can never return", async () => {
+		const { workspace, issue } = await approved();
+
+		await workspace.forgetPerson(triage.id);
+		const rows = await registrationRows(workspace);
+		expect(rows[0]?.revokedAt).not.toBeNull();
+		expect(rows[0]?.revokedBy).toBe(LANE_RETIRED_BY_MEMBERSHIP);
+		expect(await approvalLookup(workspace, issue.id, Date.now())).toBeNull();
+
+		// The tombstone refuses resurrection — state.ts's forgotten guard — so even a sync of
+		// the same user id writes nothing, and the generation is dead either way.
+		await workspace.syncMember(triage);
+		const members = await lanesDb(workspace, (db) =>
+			(db as ReturnType<typeof drizzle>).select().from(schema.members).all(),
+		);
+		const row = members.find((member) => member.userId === triage.id);
+		expect(row?.email).toBe("");
+		expect(await activeRegistration(workspace)).toBeNull();
+	});
+
+	it("a human lane.revoke never reads as a membership retirement", async () => {
+		const { workspace, admin } = await withWorkspace();
+		await admin.apply(register());
+		await admin.apply({ name: "lane.revoke", args: { id: GENERATION } } as MutationInput);
+		const rows = await registrationRows(workspace);
+		expect(rows[0]?.revokedBy).toBe(owner.id);
+	});
+});
+
+describe("admission predicate at write time", () => {
+	it("refuses approval while the lane's member does not hold the issue, before superseding", async () => {
+		const { workspace, admin, issue } = await withOwnedIssue();
+		await admin.apply(approveIssueMutation(issue, GENERATION));
+		const [grant] = await lanesDb(workspace, (db) =>
+			(db as ReturnType<typeof drizzle>).select().from(schema.issueApprovals).all(),
+		);
+
+		// The issue moves to another member. An approval naming the new, correct revision is
+		// still invalid — the lane's member no longer holds it — and, above all, the good
+		// grant's row is not consumed: it stays exactly as written, unrevoked.
+		const current = whole(
+			(await workspace.snapshot(owner)).issues.find((row) => row.id === issue.id),
+		);
+		await admin.apply({
+			name: "issue.update",
+			args: { id: issue.id, baseVersion: current.version, patch: { assigneeId: ops.id } },
+		});
+		const moved = whole(
+			(await workspace.snapshot(owner)).issues.find((row) => row.id === issue.id),
+		);
+		const refused = await admin.mutate(approveIssueMutation(moved, GENERATION));
+		expect(refused).toMatchObject({ type: "reject", reason: "invalid" });
+		expect((refused as { message?: string }).message).toMatch(/does not hold this issue/);
+
+		const rows = await lanesDb(workspace, (db) =>
+			(db as ReturnType<typeof drizzle>)
+				.select()
+				.from(schema.issueApprovals)
+				.where(eq(schema.issueApprovals.issueId, issue.id))
+				.all(),
+		);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.id).toBe(grant?.id);
+		expect(rows[0]?.revokedAt).toBeNull();
+	});
+
+	it("refuses approval while the member is re-roled, rather than write a dead-on-arrival row", async () => {
+		const { workspace, admin, issue } = await withOwnedIssue();
+		await workspace.syncMember({ ...triage, role: "member" });
+		// The re-role retired the generation in the same write, so the pin is dead before the
+		// approval is even written — the refusal names the dead registration.
+		const refused = await admin.mutate(approveIssueMutation(issue, GENERATION));
+		expect(refused).toMatchObject({ type: "reject", reason: "invalid" });
+		const rows = await lanesDb(workspace, (db) =>
+			(db as ReturnType<typeof drizzle>).select().from(schema.issueApprovals).all(),
+		);
+		expect(rows).toEqual([]);
 	});
 });

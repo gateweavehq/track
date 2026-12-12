@@ -16,6 +16,12 @@ import type { Actor } from "./mutations";
 import { MutationRejected } from "./rejected";
 import type { Db } from "./state";
 
+/**
+ * Who retired a lane when membership did it: never a member id, so the audit always
+ * distinguishes an automatic retirement from a human `lane.revoke`.
+ */
+export const LANE_RETIRED_BY_MEMBERSHIP = "system:membership";
+
 export type LaneRegistrationRow = typeof schema.laneRegistrations.$inferSelect;
 
 /** The active registration for the lane and binding, whatever its freshness. */
@@ -93,10 +99,35 @@ export function registerLane(
 			"Only an agent member fronts a lane; people act through their own authority",
 		);
 	}
-	if (findActiveRegistration(db, args.lane, args.bindingId)) {
+	// Lane and binding are each unique alone, as the consumer pairs them one-to-one: a lane
+	// two bindings claim, or a binding two lanes share, is an ambiguity no admission survives.
+	const laneTaken = db
+		.select({ generation: schema.laneRegistrations.generation })
+		.from(schema.laneRegistrations)
+		.where(
+			and(eq(schema.laneRegistrations.lane, args.lane), isNull(schema.laneRegistrations.revokedAt)),
+		)
+		.get();
+	if (laneTaken) {
 		throw new MutationRejected(
 			"conflict",
-			"This lane and binding already have an active registration; revoke it first",
+			"This lane already has an active registration; revoke it first",
+		);
+	}
+	const bindingTaken = db
+		.select({ generation: schema.laneRegistrations.generation })
+		.from(schema.laneRegistrations)
+		.where(
+			and(
+				eq(schema.laneRegistrations.bindingId, args.bindingId),
+				isNull(schema.laneRegistrations.revokedAt),
+			),
+		)
+		.get();
+	if (bindingTaken) {
+		throw new MutationRejected(
+			"conflict",
+			"This binding already has an active registration; revoke it first",
 		);
 	}
 	const memberActive = db
@@ -153,5 +184,24 @@ export function revokeLane(
 	db.update(schema.laneRegistrations)
 		.set({ revokedAt: now, revokedBy: actor.member.userId })
 		.where(eq(schema.laneRegistrations.generation, row.generation))
+		.run();
+}
+
+/**
+ * Retires every active registration of a member, inside the caller's write. Membership
+ * transitions — removal, the loss of the agent role, forgetting — run this in the same
+ * transaction as the membership change itself, so a generation dies with the authority it
+ * stood on and nothing can revive it: re-adding or re-roling the same user id writes a new
+ * member, never a live registration. Attribution is the sentinel, never a person.
+ */
+export function retireMemberLanes(db: Db, memberId: string, now: number): void {
+	db.update(schema.laneRegistrations)
+		.set({ revokedAt: now, revokedBy: LANE_RETIRED_BY_MEMBERSHIP })
+		.where(
+			and(
+				eq(schema.laneRegistrations.agentMemberId, memberId),
+				isNull(schema.laneRegistrations.revokedAt),
+			),
+		)
 		.run();
 }

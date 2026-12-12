@@ -37,6 +37,12 @@ const statusName = userText.trim().min(1).max(32);
 const statusCategory = z.enum(STATUS_CATEGORIES);
 const priority = z.literal(ISSUE_PRIORITIES);
 const sortOrder = z.string().min(1).max(128);
+// The exact shapes the Agents dispatcher's consumer validates: a lane or binding outside
+// them is one no consumer can ever admit, so the workspace refuses it at the boundary. Both
+// lane registration and approval share the two validators, so neither can drift.
+const laneName = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
+const laneBinding = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
+
 const labelName = userText.trim().min(1).max(64);
 const labelColor = z.string().regex(/^#[0-9a-f]{6}$/, "A lowercase hex color, like #e5484d");
 const projectName = userText.trim().min(1).max(64);
@@ -301,8 +307,8 @@ export const mutationSchema = z.discriminatedUnion("name", [
 			id,
 			issueId: id,
 			issueVersion: z.number().int().positive(),
-			lane: z.string().min(1).max(128),
-			bindingId: z.string().min(1).max(128),
+			lane: laneName,
+			bindingId: laneBinding,
 			registrationGeneration: id,
 			expiresAt: z.number().int().positive(),
 		}),
@@ -319,8 +325,8 @@ export const mutationSchema = z.discriminatedUnion("name", [
 		name: z.literal("lane.register"),
 		args: z.object({
 			id,
-			lane: z.string().min(1).max(128),
-			bindingId: z.string().min(1).max(128),
+			lane: laneName,
+			bindingId: laneBinding,
 			agentMemberId: id,
 		}),
 	}),

@@ -715,7 +715,10 @@ export const laneRegistrations = sqliteTable(
 	},
 	(table) => [
 		uniqueIndex("lane_registrations_active_lane_idx")
-			.on(table.lane, table.bindingId)
+			.on(table.lane)
+			.where(sql`${table.revokedAt} IS NULL`),
+		uniqueIndex("lane_registrations_active_binding_idx")
+			.on(table.bindingId)
 			.where(sql`${table.revokedAt} IS NULL`),
 		uniqueIndex("lane_registrations_active_member_idx")
 			.on(table.agentMemberId)

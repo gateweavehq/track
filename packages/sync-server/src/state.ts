@@ -28,6 +28,7 @@ import type { DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import * as schema from "./db/schema";
 import { forgetMember } from "./inbox";
+import { retireMemberLanes } from "./lanes";
 import { ChangeSet, currentVersion, type WriteResult } from "./log";
 
 export type Db = DrizzleSqliteDODatabase<typeof schema>;
@@ -597,6 +598,10 @@ export function upsertMember(db: Db, profile: MemberProfile, now: number): Write
 		.values(row)
 		.onConflictDoUpdate({ target: schema.members.userId, set: row })
 		.run();
+	// A member who is no longer an active agent cannot front a lane from this write on. The
+	// retirement is part of the same transaction, so the generation dies with the authority
+	// it stood on — and a later re-add or re-role writes a new member, never revives it.
+	if (row.role !== "agent") retireMemberLanes(db, row.userId, now);
 	changes.put("member", toMember(row));
 	return changes.result();
 }
@@ -614,6 +619,7 @@ export function removeMember(db: Db, userId: string, now: number): WriteResult {
 		.returning()
 		.get();
 	if (row) {
+		retireMemberLanes(db, userId, now);
 		changes.put("member", toMember(row));
 		forgetMember(db, changes, userId);
 	}
