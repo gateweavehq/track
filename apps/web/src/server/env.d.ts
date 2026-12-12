@@ -16,6 +16,8 @@ declare namespace Cloudflare {
 		GITHUB_CLIENT_SECRET?: string;
 		/** Gateweave ID's issuer URL. Unset, machine tokens are off. */
 		ID_ISSUER?: string;
+		/** Public approval-receipt configuration with an exact issuer origin and Ed25519 keys. */
+		TRACK_APPROVAL_RECEIPT_KEYS?: string;
 		/**
 		 * An OpenID Connect provider to sign in through: its issuer URL and this deployment's client
 		 * id and secret there. Needs all three. See docs/self-hosting.md.

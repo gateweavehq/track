@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import handler from "@tanstack/react-start/server-entry";
 import { isAutomated } from "./lib/intake-email";
+import { approvalReceiptJwksPath, handleApprovalReceiptJwks } from "./server/approval-receipt-jwks";
 import { db, handleAuthRequest } from "./server/auth";
 import { handleConnectRequest, isConnectRequest, sweepAllConnections } from "./server/connect";
 import { pruneExpired } from "./server/db/prune";
@@ -57,6 +58,9 @@ function notSetUp() {
 async function route(request: Request, nonce: string): Promise<Response> {
 	if (!isSetUp()) return notSetUp();
 	const url = new URL(request.url);
+	if (url.pathname === approvalReceiptJwksPath) {
+		return handleApprovalReceiptJwks(request, env.TRACK_APPROVAL_RECEIPT_KEYS);
+	}
 	if (url.pathname === "/api/events") return handleEvent(request);
 	if (isWorkRunRequest(url)) return handleWorkRunRequest(request);
 	if (isFlowsRequest(url)) return handleFlowsRequest(request);

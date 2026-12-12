@@ -343,6 +343,16 @@ address as its audience and carry `track:read`; it sees only read tools, a write
 `403`, and removing the id ends access at once, even while a token is still valid. Without
 `ID_ISSUER`, machine tokens are off.
 
+### Approval receipt verification keys
+
+`TRACK_APPROVAL_RECEIPT_KEYS` is optional JSON with an exact HTTPS `issuer`
+origin and a `keys` array of public JWKs. Use `kty: "OKP"`,
+`crv: "Ed25519"`, `alg: "Ed25519"`, a unique `kid` and the public `x` value.
+Track serves that key set at `/api/approval-receipts/jwks` on the configured
+origin. Set the origin without a trailing slash. Keep each private signing
+key in its own secret, outside this JSON. This key set is for approval
+receipts and is configured independently of OAuth.
+
 ### Webhooks
 
 Webhooks need no setup either: each workspace's Durable Object sends them itself, with no Queue

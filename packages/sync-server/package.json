@@ -6,6 +6,7 @@
 	"type": "module",
 	"exports": {
 		".": "./src/index.ts",
+		"./approval-receipt-keys": "./src/approval-receipt-keys.ts",
 		"./flows-contract": "./src/flows-contract.ts"
 	},
 	"scripts": {
