@@ -202,8 +202,11 @@ export function applyOptimistic(draft: Draft, pending: PendingMutation, userId: 
 		}
 		case "issue.approve":
 		case "issue.revokeApproval":
-			// Approvals live inside the workspace object only: nothing of them replicates,
-			// so there is nothing to predict. The server's acceptance or rejection stands alone.
+		case "lane.register":
+		case "lane.revoke":
+			// Approvals and lane registrations live inside the workspace object only: nothing
+			// of them replicates, so there is nothing to predict. The server's acceptance or
+			// rejection stands alone.
 			return;
 		case "issue.accept": {
 			const { id, status } = mutation.args;

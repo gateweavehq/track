@@ -51,6 +51,7 @@ import m0049 from "./0049_great_unicorn.sql";
 import m0050 from "./0050_feedback_receipts.sql";
 import m0051 from "./0051_flows_timeline.sql";
 import m0052 from "./0052_issue_approvals.sql";
+import m0053 from "./0053_stale_chimera.sql";
 import journal from "./meta/_journal.json";
 
 export default {
@@ -109,5 +110,6 @@ export default {
 		m0050,
 		m0051,
 		m0052,
+		m0053,
 	},
 };

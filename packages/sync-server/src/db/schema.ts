@@ -680,6 +680,7 @@ export const issueApprovals = sqliteTable(
 		approvedBy: text("approved_by").notNull(),
 		createdAt: integer("created_at").notNull(),
 		expiresAt: integer("expires_at").notNull(),
+		registrationGeneration: text("registration_generation"),
 		revokedAt: integer("revoked_at"),
 		revokedBy: text("revoked_by"),
 	},
@@ -688,6 +689,37 @@ export const issueApprovals = sqliteTable(
 			.on(table.issueId, table.lane, table.bindingId)
 			.where(sql`${table.revokedAt} IS NULL`),
 		index("issue_approvals_issue_idx").on(table.issueId),
+	],
+);
+
+/**
+ * Which agent member fronts one lane and binding: the workspace's one authoritative answer to
+ * who owns a lane. The generation is random and immutable; a retarget revokes this row and
+ * adds another, so an approval pinned to a dead generation can never ride the retarget.
+ * Internal to the workspace object: nothing replicates these rows. One active row per lane
+ * and binding, and one active row per member — a member fronts at most one lane at a time,
+ * so reverse derivation is unambiguous. No cascade: the row must outlive membership changes
+ * as evidence, and lookup compares rather than trusts.
+ */
+export const laneRegistrations = sqliteTable(
+	"lane_registrations",
+	{
+		generation: text("generation").primaryKey(),
+		lane: text("lane").notNull(),
+		bindingId: text("binding_id").notNull(),
+		agentMemberId: text("agent_member_id").notNull(),
+		registeredBy: text("registered_by").notNull(),
+		createdAt: integer("created_at").notNull(),
+		revokedAt: integer("revoked_at"),
+		revokedBy: text("revoked_by"),
+	},
+	(table) => [
+		uniqueIndex("lane_registrations_active_lane_idx")
+			.on(table.lane, table.bindingId)
+			.where(sql`${table.revokedAt} IS NULL`),
+		uniqueIndex("lane_registrations_active_member_idx")
+			.on(table.agentMemberId)
+			.where(sql`${table.revokedAt} IS NULL`),
 	],
 );
 

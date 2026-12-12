@@ -12,6 +12,7 @@
 import type { MutationArgs } from "@gateweave/track-protocol";
 import { and, eq, isNull } from "drizzle-orm";
 import * as schema from "./db/schema";
+import { isActiveAgentMember } from "./lanes";
 import type { Actor } from "./mutations";
 import { MutationRejected } from "./rejected";
 import type { Db } from "./state";
@@ -65,6 +66,20 @@ export function readActiveApproval(
 	// archived issue is no approval, however exact its pin.
 	if (issue.intake || issue.archivedAt !== null) return null;
 	if (issue.version !== row.issueVersion) return null;
+	// Ownership: the approval is alive only while the generation it pins is. A generationless
+	// row — written before lanes existed — has no owner at all and reads dead. A revoked or
+	// retargeted generation, a member removed or re-roled, and a reassignment of the issue
+	// away from the lane's member all read the same: no dispatch approval.
+	if (row.registrationGeneration === null) return null;
+	const registration = db
+		.select()
+		.from(schema.laneRegistrations)
+		.where(eq(schema.laneRegistrations.generation, row.registrationGeneration))
+		.get();
+	if (!registration || registration.revokedAt !== null) return null;
+	if (registration.lane !== row.lane || registration.bindingId !== row.bindingId) return null;
+	if (!isActiveAgentMember(db, registration.agentMemberId)) return null;
+	if (issue.assigneeId !== registration.agentMemberId) return null;
 	return row;
 }
 
@@ -106,6 +121,26 @@ export function approveIssue(
 			"The issue changed since this revision; review the current one before approving",
 		);
 	}
+	// The pin names a live registration of this exact lane and binding: an approval of a
+	// lane nobody owns is meaningless from its first moment, and one naming another lane's
+	// generation is a caller bug, not ownership.
+	const registration = db
+		.select()
+		.from(schema.laneRegistrations)
+		.where(eq(schema.laneRegistrations.generation, args.registrationGeneration))
+		.get();
+	if (!registration || registration.revokedAt !== null) {
+		throw new MutationRejected(
+			"invalid",
+			"The approval must pin a live lane registration generation",
+		);
+	}
+	if (registration.lane !== args.lane || registration.bindingId !== args.bindingId) {
+		throw new MutationRejected(
+			"invalid",
+			"The pinned registration fronts a different lane or binding",
+		);
+	}
 	if (args.expiresAt <= now) {
 		throw new MutationRejected("invalid", "An approval's expiry must be in the future");
 	}
@@ -123,6 +158,7 @@ export function approveIssue(
 			issueVersion: args.issueVersion,
 			lane: args.lane,
 			bindingId: args.bindingId,
+			registrationGeneration: args.registrationGeneration,
 			approvedBy: actor.member.userId,
 			createdAt: now,
 			expiresAt: args.expiresAt,

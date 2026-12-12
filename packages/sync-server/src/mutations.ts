@@ -36,6 +36,7 @@ import { automationsDueNow } from "./automations";
 import { scheduleCycles } from "./cycles";
 import * as schema from "./db/schema";
 import { followIntake, notify, subscribeToIssue, updateInbox } from "./inbox";
+import { registerLane, revokeLane } from "./lanes";
 import { ChangeSet, type WriteResult } from "./log";
 import { memberName } from "./notifications";
 import {
@@ -250,6 +251,16 @@ export function applyMutation(
 			requirePerson(actor, "Only people hold approval authority");
 			requireAdmin(actor, "Only owners and admins hold approval authority");
 			revokeApproval(db, now, actor, mutation.args);
+			break;
+		case "lane.register":
+			requirePerson(actor, "Only people hold lane authority");
+			requireAdmin(actor, "Only owners and admins hold lane authority");
+			registerLane(db, now, actor, mutation.args);
+			break;
+		case "lane.revoke":
+			requirePerson(actor, "Only people hold lane authority");
+			requireAdmin(actor, "Only owners and admins hold lane authority");
+			revokeLane(db, now, actor, mutation.args);
 			break;
 		case "issue.addLabel":
 			addLabel(db, changes, actor, mutation.args);

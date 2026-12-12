@@ -27,6 +27,7 @@ const triage: MemberProfile = { ...owner, id: "user-triage", name: "Triage", rol
 const TEAM_ID = "team-eng";
 const LANE = "worker";
 const BINDING = "binding-1";
+const GENERATION = "gen-lane-1";
 
 type Workspace = ReturnType<typeof freshWorkspace>;
 
@@ -75,6 +76,20 @@ async function withIssue() {
 		name: "issue.create",
 		args: { id: "issue-1", teamId: TEAM_ID, title: "Ship sync", sortOrder: "a0" },
 	});
+	await admin.apply({
+		name: "lane.register",
+		args: { id: GENERATION, lane: LANE, bindingId: BINDING, agentMemberId: triage.id },
+	} as MutationInput);
+	const created = await workspace.snapshot(owner);
+	const createdIssue = whole(created.issues.find((row) => row.id === "issue-1"));
+	await admin.apply({
+		name: "issue.update",
+		args: {
+			id: "issue-1",
+			baseVersion: createdIssue.version,
+			patch: { assigneeId: triage.id },
+		},
+	});
 	const snapshot = await workspace.snapshot(owner);
 	const issue = whole(snapshot.issues.find((row) => row.id === "issue-1"));
 	return { workspace, admin, issue };
@@ -90,6 +105,7 @@ function approvalArgs(
 		issueVersion: issue.version,
 		lane: LANE,
 		bindingId: BINDING,
+		registrationGeneration: GENERATION,
 		expiresAt: Date.now() + 60_000,
 		...overrides,
 	};

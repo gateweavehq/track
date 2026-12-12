@@ -303,11 +303,29 @@ export const mutationSchema = z.discriminatedUnion("name", [
 			issueVersion: z.number().int().positive(),
 			lane: z.string().min(1).max(128),
 			bindingId: z.string().min(1).max(128),
+			registrationGeneration: id,
 			expiresAt: z.number().int().positive(),
 		}),
 	}),
 	z.object({
 		name: z.literal("issue.revokeApproval"),
+		args: z.object({ id }),
+	}),
+	// Lane ownership: which agent member fronts one lane and binding. Registration is a human
+	// act of the same kind as approval — only a person who is owner or admin — and the
+	// generation it writes is immutable: a retarget is a revoke plus a new registration, so
+	// approvals pinned to the old generation die with it instead of following the lane.
+	z.object({
+		name: z.literal("lane.register"),
+		args: z.object({
+			id,
+			lane: z.string().min(1).max(128),
+			bindingId: z.string().min(1).max(128),
+			agentMemberId: id,
+		}),
+	}),
+	z.object({
+		name: z.literal("lane.revoke"),
 		args: z.object({ id }),
 	}),
 	// Adding and removing labels are set operations rather than a patch of `labelIds`, so that
