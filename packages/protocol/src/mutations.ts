@@ -292,6 +292,24 @@ export const mutationSchema = z.discriminatedUnion("name", [
 			reply: z.object({ id, body: commentBody }).optional(),
 		}),
 	}),
+	// Only a human owner or admin approves: an agent never holds this authority, whatever
+	// workspace role it carries. The approval names the exact issue version its approver saw;
+	// the server refuses any other, inside the same transaction as the write.
+	z.object({
+		name: z.literal("issue.approve"),
+		args: z.object({
+			id,
+			issueId: id,
+			issueVersion: z.number().int().positive(),
+			lane: z.string().min(1).max(128),
+			bindingId: z.string().min(1).max(128),
+			expiresAt: z.number().int().positive(),
+		}),
+	}),
+	z.object({
+		name: z.literal("issue.revokeApproval"),
+		args: z.object({ id }),
+	}),
 	// Adding and removing labels are set operations rather than a patch of `labelIds`, so that
 	// people labeling the same issue at the same time never conflict.
 	z.object({
