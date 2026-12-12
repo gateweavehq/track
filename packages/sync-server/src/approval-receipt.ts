@@ -127,7 +127,7 @@ export async function redeemTrackApprovalReceipt(
 	clock = Date.now,
 ): Promise<IssueApprovalRow | null> {
 	const target = { ...expected };
-	const { issuer, audience, keys } = verifier;
+	const { issuer, audience } = verifier;
 	if (!workspaceId || !runId || !issuer || !audience) return null;
 
 	const digest = await trackApprovalActionHash(workspaceId, target);
@@ -139,7 +139,7 @@ export async function redeemTrackApprovalReceipt(
 		verified = await jwtVerify(
 			token,
 			({ kid }) => {
-				const key = kid ? keys.get(kid) : undefined;
+				const key = kid ? verifier.keys.get(kid) : undefined;
 				if (key?.type !== "public" || key.algorithm.name !== algorithm) {
 					throw new Error("Untrusted Track receipt key");
 				}
@@ -160,6 +160,8 @@ export async function redeemTrackApprovalReceipt(
 		return null;
 	}
 
+	const { kid, typ } = verified.protectedHeader;
+	if (!kid || typ !== tokenType) return null;
 	const { aud, act, method, sub, jti, iat, exp } = verified.payload;
 	if (
 		aud !== audience ||
@@ -183,8 +185,8 @@ export async function redeemTrackApprovalReceipt(
 	const approval = readActiveApproval(db, target.issueId, target.lane, target.bindingId, clock());
 	if (!approval || approval.id !== target.id) return null;
 	if (sub !== (await trackApproverSubject(issuer, workspaceId, approval.approvedBy))) return null;
-	const { kid } = verified.protectedHeader;
-	if (!kid || !verifiedKey || keys.get(kid) !== verifiedKey) return null;
+	const now = clock();
+	if (!verifiedKey || verifier.keys.get(kid) !== verifiedKey) return null;
 
 	return consumeApprovalReceipt(
 		db,
@@ -198,6 +200,6 @@ export async function redeemTrackApprovalReceipt(
 			receiptExpiresAt: exp * 1000,
 		},
 		runId,
-		clock(),
+		now,
 	);
 }

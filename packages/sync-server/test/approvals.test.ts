@@ -2,7 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { MAX_APPROVAL_TTL_MS, type MutationInput } from "@gateweave/track-protocol";
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
-import { generateKeyPair, jwtVerify } from "jose";
+import { decodeJwt, generateKeyPair, jwtVerify, SignJWT } from "jose";
 import { describe, expect, it } from "vitest";
 import type { MemberProfile } from "../src";
 import {
@@ -598,7 +598,18 @@ async function withSignedReceipt() {
 		issueTrackApprovalReceipt(db, workspaceId, target, signer, () => now),
 	);
 	if (!token) throw new Error("Missing signed approval receipt");
-	return { workspace, admin, issue, target, workspaceId, now, token, verifier };
+	return {
+		workspace,
+		admin,
+		issue,
+		target,
+		workspaceId,
+		now,
+		token,
+		verifier,
+		privateKey,
+		keyId: signer.keyId,
+	};
 }
 
 describe("shared approval receipt redemption", () => {
@@ -661,6 +672,7 @@ describe("shared approval receipt redemption", () => {
 					clock,
 				),
 			).toBeNull();
+			expect(consumeApproval(db, target, "unsigned-run", now)).toBeNull();
 			const source = readActiveApproval(db, target.issueId, target.lane, target.bindingId, now);
 			if (!source?.receiptId) throw new Error("Missing stored receipt");
 			db.update(schema.issueApprovals)
@@ -709,6 +721,44 @@ describe("shared approval receipt redemption", () => {
 			consumedAt: null,
 			receiptId: null,
 		});
+	});
+
+	it("requires the literal token type and the current trusted key", async () => {
+		const { workspace, target, workspaceId, now, token, verifier, privateKey, keyId } =
+			await withSignedReceipt();
+		const wrongType = await new SignJWT(decodeJwt(token))
+			.setProtectedHeader({
+				alg: "Ed25519",
+				typ: "application/gateweave-approval-v1+jwt",
+				kid: keyId,
+			})
+			.sign(privateKey);
+		expect(
+			await approvalsDb(workspace, (db) =>
+				redeemTrackApprovalReceipt(
+					db,
+					workspaceId,
+					target,
+					"wrong-type",
+					wrongType,
+					verifier,
+					() => now,
+				),
+			),
+		).toBeNull();
+
+		let checks = 0;
+		const clock = () => {
+			if (++checks === 3) verifier.keys = new Map();
+			return now;
+		};
+		expect(
+			await approvalsDb(workspace, (db) =>
+				redeemTrackApprovalReceipt(db, workspaceId, target, "key-removed", token, verifier, clock),
+			),
+		).toBeNull();
+		expect(checks).toBe(3);
+		expect((await approvalRows(workspace, target.issueId))[0]?.consumedAt).toBeNull();
 	});
 
 	it("refuses a receipt that expires during verification", async () => {

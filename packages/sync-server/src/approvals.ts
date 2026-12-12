@@ -136,7 +136,12 @@ export function consumeApproval(
 	runId: string,
 	now: number,
 ): IssueApprovalRow | null {
-	return consumeMatchingApproval(db, exactLiveApproval(db, expected, now), runId, now);
+	return consumeMatchingApproval(
+		db,
+		and(exactLiveApproval(db, expected, now), isNull(schema.issueApprovals.receiptId)),
+		runId,
+		now,
+	);
 }
 
 /** Apply signature-verified receipt constraints in the same write as source consumption. */
