@@ -662,6 +662,39 @@ export const outboundExcludedIssues = sqliteTable("outbound_excluded_issues", {
 });
 
 /**
+ * Whether the workspace's hold state is known at all. A migrated workspace starts without
+ * this row: holds are unknown until one deliberate human initialization, reconciled against
+ * existing sources, writes it — and unknown is not empty, so the read stays silent until then.
+ */
+export const holdState = sqliteTable("hold_state", {
+	id: text("id").primaryKey(),
+	initializedBy: text("initialized_by").notNull(),
+	initializedAt: integer("initialized_at").notNull(),
+});
+
+/**
+ * A workspace-wide operational hold — a release or an incident — as a human owner or admin
+ * declared it. Rows never update or delete: clearing writes `clearedAt`/`clearedBy`, so what
+ * was held and when stays auditable forever, and an empty active set is a positive statement,
+ * never the absence of one. No expiry: a hold is live-declared state, not evidence.
+ */
+export const holds = sqliteTable(
+	"holds",
+	{
+		id: text("id").primaryKey(),
+		label: text("label").notNull(),
+		kind: text("kind", { enum: ["release", "incident"] }).notNull(),
+		createdBy: text("created_by").notNull(),
+		createdAt: integer("created_at").notNull(),
+		clearedAt: integer("cleared_at"),
+		clearedBy: text("cleared_by"),
+	},
+	(table) => [
+		uniqueIndex("holds_active_label_idx").on(table.label).where(sql`${table.clearedAt} IS NULL`),
+	],
+);
+
+/**
  * A source's exclusive authority to file feedback. The generation is random and immutable; a
  * retarget revokes this row and adds another. No cascade: receipts for a removed source must
  * still prove what they accepted, and an old generation must stay refused.

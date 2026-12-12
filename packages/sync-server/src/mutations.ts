@@ -34,6 +34,7 @@ import { auditMutation } from "./audit";
 import { automationsDueNow } from "./automations";
 import { scheduleCycles } from "./cycles";
 import * as schema from "./db/schema";
+import { clearHold, initializeHolds, setHold } from "./holds";
 import { followIntake, notify, subscribeToIssue, updateInbox } from "./inbox";
 import { ChangeSet, type WriteResult } from "./log";
 import { memberName } from "./notifications";
@@ -236,6 +237,17 @@ export function applyMutation(
 			break;
 		case "issue.decline":
 			declineIssue(db, changes, actor, mutation.args);
+			break;
+		case "holds.initialize":
+		case "holds.set":
+		case "holds.clear":
+			// Two independent guards, as with every act of human authority: a person, and an
+			// owner or admin. No agent declares or clears a hold, whatever role it carries.
+			requirePerson(actor, "Only people hold this authority");
+			requireAdmin(actor, "Only owners and admins hold this authority");
+			if (mutation.name === "holds.initialize") initializeHolds(db, now, actor, mutation.args);
+			else if (mutation.name === "holds.set") setHold(db, now, actor, mutation.args);
+			else clearHold(db, now, actor, mutation.args);
 			break;
 		case "issue.addLabel":
 			addLabel(db, changes, actor, mutation.args);

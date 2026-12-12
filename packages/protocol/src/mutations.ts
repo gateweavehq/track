@@ -5,6 +5,7 @@ import {
 	AGENT_CHANGE_KINDS,
 	ISSUE_LAYOUTS,
 	ISSUE_PRIORITIES,
+	MAX_ACTIVE_HOLDS,
 	MAX_AUTOMATION_MONTHS,
 	MAX_LABELS_PER_ISSUE,
 	MEMBER_ROLES,
@@ -291,6 +292,41 @@ export const mutationSchema = z.discriminatedUnion("name", [
 			id,
 			reply: z.object({ id, body: commentBody }).optional(),
 		}),
+	}),
+	// Hold state starts unknown after migration: one deliberate human initialization,
+	// reconciled against existing sources, writes the first snapshot atomically — empty
+	// or with the observed active entries. Unknown is not empty, and the read says so.
+	z.object({
+		name: z.literal("holds.initialize"),
+		args: z.object({
+			entries: z
+				.array(
+					z.object({
+						id,
+						label: z
+							.string()
+							.regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/)
+							.max(128),
+						kind: z.enum(["release", "incident"]),
+					}),
+				)
+				.max(MAX_ACTIVE_HOLDS),
+		}),
+	}),
+	z.object({
+		name: z.literal("holds.set"),
+		args: z.object({
+			id,
+			label: z
+				.string()
+				.regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/)
+				.max(128),
+			kind: z.enum(["release", "incident"]),
+		}),
+	}),
+	z.object({
+		name: z.literal("holds.clear"),
+		args: z.object({ id }),
 	}),
 	// Adding and removing labels are set operations rather than a patch of `labelIds`, so that
 	// people labeling the same issue at the same time never conflict.
