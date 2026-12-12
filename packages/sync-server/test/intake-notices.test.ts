@@ -675,35 +675,33 @@ describe("sealing reply keys", () => {
 	it("holds a reply filed against a key rotated since it was read", async () => {
 		webhookSecretSettings.SECRETS_KEY = KEY_A;
 		const { workspace, request, key } = await decidedRequest();
+		const rotatedKey = `rotated-${crypto.randomUUID()}`;
 		// The key resolves beside the write transaction, and opening its seal is asynchronous:
 		// the row's key rotates after the resolution reads it and before the write, as a sweep
 		// racing the reply would leave it. The write must hold to what the resolution read.
-		const subtle = crypto.subtle;
-		const realDigest = subtle.digest.bind(subtle);
-		const realDecrypt = subtle.decrypt.bind(subtle);
-		const stretch =
-			<A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
-			async (...args: A) => {
-				await new Promise((resolve) => setTimeout(resolve, 200));
-				return fn(...args);
-			};
-		const digests = vi.spyOn(subtle, "digest").mockImplementation(stretch(realDigest));
-		const decrypts = vi.spyOn(subtle, "decrypt").mockImplementation(stretch(realDecrypt));
-		try {
-			const filing = workspace.fileReply({ key, from: "sam@customer.test", body: "Thanks!" });
-			await new Promise((resolve) => setTimeout(resolve, 300));
-			await runInDurableObject(workspace, (_, state) =>
-				drizzle(state.storage, { schema })
-					.update(schema.requesters)
-					.set({ replyKey: `rotated-${crypto.randomUUID()}` })
+		const filed = await runInDurableObject(workspace, async (object, state) => {
+			const db = drizzle(state.storage, { schema });
+			const subtle = crypto.subtle;
+			const realDecrypt = subtle.decrypt.bind(subtle);
+			// The candidate row is already read when its seal is opened. Rotate in that
+			// same object turn, before the original decrypt returns to the reply path.
+			const decrypts = vi.spyOn(subtle, "decrypt").mockImplementationOnce(async (...args) => {
+				const opened = await realDecrypt(...args);
+				expect(new TextDecoder().decode(opened)).toBe(key);
+				db.update(schema.requesters)
+					.set({ replyKey: rotatedKey })
 					.where(eq(schema.requesters.issueId, request.id))
-					.run(),
-			);
-			expect(await filing).toBe(false);
-		} finally {
-			digests.mockRestore();
-			decrypts.mockRestore();
-		}
+					.run();
+				return opened;
+			});
+			try {
+				return await object.fileReply({ key, from: "sam@customer.test", body: "Thanks!" });
+			} finally {
+				decrypts.mockRestore();
+			}
+		});
+		expect(filed).toBe(false);
+		expect((await storedRequester(workspace, request.id))?.replyKey).toBe(rotatedKey);
 		expect((await workspace.snapshot(owner)).comments).toEqual([]);
 	});
 });
