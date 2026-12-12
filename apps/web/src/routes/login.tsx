@@ -152,7 +152,7 @@ function SignInForm() {
 		const invalid = !field.validity.valid;
 		const reported = event.type === "invalid";
 		setInvalidFields((current) => {
-			if (!reported && !current[name]) return current;
+			if (!reported && !Object.hasOwn(current, name)) return current;
 			return current[name] === invalid ? current : { ...current, [name]: invalid };
 		});
 	}

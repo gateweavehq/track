@@ -53,6 +53,10 @@ test("sign-in announces invalid fields and focuses a failed request without subm
 	await password.fill("fake-password-123");
 	await expect(email).not.toHaveAttribute("aria-invalid", "true");
 	await expect(password).not.toHaveAttribute("aria-invalid", "true");
+	await email.fill("not-an-email-again");
+	await expect(email).toHaveAttribute("aria-invalid", "true");
+	await email.fill("track-test@example.test");
+	await expect(email).not.toHaveAttribute("aria-invalid", "true");
 
 	try {
 		await submit.click();
