@@ -61,6 +61,9 @@ export function readActiveApproval(
 	if (row.expiresAt <= now) return null;
 	const issue = findIssue(db, issueId);
 	if (!issue || issue.deletedAt !== null) return null;
+	// Work eligibility's rule, reading the same: an approval of an intake request or an
+	// archived issue is no approval, however exact its pin.
+	if (issue.intake || issue.archivedAt !== null) return null;
 	if (issue.version !== row.issueVersion) return null;
 	return row;
 }
@@ -77,9 +80,26 @@ export function approveIssue(
 	actor: Actor,
 	args: MutationArgs<"issue.approve">,
 ): void {
+	// The id is the approval's identity, before anything else: a second use — however the
+	// mutation carrying it is numbered — is a typed conflict, checked inside the transaction
+	// so no supersession can consume the existing rows' evidence first.
+	const taken = db
+		.select({ id: schema.issueApprovals.id })
+		.from(schema.issueApprovals)
+		.where(eq(schema.issueApprovals.id, args.id))
+		.get();
+	if (taken) throw new MutationRejected("conflict", "An approval with this id already exists");
 	const issue = findIssue(db, args.issueId);
 	if (!issue || issue.deletedAt !== null)
 		throw new MutationRejected("not_found", "Issue not found");
+	// The same eligibility work runs hold: neither an intake request nor an archived issue is
+	// a live issue in its team's workflow, and neither can carry an approval.
+	if (issue.intake || issue.archivedAt !== null) {
+		throw new MutationRejected(
+			"invalid",
+			"An approval belongs on a live issue in its team's workflow",
+		);
+	}
 	if (issue.version !== args.issueVersion) {
 		throw new MutationRejected(
 			"conflict",

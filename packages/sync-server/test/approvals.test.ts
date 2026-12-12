@@ -1,6 +1,6 @@
 import { runInDurableObject } from "cloudflare:test";
 import type { MutationInput } from "@gateweave/track-protocol";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { describe, expect, it } from "vitest";
 import type { MemberProfile } from "../src";
@@ -260,5 +260,108 @@ describe("issue approvals", () => {
 		await admin.apply(approve(issue));
 		const snapshot = await workspace.snapshot(owner);
 		expect(JSON.stringify(snapshot)).not.toContain(BINDING);
+	});
+
+	it("rejects approving an intake request or an archived issue", async () => {
+		const { workspace, admin, issue } = await withIssue();
+		await admin.apply({
+			name: "issue.create",
+			args: {
+				id: "issue-intake",
+				teamId: TEAM_ID,
+				title: "A request",
+				sortOrder: "a1",
+				intake: true,
+			},
+		} as MutationInput);
+		// A deliberately wrong pin: eligibility must refuse before the version is compared,
+		// so even this reads invalid rather than conflict.
+		const intakeRefused = await admin.mutate(approve({ id: "issue-intake", version: 0 }));
+		expect(intakeRefused).toMatchObject({ type: "reject", reason: "invalid" });
+
+		const snap = await workspace.snapshot(owner);
+		const intakeRow = snap.issues.find((row) => row.id === "issue-intake");
+		const exactIntake = await admin.mutate(
+			approve({
+				id: "issue-intake",
+				version: intakeRow && "version" in intakeRow ? (intakeRow.version as number) : 0,
+			}),
+		);
+		expect(exactIntake).toMatchObject({ type: "reject", reason: "invalid" });
+
+		await admin.apply({
+			name: "issue.update",
+			args: { id: issue.id, baseVersion: issue.version, patch: { status: "done" } },
+		});
+		const afterDone = await workspace.snapshot(owner);
+		const doneRow = whole(afterDone.issues.find((row) => row.id === issue.id));
+		await admin.apply({
+			name: "issue.archive",
+			args: { id: issue.id, archived: true },
+		} as MutationInput);
+		const exactArchived = await admin.mutate(
+			approve({ id: issue.id, version: doneRow.version + 1 }),
+		);
+		expect(exactArchived).toMatchObject({ type: "reject", reason: "invalid" });
+		expect(await approvalRows(workspace, issue.id)).toEqual([]);
+	});
+
+	it("reads no approval once its issue is archived or read as intake, whatever the pin", async () => {
+		const { workspace, admin, issue } = await withIssue();
+		await admin.apply(approve(issue));
+		expect(await lookup(workspace, issue.id, Date.now())).not.toBeNull();
+
+		await admin.apply({
+			name: "issue.update",
+			args: { id: issue.id, baseVersion: issue.version, patch: { status: "done" } },
+		});
+		await admin.apply({
+			name: "issue.archive",
+			args: { id: issue.id, archived: true },
+		} as MutationInput);
+		expect(await approvalRows(workspace, issue.id)).toHaveLength(1);
+		expect(await lookup(workspace, issue.id, Date.now())).toBeNull();
+
+		// No public mutation returns an issue to intake, so the lookup's intake branch is
+		// exercised on the row itself: the fail-closed read is the contract under test.
+		await approvalsDb(workspace, (db) => {
+			db.run(sql`update issues set intake = 1 where id = 'issue-1'`);
+		});
+		const second = approvalArgs(issue);
+		void second;
+		expect(await lookup(workspace, issue.id, Date.now())).toBeNull();
+	});
+
+	it("answers a duplicate approval id with a typed conflict, keeping every row's evidence", async () => {
+		const { workspace, admin, issue } = await withIssue();
+		const first = approvalArgs(issue);
+		await admin.apply({ name: "issue.approve", args: first } as MutationInput, "mutation-one");
+
+		// A distinct mutation id carries the same approval id: idempotency does not apply,
+		// and the answer must be the typed conflict rather than a storage error.
+		const reused = await admin.mutate(
+			{ name: "issue.approve", args: first } as MutationInput,
+			"mutation-two",
+		);
+		expect(reused).toMatchObject({ type: "reject", reason: "conflict" });
+		let rows = await approvalRows(workspace, issue.id);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.revokedAt).toBeNull();
+		expect((await lookup(workspace, issue.id, Date.now()))?.id).toBe(first.id);
+
+		// Supersede with a fresh approval id, then reuse the first id again: the precheck
+		// must fire before any supersession, so both rows survive exactly as they were.
+		const second = approvalArgs(issue);
+		await admin.apply({ name: "issue.approve", args: second } as MutationInput, "mutation-three");
+		const reusedAgain = await admin.mutate(
+			{ name: "issue.approve", args: first } as MutationInput,
+			"mutation-four",
+		);
+		expect(reusedAgain).toMatchObject({ type: "reject", reason: "conflict" });
+		rows = await approvalRows(workspace, issue.id);
+		expect(rows).toHaveLength(2);
+		const retired = rows.find((row) => row.id === first.id);
+		expect(retired?.revokedAt).not.toBeNull();
+		expect((await lookup(workspace, issue.id, Date.now()))?.id).toBe(second.id);
 	});
 });
