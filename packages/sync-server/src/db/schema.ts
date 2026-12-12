@@ -719,11 +719,18 @@ export const issueApprovals = sqliteTable(
 		revokedBy: text("revoked_by"),
 		consumedAt: integer("consumed_at"),
 		consumedBy: text("consumed_by"),
+		receiptId: text("receipt_id"),
+		receiptIssuer: text("receipt_issuer"),
+		receiptAudience: text("receipt_audience"),
+		receiptActionHash: text("receipt_action_hash"),
+		receiptIssuedAt: integer("receipt_issued_at"),
+		receiptExpiresAt: integer("receipt_expires_at"),
 	},
 	(table) => [
 		uniqueIndex("issue_approvals_active_idx")
 			.on(table.issueId, table.lane, table.bindingId)
 			.where(sql`${table.revokedAt} IS NULL`),
+		uniqueIndex("issue_approvals_receipt_idx").on(table.receiptId),
 		index("issue_approvals_issue_idx").on(table.issueId),
 	],
 );

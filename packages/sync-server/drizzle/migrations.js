@@ -53,6 +53,7 @@ import m0051 from "./0051_flows_timeline.sql";
 import m0052 from "./0052_known_kid_colt.sql";
 import m0053 from "./0053_holds.sql";
 import m0054 from "./0054_issue_approvals.sql";
+import m0055 from "./0055_approval_receipt_reservations.sql";
 import journal from "./meta/_journal.json";
 
 export default {
@@ -113,5 +114,6 @@ export default {
 		m0052,
 		m0053,
 		m0054,
+		m0055,
 	},
 };

@@ -18,6 +18,7 @@
 		"@gateweave/track-protocol": "workspace:*",
 		"drizzle-orm": "catalog:",
 		"fractional-indexing": "catalog:",
+		"jose": "6.2.19",
 		"zod": "catalog:"
 	},
 	"devDependencies": {

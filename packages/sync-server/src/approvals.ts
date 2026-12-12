@@ -4,13 +4,24 @@
  * Dispatch will call consumeApproval in the next slice.
  */
 import { MAX_APPROVAL_TTL_MS, type MutationArgs } from "@gateweave/track-protocol";
-import { and, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, isNull } from "drizzle-orm";
 import * as schema from "./db/schema";
 import type { Actor } from "./mutations";
 import { MutationRejected } from "./rejected";
 import type { Db } from "./state";
 
 export type IssueApprovalRow = typeof schema.issueApprovals.$inferSelect;
+
+type ApprovalTarget = Pick<IssueApprovalRow, "id" | "issueId" | "lane" | "bindingId">;
+type ReceiptReservation = Pick<
+	IssueApprovalRow,
+	| "receiptId"
+	| "receiptIssuer"
+	| "receiptAudience"
+	| "receiptActionHash"
+	| "receiptIssuedAt"
+	| "receiptExpiresAt"
+>;
 
 function findIssue(db: Db, issueId: string): typeof schema.issues.$inferSelect | undefined {
 	return db.select().from(schema.issues).where(eq(schema.issues.id, issueId)).get();
@@ -77,10 +88,34 @@ export function readActiveApproval(
 	);
 }
 
+/** Lock issuance to this exact live decision before signing outside the storage write. */
+export function reserveApprovalReceipt(
+	db: Db,
+	expected: ApprovalTarget,
+	receipt: { [K in keyof ReceiptReservation]: NonNullable<ReceiptReservation[K]> },
+	now: number,
+): boolean {
+	const { issueApprovals } = schema;
+	const { id, issueId, lane, bindingId } = expected;
+	return !!db
+		.update(issueApprovals)
+		.set(receipt)
+		.where(
+			and(
+				eq(issueApprovals.id, id),
+				liveApproval(db, issueId, lane, bindingId, now),
+				gte(issueApprovals.expiresAt, receipt.receiptExpiresAt),
+				isNull(issueApprovals.receiptId),
+			),
+		)
+		.returning({ id: issueApprovals.id })
+		.get();
+}
+
 /** A replacement approval cannot authorize a dispatch pinned to an earlier decision. */
 export function consumeApproval(
 	db: Db,
-	expected: Pick<IssueApprovalRow, "id" | "issueId" | "lane" | "bindingId">,
+	expected: ApprovalTarget,
 	runId: string,
 	now: number,
 ): IssueApprovalRow | null {

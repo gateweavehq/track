@@ -2,8 +2,10 @@ import { runInDurableObject } from "cloudflare:test";
 import { MAX_APPROVAL_TTL_MS, type MutationInput } from "@gateweave/track-protocol";
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
+import { generateKeyPair, jwtVerify } from "jose";
 import { describe, expect, it } from "vitest";
 import type { MemberProfile } from "../src";
+import { issueTrackApprovalReceipt, trackApprovalActionHash } from "../src/approval-receipt";
 import { approveIssue, consumeApproval, readActiveApproval } from "../src/approvals";
 import * as schema from "../src/db/schema";
 import type { Db } from "../src/state";
@@ -476,5 +478,96 @@ describe("issue approvals", () => {
 		const retired = rows.find((row) => row.id === first.id);
 		expect(retired?.revokedAt).not.toBeNull();
 		expect((await lookup(workspace, issue.id, Date.now()))?.id).toBe(second.id);
+	});
+});
+
+describe("shared approval receipt issuance", () => {
+	it("matches the v1 Track action digest and binds the exact revision", async () => {
+		const expected = "8399c1b7e366242c24d6448a9c1ad371fcd8aa7b59af29dd2a122f89cfbe176e";
+		const action = { bindingId: "binding-1", issueId: "issue-1", issueVersion: 7, lane: "review" };
+		expect(await trackApprovalActionHash("workspace-1", action)).toBe(expected);
+		expect(await trackApprovalActionHash("workspace-1", { ...action, issueVersion: 8 })).not.toBe(
+			expected,
+		);
+	});
+
+	it("reserves and signs once for the exact decision and caps expiry to its lifetime", async () => {
+		const { workspace, admin, issue } = await withIssue();
+		const now = Date.now();
+		const args = approvalArgs(issue, { expiresAt: now + 30_321 });
+		await admin.apply({ name: "issue.approve", args });
+		const { privateKey, publicKey } = await generateKeyPair("Ed25519");
+		const signer = {
+			issuer: "https://track.example.test",
+			audience: "dispatch",
+			keyId: "test-key",
+			key: privateKey,
+		};
+		const tokens = await approvalsDb(workspace, (db) =>
+			Promise.all([
+				issueTrackApprovalReceipt(db, "workspace-1", args, signer, () => now),
+				issueTrackApprovalReceipt(db, "workspace-1", args, signer, () => now),
+			]),
+		);
+		const [token] = tokens.filter((value) => value !== null);
+		expect(tokens.filter((value) => value !== null)).toHaveLength(1);
+		if (!token) throw new Error("Missing signed approval receipt");
+		const { payload, protectedHeader } = await jwtVerify(token, publicKey, {
+			issuer: signer.issuer,
+			audience: signer.audience,
+			algorithms: ["Ed25519"],
+			typ: "gateweave-approval-v1+jwt",
+			currentDate: new Date(now),
+		});
+		const digest = await trackApprovalActionHash("workspace-1", args);
+		expect(payload).toMatchObject({
+			act: digest,
+			method: "track",
+			iat: Math.floor(now / 1000),
+			exp: Math.floor(args.expiresAt / 1000),
+		});
+		expect(payload.sub).toMatch(/^[a-f0-9]{64}$/);
+		expect(payload.sub).not.toContain(owner.id);
+		expect(protectedHeader.kid).toBe(signer.keyId);
+		expect(await approvalRows(workspace, issue.id)).toEqual([
+			expect.objectContaining({
+				id: args.id,
+				receiptId: payload.jti,
+				receiptActionHash: digest,
+				receiptIssuer: signer.issuer,
+				receiptAudience: signer.audience,
+			}),
+		]);
+	});
+
+	it("rechecks the same approval after deriving the signing claims", async () => {
+		const { workspace, admin, issue } = await withIssue();
+		const now = Date.now();
+		const args = approvalArgs(issue);
+		await admin.apply({ name: "issue.approve", args });
+		const { privateKey } = await generateKeyPair("Ed25519");
+		const signer = {
+			issuer: "https://track.example.test",
+			audience: "dispatch",
+			keyId: "test-key",
+			key: privateKey,
+		};
+		let checks = 0;
+		const token = await approvalsDb(workspace, (db) =>
+			issueTrackApprovalReceipt(db, "workspace-1", args, signer, () => {
+				if (++checks === 2) {
+					db.update(schema.issueApprovals)
+						.set({ revokedAt: now })
+						.where(eq(schema.issueApprovals.id, args.id))
+						.run();
+				}
+				return now;
+			}),
+		);
+		expect(checks).toBe(2);
+		expect(token).toBeNull();
+		expect(await approvalRows(workspace, issue.id)).toEqual([
+			expect.objectContaining({ id: args.id, receiptId: null }),
+		]);
 	});
 });
