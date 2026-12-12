@@ -77,19 +77,19 @@ export function readActiveApproval(
 	);
 }
 
+/** A replacement approval cannot authorize a dispatch pinned to an earlier decision. */
 export function consumeApproval(
 	db: Db,
-	issueId: string,
-	lane: string,
-	bindingId: string,
+	expected: Pick<IssueApprovalRow, "id" | "issueId" | "lane" | "bindingId">,
 	runId: string,
 	now: number,
 ): IssueApprovalRow | null {
+	const { id, issueId, lane, bindingId } = expected;
 	return (
 		db
 			.update(schema.issueApprovals)
 			.set({ consumedAt: now, consumedBy: runId })
-			.where(liveApproval(db, issueId, lane, bindingId, now))
+			.where(and(eq(schema.issueApprovals.id, id), liveApproval(db, issueId, lane, bindingId, now)))
 			.returning()
 			.get() ?? null
 	);

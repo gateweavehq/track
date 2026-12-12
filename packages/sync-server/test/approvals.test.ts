@@ -47,13 +47,15 @@ async function lookup(
 	return approvalsDb(workspace, (db) => readActiveApproval(db, issueId, lane, binding, now));
 }
 
-async function consume(workspace: Workspace, issueId: string, runId: string, now: number) {
-	return approvalsDb(workspace, (db) => consumeApproval(db, issueId, LANE, BINDING, runId, now));
+type ApprovalTarget = Parameters<typeof consumeApproval>[1];
+
+async function consume(workspace: Workspace, target: ApprovalTarget, runId: string, now: number) {
+	return approvalsDb(workspace, (db) => consumeApproval(db, target, runId, now));
 }
 
-async function expectUnconsumable(workspace: Workspace, issueId: string, now: number) {
-	expect(await consume(workspace, issueId, "run-late", now)).toBeNull();
-	expect(await approvalRows(workspace, issueId)).toEqual([
+async function expectUnconsumable(workspace: Workspace, target: ApprovalTarget, now: number) {
+	expect(await consume(workspace, target, "run-late", now)).toBeNull();
+	expect(await approvalRows(workspace, target.issueId)).toEqual([
 		expect.objectContaining({ consumedAt: null, consumedBy: null }),
 	]);
 }
@@ -143,6 +145,15 @@ describe("issue approvals", () => {
 		await admin.apply({ name: "issue.approve", args: second });
 		expect((await lookup(workspace, issue.id, now))?.id).toBe(first.id);
 		expect((await lookup(workspace, issue.id, now, LANE, "binding-2"))?.id).toBe(second.id);
+		expect(
+			await consume(workspace, { ...first, bindingId: second.bindingId }, "wrong-binding", now),
+		).toBeNull();
+		expect(
+			await consume(workspace, { ...first, issueId: "issue-2" }, "wrong-issue", now),
+		).toBeNull();
+		expect(
+			await consume(workspace, { ...first, lane: "other-lane" }, "wrong-lane", now),
+		).toBeNull();
 	});
 
 	it("consumes an approval once and preserves the first run as evidence", async () => {
@@ -151,8 +162,8 @@ describe("issue approvals", () => {
 		await admin.apply({ name: "issue.approve", args });
 		const now = Date.now();
 		const evidence = { id: args.id, consumedAt: now, consumedBy: "run-1" };
-		expect(await consume(workspace, issue.id, "run-1", now)).toMatchObject(evidence);
-		expect(await consume(workspace, issue.id, "run-2", now + 1)).toBeNull();
+		expect(await consume(workspace, args, "run-1", now)).toMatchObject(evidence);
+		expect(await consume(workspace, args, "run-2", now + 1)).toBeNull();
 		expect(await lookup(workspace, issue.id, now)).toBeNull();
 		await admin.apply(approve(issue));
 		expect(await approvalRows(workspace, issue.id)).toContainEqual(
@@ -244,7 +255,8 @@ describe("issue approvals", () => {
 
 	it("fails closed the moment the issue moves past the approved revision", async () => {
 		const { workspace, admin, issue } = await withIssue();
-		await admin.apply(approve(issue));
+		const args = approvalArgs(issue);
+		await admin.apply({ name: "issue.approve", args });
 		expect(await lookup(workspace, issue.id, Date.now())).not.toBeNull();
 
 		await admin.apply({
@@ -254,7 +266,7 @@ describe("issue approvals", () => {
 		// The row survives as evidence; only the lookup's answer changes.
 		expect(await approvalRows(workspace, issue.id)).toHaveLength(1);
 		expect(await lookup(workspace, issue.id, Date.now())).toBeNull();
-		await expectUnconsumable(workspace, issue.id, Date.now());
+		await expectUnconsumable(workspace, args, Date.now());
 	});
 
 	it("refuses an already-past expiry and reads an elapsed one as no approval", async () => {
@@ -266,7 +278,7 @@ describe("issue approvals", () => {
 		await admin.apply({ name: "issue.approve", args } as MutationInput);
 		expect((await lookup(workspace, issue.id, Date.now()))?.id).toBe(args.id);
 		expect(await lookup(workspace, issue.id, Date.now() + 31_000)).toBeNull();
-		await expectUnconsumable(workspace, issue.id, args.expiresAt);
+		await expectUnconsumable(workspace, args, args.expiresAt);
 		// An elapsed approval is evidence, not authority: the row stays exactly as written.
 		expect((await approvalRows(workspace, issue.id))[0]?.revokedAt).toBeNull();
 	});
@@ -285,7 +297,7 @@ describe("issue approvals", () => {
 
 		await admin.apply({ name: "issue.revokeApproval", args: { id: args.id } } as MutationInput);
 		expect(await lookup(workspace, issue.id, Date.now())).toBeNull();
-		await expectUnconsumable(workspace, issue.id, Date.now());
+		await expectUnconsumable(workspace, args, Date.now());
 		const rows = await approvalRows(workspace, issue.id);
 		expect(rows).toHaveLength(1);
 		expect(rows[0]?.revokedAt).not.toBeNull();
@@ -315,7 +327,14 @@ describe("issue approvals", () => {
 		const superseded = rows.find((row) => row.id === first.id);
 		expect(superseded?.revokedAt).not.toBeNull();
 		expect(superseded?.revokedBy).toBe(owner.id);
-		expect((await lookup(workspace, issue.id, Date.now()))?.id).toBe(second.id);
+		const now = Date.now();
+		expect(await consume(workspace, first, "superseded-run", now)).toBeNull();
+		expect((await lookup(workspace, issue.id, now))?.id).toBe(second.id);
+		expect(await consume(workspace, second, "replacement-run", now)).toMatchObject({
+			id: second.id,
+			consumedBy: "replacement-run",
+			consumedAt: now,
+		});
 	});
 
 	it("answers nothing for an issue that is gone, and refuses approving a missing one", async () => {
@@ -323,11 +342,12 @@ describe("issue approvals", () => {
 		const missing = await admin.mutate(approve({ id: "issue-missing", version: 1 }));
 		expect(missing).toMatchObject({ type: "reject", reason: "not_found" });
 
-		await admin.apply(approve(issue));
+		const args = approvalArgs(issue);
+		await admin.apply({ name: "issue.approve", args });
 		await admin.apply({ name: "issue.delete", args: { id: issue.id } } as MutationInput);
 		expect(await approvalRows(workspace, issue.id)).toHaveLength(1);
 		expect(await lookup(workspace, issue.id, Date.now())).toBeNull();
-		await expectUnconsumable(workspace, issue.id, Date.now());
+		await expectUnconsumable(workspace, args, Date.now());
 	});
 
 	it("does not replicate approvals to connected replicas", async () => {
@@ -383,7 +403,8 @@ describe("issue approvals", () => {
 
 	it("denies specifically because of archivedAt, the version pin untouched", async () => {
 		const { workspace, admin, issue } = await withIssue();
-		await admin.apply(approve(issue));
+		const args = approvalArgs(issue);
+		await admin.apply({ name: "issue.approve", args });
 		expect(await lookup(workspace, issue.id, Date.now())).not.toBeNull();
 
 		// Only the flag moves: the issue keeps the exact version the approval names, so the
@@ -400,12 +421,13 @@ describe("issue approvals", () => {
 		);
 		expect(rows[0]?.version).toBe(issue.version);
 		expect(await lookup(workspace, issue.id, Date.now())).toBeNull();
-		await expectUnconsumable(workspace, issue.id, Date.now());
+		await expectUnconsumable(workspace, args, Date.now());
 	});
 
 	it("denies specifically because of intake, the version pin untouched", async () => {
 		const { workspace, admin, issue } = await withIssue();
-		await admin.apply(approve(issue));
+		const args = approvalArgs(issue);
+		await admin.apply({ name: "issue.approve", args });
 		expect(await lookup(workspace, issue.id, Date.now())).not.toBeNull();
 
 		await approvalsDb(workspace, (db) => {
@@ -420,7 +442,7 @@ describe("issue approvals", () => {
 		);
 		expect(rows[0]?.version).toBe(issue.version);
 		expect(await lookup(workspace, issue.id, Date.now())).toBeNull();
-		await expectUnconsumable(workspace, issue.id, Date.now());
+		await expectUnconsumable(workspace, args, Date.now());
 	});
 
 	it("answers a duplicate approval id with a typed conflict, keeping every row's evidence", async () => {
