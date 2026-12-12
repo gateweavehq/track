@@ -1,5 +1,5 @@
 import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-router";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
 import { AuthPage } from "#/components/auth-page";
@@ -135,39 +135,75 @@ function SignInForm() {
 	const [mode, setMode] = useState<"sign-in" | "sign-up">(search.mode ?? "sign-in");
 	const [error, setError] = useState(() => signInRefusal(search.error));
 	const [pending, setPending] = useState(false);
+	const [invalidFields, setInvalidFields] = useState<Partial<Record<string, boolean>>>({});
+	const submissionInFlight = useRef(false);
+	const errorSummary = useRef<HTMLParagraphElement>(null);
+	const submitLabel = mode === "sign-in" ? "Sign in" : "Create account";
+	const pendingLabel = mode === "sign-in" ? "Signing in…" : "Creating account…";
+
+	useEffect(() => {
+		if (error) errorSummary.current?.focus();
+	}, [error]);
+
+	function updateFieldValidity(event: FormEvent<HTMLFormElement>) {
+		const field = event.target;
+		if (!(field instanceof HTMLInputElement)) return;
+		const name = field.name;
+		const invalid = !field.validity.valid;
+		const reported = event.type === "invalid";
+		setInvalidFields((current) => {
+			if (!reported && !current[name]) return current;
+			return current[name] === invalid ? current : { ...current, [name]: invalid };
+		});
+	}
 
 	async function onSubmit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
+		if (submissionInFlight.current) return;
 		const form = new FormData(event.currentTarget);
 		const email = String(form.get("email"));
 		const password = String(form.get("password"));
+		submissionInFlight.current = true;
 		setPending(true);
 		setError(null);
-		const result =
-			mode === "sign-in"
-				? await authClient.signIn.email({ email, password })
-				: await authClient.signUp.email({
-						email,
-						password,
-						name: String(form.get("name")),
-						// Where the verification email brings them back to, such as an invitation.
-						callbackURL: next,
-					});
-		if (result.error) {
-			setPending(false);
-			setError(result.error.message ?? "Something went wrong");
-			return;
+		let redirecting = false;
+		try {
+			const result =
+				mode === "sign-in"
+					? await authClient.signIn.email({ email, password })
+					: await authClient.signUp.email({
+							email,
+							password,
+							name: String(form.get("name")),
+							// Where the verification email brings them back to, such as an invitation.
+							callbackURL: next,
+						});
+			if (result.error) {
+				setError(result.error.message ?? "Something went wrong");
+				return;
+			}
+			if (mode === "sign-up" && options.email) {
+				toast.success("Check your email", {
+					description: `We sent a link to verify ${email}.`,
+				});
+			}
+			// The auth client is already on its way back to the agent's authorization.
+			redirecting = inAuthorizationFlow(window.location.search);
+			if (redirecting) return;
+			if (!destination.reloadDocument) await router.invalidate();
+			await router.navigate(destination);
+		} catch {
+			setError(
+				mode === "sign-in"
+					? "Could not sign in. Try again."
+					: "Could not create your account. Try again.",
+			);
+		} finally {
+			if (!redirecting) {
+				submissionInFlight.current = false;
+				setPending(false);
+			}
 		}
-		if (mode === "sign-up" && options.email) {
-			toast.success("Check your email", {
-				description: `We sent a link to verify ${email}.`,
-			});
-		}
-		// The auth client is already on its way back to the agent's authorization.
-		if (inAuthorizationFlow(window.location.search)) return;
-		setPending(false);
-		if (!destination.reloadDocument) await router.invalidate();
-		await router.navigate(destination);
 	}
 
 	return (
@@ -223,11 +259,38 @@ function SignInForm() {
 					</>
 				)}
 
-				<form onSubmit={onSubmit} className="space-y-4">
+				<form
+					method="post"
+					aria-busy={pending}
+					aria-describedby={error ? "sign-in-error" : undefined}
+					onInvalid={updateFieldValidity}
+					onInput={updateFieldValidity}
+					onSubmit={onSubmit}
+					className="space-y-4"
+				>
+					{error && (
+						<p
+							id="sign-in-error"
+							ref={errorSummary}
+							role="alert"
+							tabIndex={-1}
+							className="rounded-md border border-destructive/40 p-3 text-sm text-destructive focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-destructive"
+						>
+							{error}
+						</p>
+					)}
 					{mode === "sign-up" && (
 						<div className="space-y-2">
 							<Label htmlFor="name">Name</Label>
-							<Input id="name" name="name" autoComplete="name" maxLength={100} required />
+							<Input
+								id="name"
+								name="name"
+								autoComplete="name"
+								maxLength={100}
+								required
+								aria-invalid={invalidFields.name || undefined}
+								className="user-invalid:border-destructive"
+							/>
 						</div>
 					)}
 					<div className="space-y-2">
@@ -238,6 +301,8 @@ function SignInForm() {
 							type="email"
 							autoComplete="email"
 							defaultValue={search.email}
+							aria-invalid={invalidFields.email || undefined}
+							className="user-invalid:border-destructive"
 							required
 						/>
 					</div>
@@ -260,16 +325,13 @@ function SignInForm() {
 							type="password"
 							minLength={8}
 							autoComplete={mode === "sign-in" ? "current-password" : "new-password"}
+							aria-invalid={invalidFields.password || undefined}
+							className="user-invalid:border-destructive"
 							required
 						/>
 					</div>
-					{error && (
-						<p role="alert" className="text-sm text-destructive">
-							{error}
-						</p>
-					)}
 					<LiveButton type="submit" className="w-full" disabled={pending}>
-						{mode === "sign-in" ? "Sign in" : "Create account"}
+						{pending ? pendingLabel : submitLabel}
 					</LiveButton>
 				</form>
 
@@ -277,10 +339,12 @@ function SignInForm() {
 					{mode === "sign-in" ? "New to Gateweave Track? " : "Already have an account? "}
 					<button
 						type="button"
+						disabled={pending}
 						className="font-medium text-foreground underline-offset-4 hover:underline"
 						onClick={() => {
 							setMode(mode === "sign-in" ? "sign-up" : "sign-in");
 							setError(null);
+							setInvalidFields({});
 						}}
 					>
 						{mode === "sign-in" ? "Create an account" : "Sign in"}
