@@ -264,14 +264,17 @@ describe("workspace holds", () => {
 		expect(active?.some((row) => row.id === "hold-1")).toBe(false);
 	});
 
-	it("survives no partial initialization when a write after the marker really fails", async () => {
+	it("survives no partial initialization when a write after the first hold really fails", async () => {
 		const { workspace, admin } = await withWorkspace();
-		// A synthetic SQLite trigger makes the first holds insert fail for real — after the
-		// marker row has been written inside the same transaction. The transaction's rollback,
-		// not the order of the writes, is what this proves.
+		// A synthetic SQLite trigger fails exactly the second fixture id — after the marker row
+		// and the first hold have both really been written inside the same transaction — and its
+		// WHEN clause also proves the first hold is visible there: the failure carries the
+		// marker only when the uncommitted row is readable inside the transaction itself.
 		await holdsDb(workspace, (db) => {
 			(db as unknown as ReturnType<typeof drizzle>).run(
-				sql`create trigger fail_holds_insert before insert on holds begin select raise(abort, 'synthetic insert failure'); end`,
+				sql`create trigger fail_second_hold_insert before insert on holds
+					when new.id = 'hold-2' and exists (select 1 from holds where id = 'hold-1')
+					begin select raise(abort, 'synthetic-after-first-hold'); end`,
 			);
 		});
 		// Through the object's own RPC, as the server's other writers call it: a storage failure
@@ -287,13 +290,17 @@ describe("workspace holds", () => {
 			rejection = error;
 		}
 		expect(rejection).toBeDefined();
-		// Nothing survives: no marker, no rows, and the read is still the unknown null.
+		// The harness exposes the trigger's own words: the failure really is the synthetic one,
+		// fired after the first hold was visible inside the transaction.
+		expect(String(rejection)).toContain("synthetic-after-first-hold");
+		// Nothing survives: no marker, no rows — not even the first hold, whose insert had
+		// genuinely succeeded before the failure — and the read is still the unknown null.
 		expect(await stateRows(workspace)).toEqual([]);
 		expect(await allRows(workspace)).toEqual([]);
 		expect(await activeHolds(workspace)).toBeNull();
 
 		await holdsDb(workspace, (db) => {
-			(db as unknown as ReturnType<typeof drizzle>).run(sql`drop trigger fail_holds_insert`);
+			(db as unknown as ReturnType<typeof drizzle>).run(sql`drop trigger fail_second_hold_insert`);
 		});
 		await admin.apply(initialize(initEntries()));
 		expect((await activeHolds(workspace))?.length).toBe(2);
