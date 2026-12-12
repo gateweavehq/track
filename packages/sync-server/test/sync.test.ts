@@ -3268,6 +3268,40 @@ describe("comments", () => {
 		return client.apply({ name: "comment.create", args: { id, issueId, body } });
 	}
 
+	it("replays a keyed creation once and refuses a different, edited or deleted comment", async () => {
+		const { workspace, admin } = await withTeam();
+		const author = await TestClient.live(workspace, alice);
+		const issue = await createIssue(admin, "issue-comment-retry");
+		const id = "comment-retry";
+		const args = {
+			id,
+			issueId: issue.id,
+			body: "Original",
+			idempotencyFingerprint: "a".repeat(64),
+		};
+		const creation = { name: "comment.create", args } as const;
+		const first = await author.apply(creation);
+		expect((await author.apply(creation)).version).toBe(first.version);
+		expect(await admin.mutate(creation)).toMatchObject({ type: "reject", reason: "invalid" });
+		const rows = await workspace.comments(issue.id);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]).not.toHaveProperty("idempotencyFingerprint");
+
+		await author.apply({ name: "comment.update", args: { id, body: "Edited" } });
+		for (const attempt of [
+			creation,
+			{
+				name: "comment.create",
+				args: { ...args, body: "Edited", idempotencyFingerprint: "b".repeat(64) },
+			},
+		] as const) {
+			expect(await author.mutate(attempt)).toMatchObject({ type: "reject", reason: "invalid" });
+		}
+		await author.apply({ name: "comment.delete", args: { id } });
+		expect(await author.mutate(creation)).toMatchObject({ type: "reject", reason: "invalid" });
+		expect(await workspace.comments(issue.id)).toEqual([]);
+	});
+
 	it("lets any member comment, and only the author edit", async () => {
 		const { workspace, admin } = await withTeam();
 		const member = await TestClient.live(workspace, alice);
@@ -4645,6 +4679,7 @@ describe("search", () => {
 			db.run(sql`drop table feedback_receipts`);
 			db.run(sql`drop table feedback_grants`);
 			db.run(sql`drop table outbound_excluded_issues`);
+			db.run(sql`alter table comments drop column idempotency_fingerprint`);
 			db.run(sql`drop table flows_transitions`);
 			db.run(sql`drop table flows_release_links`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${search.when}`);
@@ -4714,6 +4749,7 @@ describe("search", () => {
 			db.run(sql`drop table feedback_receipts`);
 			db.run(sql`drop table feedback_grants`);
 			db.run(sql`drop table outbound_excluded_issues`);
+			db.run(sql`alter table comments drop column idempotency_fingerprint`);
 			db.run(sql`drop table flows_transitions`);
 			db.run(sql`drop table flows_release_links`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${apart.when}`);

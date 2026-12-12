@@ -196,6 +196,7 @@ describe("following a team's intake", () => {
 			db.run(sql`drop table feedback_receipts`);
 			db.run(sql`drop table feedback_grants`);
 			db.run(sql`drop table outbound_excluded_issues`);
+			db.run(sql`alter table comments drop column idempotency_fingerprint`);
 			db.run(sql`drop table flows_transitions`);
 			db.run(sql`drop table flows_release_links`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${followed.when}`);

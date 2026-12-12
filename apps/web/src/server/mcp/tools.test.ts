@@ -83,6 +83,7 @@ class FakeWorkspace implements WorkspaceAccess {
 	labels: Label[] = [];
 	templates: IssueTemplate[] = [];
 	comments_: Comment[] = [];
+	commentFingerprints = new Map<string, string>();
 	activities_: Activity[] = [];
 	mutations: Mutation[] = [];
 	nextResult: MutateResult | null = null;
@@ -386,11 +387,30 @@ class FakeWorkspace implements WorkspaceAccess {
 				updatedAt: at,
 			});
 		} else if (mutation.name === "comment.create") {
-			if (this.comments_.some((comment) => comment.id === mutation.args.id)) {
+			const { idempotencyFingerprint, ...commentArgs } = mutation.args;
+			const existing = this.comments_.find((comment) => comment.id === commentArgs.id);
+			if (existing) {
+				if (idempotencyFingerprint !== undefined) {
+					if (
+						existing.authorId === this.me.id &&
+						existing.issueId === commentArgs.issueId &&
+						existing.body === commentArgs.body &&
+						this.commentFingerprints.get(commentArgs.id) === idempotencyFingerprint
+					)
+						return { ok: true, version, proposed };
+					return {
+						ok: false,
+						reason: "invalid",
+						message: "This comment idempotency key already names a different or deleted comment.",
+					};
+				}
 				return { ok: false, reason: "invalid", message: "Comment id already exists" };
 			}
 			const at = Date.UTC(2026, 9, 28);
-			this.comments_.push({ ...mutation.args, authorId: this.me.id, createdAt: at, updatedAt: at });
+			this.comments_.push({ ...commentArgs, authorId: this.me.id, createdAt: at, updatedAt: at });
+			if (idempotencyFingerprint !== undefined) {
+				this.commentFingerprints.set(commentArgs.id, idempotencyFingerprint);
+			}
 		} else if (mutation.name === "comment.update") {
 			const comment = this.comments_.find((row) => row.id === mutation.args.id);
 			if (!comment) return { ok: false, reason: "not_found", message: "Comment not found" };
@@ -694,7 +714,7 @@ describe("Track MCP tools", () => {
 		expect(workspace.comments_).toHaveLength(1);
 	});
 
-	it("scopes comment retry keys by author and issue, and refuses a changed or deleted receipt", async () => {
+	it("scopes comment retry keys by author and issue, and refuses a changed, edited or deleted receipt", async () => {
 		await created({ title: "First discussion" });
 		await created({ title: "Second discussion" });
 		const input = {
@@ -711,6 +731,11 @@ describe("Track MCP tools", () => {
 		const deleted = vi.spyOn(workspace, "comments").mockResolvedValueOnce([]);
 		expect((await call("add_comment", input)).isError).toBe(true);
 		deleted.mockRestore();
+		const edited = { workspace: input.workspace, key: input.key, body: "Edited receipt" };
+		const { id } = first.structuredContent as { id: string };
+		expect((await call("update_comment", { ...edited, id })).isError).not.toBe(true);
+		expect((await call("add_comment", { ...input, body: edited.body })).isError).toBe(true);
+		expect((await call("add_comment", input)).isError).toBe(true);
 		const secondIssue = await call("add_comment", { ...input, key: "ENG-2" });
 		workspace.me = { ...me, id: "agent-bot", role: "agent" };
 		const secondAuthor = await call("add_comment", input);

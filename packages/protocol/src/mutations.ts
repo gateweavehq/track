@@ -387,7 +387,16 @@ export const mutationSchema = z.discriminatedUnion("name", [
 	}),
 	z.object({
 		name: z.literal("comment.create"),
-		args: z.object({ id, issueId: id, body: commentBody, createdAt: importedCreatedAt }),
+		args: z.object({
+			id,
+			issueId: id,
+			body: commentBody,
+			createdAt: importedCreatedAt,
+			idempotencyFingerprint: z
+				.string()
+				.regex(/^[a-f0-9]{64}$/)
+				.optional(),
+		}),
 	}),
 	// Only the author edits a comment, so there is no one to conflict with: the last edit wins.
 	z.object({

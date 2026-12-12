@@ -1252,7 +1252,7 @@ export function createTrackServer(
 					.regex(/^[A-Za-z0-9._:-]{1,128}$/)
 					.optional()
 					.describe(
-						"Stable key for one comment. Retry with the same issue, author, key and body to get the original comment.",
+						"Stable key for one comment. Retry with the same issue, author, key and body to get the original comment if its body is unchanged and it still exists.",
 					),
 			}),
 			outputSchema: commentOutput,
@@ -1266,22 +1266,19 @@ export function createTrackServer(
 				const id =
 					retryKey === undefined
 						? uuidv7()
-						: await commentRetryId(workspace.me.id, issue.id, retryKey);
-				try {
-					await apply(workspace, {
-						name: "comment.create",
-						args: { id, issueId: issue.id, body: input.body },
-					});
-				} catch (error) {
-					// The workspace serializes writes against its unique comment IDs. Read the
-					// existing row on a collision rather than attempting a second write.
-					if (
-						retryKey === undefined ||
-						!(error instanceof ToolError) ||
-						error.message !== "Comment id already exists"
-					)
-						throw error;
-				}
+						: await commentDigest(["track:add_comment:v1", workspace.me.id, issue.id, retryKey]);
+				await apply(workspace, {
+					name: "comment.create",
+					args: {
+						id,
+						issueId: issue.id,
+						body: input.body,
+						idempotencyFingerprint:
+							retryKey === undefined
+								? undefined
+								: await commentDigest(["track:add_comment:body:v1", input.body]),
+					},
+				});
 				const comment = (await workspace.comments(issue.id)).find((comment) => comment.id === id);
 				if (
 					retryKey !== undefined &&
@@ -1850,10 +1847,11 @@ async function run(body: () => Promise<Record<string, unknown>>): Promise<CallTo
 	}
 }
 
-/** Comment IDs are unique within each workspace, including soft-deleted comments. */
-async function commentRetryId(authorId: string, issueId: string, key: string): Promise<string> {
-	const scoped = JSON.stringify(["track:add_comment:v1", authorId, issueId, key]);
-	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(scoped));
+async function commentDigest(fields: string[]): Promise<string> {
+	const digest = await crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(JSON.stringify(fields)),
+	);
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 

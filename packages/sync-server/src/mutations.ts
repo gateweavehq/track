@@ -1501,12 +1501,28 @@ function createComment(
 	args: MutationArgs<"comment.create">,
 ) {
 	if (!findLiveIssue(db, args.issueId)) throw new MutationRejected("not_found", "Issue not found");
-	if (db.select().from(schema.comments).where(eq(schema.comments.id, args.id)).get()) {
-		throw new MutationRejected("invalid", "Comment id already exists");
+	const existing = db.select().from(schema.comments).where(eq(schema.comments.id, args.id)).get();
+	if (existing) {
+		if (args.idempotencyFingerprint === undefined) {
+			throw new MutationRejected("invalid", "Comment id already exists");
+		}
+		if (
+			existing.deletedAt === null &&
+			existing.authorId === actor.member.userId &&
+			existing.issueId === args.issueId &&
+			existing.idempotencyFingerprint === args.idempotencyFingerprint &&
+			existing.body === args.body
+		)
+			return;
+		throw new MutationRejected(
+			"invalid",
+			"This comment idempotency key already names a different or deleted comment.",
+		);
 	}
 
 	const row: schema.CommentRow = {
 		...args,
+		idempotencyFingerprint: args.idempotencyFingerprint ?? null,
 		authorId: actor.member.userId,
 		createdAt: importedTime(actor, changes, args.createdAt),
 		updatedAt: changes.now,
