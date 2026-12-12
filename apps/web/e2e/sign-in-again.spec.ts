@@ -21,6 +21,21 @@ async function signIn(page: Page, person: { email: string; password: string }) {
 	await expect(page).not.toHaveURL(/\/login/);
 }
 
+test("an incomplete authorization URL does not leave a successful sign-in pending", async ({
+	page,
+}) => {
+	const { person, name } = await startWorkspace(page);
+	await page.getByRole("button", { name }).click();
+	await page.getByRole("menuitem", { name: "Sign out" }).click();
+	await expect(page).toHaveURL(/\/login/);
+	await page.goto("/login?sig=incomplete");
+	await waitForHydration(page);
+	await page.getByLabel("Email").fill(person.email);
+	await page.getByLabel("Password").fill(person.password);
+	await page.getByRole("button", { name: "Sign in", exact: true }).click();
+	await expect(page).not.toHaveURL(/\/login/);
+});
+
 /** How many of this workspace's issues are in IndexedDB, in every replica this browser holds. */
 function storedIssues(page: Page) {
 	return page.evaluate(async () => {

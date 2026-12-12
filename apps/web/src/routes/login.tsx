@@ -187,8 +187,17 @@ function SignInForm() {
 					description: `We sent a link to verify ${email}.`,
 				});
 			}
-			// The auth client is already on its way back to the agent's authorization.
-			redirecting = inAuthorizationFlow(window.location.search);
+			// Preserve an authorization redirect the auth client is performing. An incomplete
+			// authorization URL can still get an ordinary sign-in response without a redirect.
+			const data = result.data;
+			redirecting =
+				inAuthorizationFlow(window.location.search) &&
+				!!data &&
+				"redirect" in data &&
+				data.redirect === true &&
+				"url" in data &&
+				typeof data.url === "string" &&
+				data.url.length > 0;
 			if (redirecting) return;
 			if (!destination.reloadDocument) await router.invalidate();
 			await router.navigate(destination);
