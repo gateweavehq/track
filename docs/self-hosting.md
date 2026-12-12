@@ -174,6 +174,7 @@ updating. A site key missing there means the request forms were not open.
 | `CONNECT_ORIGINS`              | Origins shown as known when an agent or source is connected. See below.             |
 | `DURABLE_OBJECT_JURISDICTION`  | Keeps workspaces in a jurisdiction, such as `eu`. See above.                        |
 | `EXTERNAL_MCP`                 | `1` serves the read-only external MCP façade. Staging only; see below.              |
+| `TRACK_APPROVAL_RECEIPT_KEYS`  | Optional JSON specifying the HTTPS issuer and public approval receipt keys.       |
 | `TRACK_FLOWS_PILOT`            | Staging-only JSON array of exact workspace, issue and release mappings.             |
 | `TRACK_FLOWS_TIMELINE_SOURCES` | Optional staging-only JSON array of Agents and Growth source bindings per release.  |
 | `TRACK_FLOWS_GROWTH_CLIENT_ID` | Public Growth OAuth client ID for the staged Flows pilot.                           |
