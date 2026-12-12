@@ -10,7 +10,7 @@
  * require the initialized state too: a write ahead of it would corrupt exactly the unknown
  * the initialization is meant to retire.
  */
-import type { MutationArgs } from "@gateweave/track-protocol";
+import { MAX_ACTIVE_HOLDS, type MutationArgs } from "@gateweave/track-protocol";
 import { and, eq, isNull } from "drizzle-orm";
 import * as schema from "./db/schema";
 import type { Actor } from "./mutations";
@@ -115,6 +115,20 @@ export function setHold(db: Db, now: number, actor: Actor, args: MutationArgs<"h
 		.get();
 	if (active) {
 		throw new MutationRejected("conflict", `The hold label is already active: ${args.label}`);
+	}
+	// The cap is the consumer contract's as much as the workspace's: one number, defined once,
+	// and a set that would outgrow it is a typed conflict before anything is written. A clear
+	// frees the slot, so the refusal is never permanent.
+	const count = db
+		.select({ id: schema.holds.id })
+		.from(schema.holds)
+		.where(isNull(schema.holds.clearedAt))
+		.all().length;
+	if (count >= MAX_ACTIVE_HOLDS) {
+		throw new MutationRejected(
+			"conflict",
+			`A workspace carries at most ${MAX_ACTIVE_HOLDS} active holds; clear one first`,
+		);
 	}
 	db.insert(schema.holds)
 		.values({

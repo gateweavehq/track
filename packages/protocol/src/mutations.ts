@@ -5,6 +5,7 @@ import {
 	AGENT_CHANGE_KINDS,
 	ISSUE_LAYOUTS,
 	ISSUE_PRIORITIES,
+	MAX_ACTIVE_HOLDS,
 	MAX_AUTOMATION_MONTHS,
 	MAX_LABELS_PER_ISSUE,
 	MEMBER_ROLES,
@@ -309,7 +310,7 @@ export const mutationSchema = z.discriminatedUnion("name", [
 						kind: z.enum(["release", "incident"]),
 					}),
 				)
-				.max(16),
+				.max(MAX_ACTIVE_HOLDS),
 		}),
 	}),
 	z.object({

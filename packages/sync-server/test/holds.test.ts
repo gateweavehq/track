@@ -1,5 +1,6 @@
 import { runInDurableObject } from "cloudflare:test";
 import type { MutationInput } from "@gateweave/track-protocol";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { describe, expect, it } from "vitest";
 import type { MemberProfile } from "../src";
@@ -234,5 +235,67 @@ describe("workspace holds", () => {
 		await admin.apply(initialize(initEntries()));
 		const snapshot = await workspace.snapshot(owner);
 		expect(JSON.stringify(snapshot)).not.toContain("db-failover");
+	});
+
+	it("caps active holds at the shared limit: the 16th lands, the 17th is a typed conflict", async () => {
+		const { workspace, admin } = await withWorkspace();
+		await admin.apply(initialize([]));
+		const set = (n: number) =>
+			({
+				name: "holds.set",
+				args: { id: `hold-${n}`, label: `release:n${n}`, kind: "release" },
+			}) as MutationInput;
+		for (let n = 1; n <= 16; n++) await admin.apply(set(n));
+		expect((await activeHolds(workspace))?.length).toBe(16);
+
+		const seventeenth = await admin.mutate(set(17));
+		expect(seventeenth).toMatchObject({ type: "reject", reason: "conflict" });
+		expect((seventeenth as { message?: string }).message).toMatch(/at most 16/);
+		// No rejected extra row: the refusal wrote nothing, not even a cleared one.
+		expect((await allRows(workspace)).filter((row) => row.id === "hold-17")).toEqual([]);
+		expect((await activeHolds(workspace))?.length).toBe(16);
+
+		// A clear frees the slot: the same seventeenth now lands.
+		await admin.apply({ name: "holds.clear", args: { id: "hold-1" } } as MutationInput);
+		await admin.apply(set(17));
+		const active = await activeHolds(workspace);
+		expect(active?.length).toBe(16);
+		expect(active?.some((row) => row.id === "hold-17")).toBe(true);
+		expect(active?.some((row) => row.id === "hold-1")).toBe(false);
+	});
+
+	it("survives no partial initialization when a write after the marker really fails", async () => {
+		const { workspace, admin } = await withWorkspace();
+		// A synthetic SQLite trigger makes the first holds insert fail for real — after the
+		// marker row has been written inside the same transaction. The transaction's rollback,
+		// not the order of the writes, is what this proves.
+		await holdsDb(workspace, (db) => {
+			(db as unknown as ReturnType<typeof drizzle>).run(
+				sql`create trigger fail_holds_insert before insert on holds begin select raise(abort, 'synthetic insert failure'); end`,
+			);
+		});
+		// Through the object's own RPC, as the server's other writers call it: a storage failure
+		// is no typed rejection — it is the catastrophic throw it should be — and the rollback
+		// is what the transaction owes the workspace.
+		let rejection: unknown;
+		try {
+			await workspace.mutate(owner, "owner-browser", "mutation-failing-init", {
+				name: "holds.initialize",
+				args: { entries: initEntries() },
+			});
+		} catch (error) {
+			rejection = error;
+		}
+		expect(rejection).toBeDefined();
+		// Nothing survives: no marker, no rows, and the read is still the unknown null.
+		expect(await stateRows(workspace)).toEqual([]);
+		expect(await allRows(workspace)).toEqual([]);
+		expect(await activeHolds(workspace)).toBeNull();
+
+		await holdsDb(workspace, (db) => {
+			(db as unknown as ReturnType<typeof drizzle>).run(sql`drop trigger fail_holds_insert`);
+		});
+		await admin.apply(initialize(initEntries()));
+		expect((await activeHolds(workspace))?.length).toBe(2);
 	});
 });
