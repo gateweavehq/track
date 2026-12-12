@@ -232,6 +232,8 @@ export const comments = sqliteTable(
 			.references(() => issues.id),
 		authorId: text("author_id").notNull(),
 		body: text("body").notNull(),
+		// The body hash at creation. Subsequent edits do not change it.
+		idempotencyFingerprint: text("idempotency_fingerprint"),
 		createdAt: integer("created_at").notNull(),
 		updatedAt: integer("updated_at").notNull(),
 		deletedAt: integer("deleted_at"),

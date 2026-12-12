@@ -278,6 +278,7 @@ function addComment(db: Db, changes: ChangeSet, issueId: string, body: string) {
 		issueId,
 		authorId: SOURCE_ACTOR_ID,
 		body,
+		idempotencyFingerprint: null,
 		createdAt: changes.now,
 		updatedAt: changes.now,
 		deletedAt: null,

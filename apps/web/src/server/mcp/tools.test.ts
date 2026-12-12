@@ -83,6 +83,7 @@ class FakeWorkspace implements WorkspaceAccess {
 	labels: Label[] = [];
 	templates: IssueTemplate[] = [];
 	comments_: Comment[] = [];
+	commentFingerprints = new Map<string, string>();
 	activities_: Activity[] = [];
 	mutations: Mutation[] = [];
 	nextResult: MutateResult | null = null;
@@ -386,8 +387,30 @@ class FakeWorkspace implements WorkspaceAccess {
 				updatedAt: at,
 			});
 		} else if (mutation.name === "comment.create") {
+			const { idempotencyFingerprint, ...commentArgs } = mutation.args;
+			const existing = this.comments_.find((comment) => comment.id === commentArgs.id);
+			if (existing) {
+				if (idempotencyFingerprint !== undefined) {
+					if (
+						existing.authorId === this.me.id &&
+						existing.issueId === commentArgs.issueId &&
+						existing.body === commentArgs.body &&
+						this.commentFingerprints.get(commentArgs.id) === idempotencyFingerprint
+					)
+						return { ok: true, version, proposed };
+					return {
+						ok: false,
+						reason: "invalid",
+						message: "This comment idempotency key already names a different or deleted comment.",
+					};
+				}
+				return { ok: false, reason: "invalid", message: "Comment id already exists" };
+			}
 			const at = Date.UTC(2026, 9, 28);
-			this.comments_.push({ ...mutation.args, authorId: this.me.id, createdAt: at, updatedAt: at });
+			this.comments_.push({ ...commentArgs, authorId: this.me.id, createdAt: at, updatedAt: at });
+			if (idempotencyFingerprint !== undefined) {
+				this.commentFingerprints.set(commentArgs.id, idempotencyFingerprint);
+			}
 		} else if (mutation.name === "comment.update") {
 			const comment = this.comments_.find((row) => row.id === mutation.args.id);
 			if (!comment) return { ok: false, reason: "not_found", message: "Comment not found" };
@@ -665,6 +688,61 @@ describe("Track MCP tools", () => {
 			text: expect.stringContaining("Start again without a cursor"),
 		});
 		expect((await read()).nextCursor).toBeTruthy();
+	});
+
+	it("recovers an exact comment retry after the first write's reply is lost", async () => {
+		await created({ title: "Weekly report" });
+		const input = {
+			workspace: "acme",
+			key: "ENG-1",
+			body: "A verified weekly receipt",
+			idempotencyKey: "weekly:2026-12-14",
+		};
+		const mutate = workspace.mutate.bind(workspace);
+		const lost = vi.spyOn(workspace, "mutate").mockImplementationOnce(async (mutation) => {
+			await mutate(mutation);
+			return { ok: false, reason: "conflict", message: "Synthetic lost receipt" };
+		});
+		expect((await call("add_comment", input)).isError).toBe(true);
+		lost.mockRestore();
+		const retries = await Promise.all([call("add_comment", input), call("add_comment", input)]);
+		expect(retries[0].structuredContent).toEqual(retries[1].structuredContent);
+		expect(retries[0].structuredContent).toMatchObject({
+			id: workspace.comments_[0]?.id,
+			body: input.body,
+		});
+		expect(workspace.comments_).toHaveLength(1);
+	});
+
+	it("scopes comment retry keys by author and issue, and refuses a changed, edited or deleted receipt", async () => {
+		await created({ title: "First discussion" });
+		await created({ title: "Second discussion" });
+		const input = {
+			workspace: "acme",
+			key: "ENG-1",
+			body: "First receipt",
+			idempotencyKey: "one-operation",
+		};
+		const first = await call("add_comment", input);
+		expect(first.isError).not.toBe(true);
+		const changed = await call("add_comment", { ...input, body: "Different receipt" });
+		expect(changed.isError).toBe(true);
+		expect(changed.content[0]).toMatchObject({ text: expect.stringContaining("idempotency key") });
+		const deleted = vi.spyOn(workspace, "comments").mockResolvedValueOnce([]);
+		expect((await call("add_comment", input)).isError).toBe(true);
+		deleted.mockRestore();
+		const edited = { workspace: input.workspace, key: input.key, body: "Edited receipt" };
+		const { id } = first.structuredContent as { id: string };
+		expect((await call("update_comment", { ...edited, id })).isError).not.toBe(true);
+		expect((await call("add_comment", { ...input, body: edited.body })).isError).toBe(true);
+		expect((await call("add_comment", input)).isError).toBe(true);
+		const secondIssue = await call("add_comment", { ...input, key: "ENG-2" });
+		workspace.me = { ...me, id: "agent-bot", role: "agent" };
+		const secondAuthor = await call("add_comment", input);
+		expect(secondIssue.isError).not.toBe(true);
+		expect(secondAuthor.isError).not.toBe(true);
+		expect(workspace.comments_).toHaveLength(3);
+		expect(new Set(workspace.comments_.map(({ id }) => id)).size).toBe(3);
 	});
 
 	it("edits only the caller's comment, including for an agent", async () => {

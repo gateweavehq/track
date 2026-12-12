@@ -142,7 +142,12 @@ export const ARCHIVE_ROW_ALLOWANCE = { issue: 400, comment: 96, activity: 121 } 
 
 // The columns each kind of row sends, as `toIssue`, `toComment` and `toActivity` shape them.
 const { fieldStamps: _, deletedAt: __, ...issueColumns } = getTableColumns(schema.issues);
-const { deletedAt: ___, ...commentColumns } = getTableColumns(schema.comments);
+// The idempotency fingerprint stays on the server: `toComment` drops it.
+const {
+	deletedAt: ___,
+	idempotencyFingerprint: ____,
+	...commentColumns
+} = getTableColumns(schema.comments);
 const activityColumns = getTableColumns(schema.activities);
 
 /** The live archived issues, or one team's. */
