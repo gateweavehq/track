@@ -1,16 +1,10 @@
 /**
- * Issue approvals: a human owner or admin's durable yes on one exact issue revision, for one
- * lane and binding, until its expiry. The rows are internal to the workspace object — nothing
- * replicates them to replicas — and they are the evidence: who approved, what revision they
- * saw, and who revoked. The cross-product evidence adapter that will read them for other
- * products is a separate slice; so are holds.
- *
- * Authority is two independent checks on purpose. `isAdminRole` decides what owners and admins
- * may do across the workspace, and the person check decides what no agent may ever do, however
- * the role model evolves: an approval is a human act, so both must pass.
+ * Browser approvals pin one issue revision, lane and binding for a single dispatch run.
+ * The workspace keeps the approver, consumption and revocation as internal evidence.
+ * Dispatch will call consumeApproval in the next slice.
  */
-import type { MutationArgs } from "@gateweave/track-protocol";
-import { and, eq, isNull } from "drizzle-orm";
+import { MAX_APPROVAL_TTL_MS, type MutationArgs } from "@gateweave/track-protocol";
+import { and, eq, gt, inArray, isNull } from "drizzle-orm";
 import * as schema from "./db/schema";
 import type { Actor } from "./mutations";
 import { MutationRejected } from "./rejected";
@@ -22,7 +16,17 @@ function findIssue(db: Db, issueId: string): typeof schema.issues.$inferSelect |
 	return db.select().from(schema.issues).where(eq(schema.issues.id, issueId)).get();
 }
 
-/** The active approval row for the triple, whatever its freshness: supersession rewrites it. */
+function unrevokedApproval(issueId: string, lane: string, bindingId: string) {
+	const { issueApprovals } = schema;
+	return and(
+		eq(issueApprovals.issueId, issueId),
+		eq(issueApprovals.lane, lane),
+		eq(issueApprovals.bindingId, bindingId),
+		isNull(issueApprovals.revokedAt),
+	);
+}
+
+/** Includes consumed or expired evidence so a fresh approval can supersede it. */
 export function findActiveApproval(
 	db: Db,
 	issueId: string,
@@ -32,23 +36,31 @@ export function findActiveApproval(
 	return db
 		.select()
 		.from(schema.issueApprovals)
-		.where(
-			and(
-				eq(schema.issueApprovals.issueId, issueId),
-				eq(schema.issueApprovals.lane, lane),
-				eq(schema.issueApprovals.bindingId, bindingId),
-				isNull(schema.issueApprovals.revokedAt),
-			),
-		)
+		.where(unrevokedApproval(issueId, lane, bindingId))
 		.get();
 }
 
-/**
- * The fail-closed internal lookup: the approval only when it is alive right now — not revoked,
- * not expired, and still naming the issue's current revision. Anything less is no approval:
- * an edit, an archive, a deletion, an expiry one millisecond past all read the same, because
- * the reader compares rather than trusts.
- */
+function liveApproval(db: Db, issueId: string, lane: string, bindingId: string, now: number) {
+	const { issueApprovals, issues } = schema;
+	const currentVersion = db
+		.select({ version: issues.version })
+		.from(issues)
+		.where(
+			and(
+				eq(issues.id, issueId),
+				isNull(issues.deletedAt),
+				isNull(issues.archivedAt),
+				eq(issues.intake, false),
+			),
+		);
+	return and(
+		unrevokedApproval(issueId, lane, bindingId),
+		gt(issueApprovals.expiresAt, now),
+		inArray(issueApprovals.issueVersion, currentVersion),
+		isNull(issueApprovals.consumedAt),
+	);
+}
+
 export function readActiveApproval(
 	db: Db,
 	issueId: string,
@@ -56,16 +68,31 @@ export function readActiveApproval(
 	bindingId: string,
 	now: number,
 ): IssueApprovalRow | null {
-	const row = findActiveApproval(db, issueId, lane, bindingId);
-	if (!row) return null;
-	if (row.expiresAt <= now) return null;
-	const issue = findIssue(db, issueId);
-	if (!issue || issue.deletedAt !== null) return null;
-	// Work eligibility's rule, reading the same: an approval of an intake request or an
-	// archived issue is no approval, however exact its pin.
-	if (issue.intake || issue.archivedAt !== null) return null;
-	if (issue.version !== row.issueVersion) return null;
-	return row;
+	return (
+		db
+			.select()
+			.from(schema.issueApprovals)
+			.where(liveApproval(db, issueId, lane, bindingId, now))
+			.get() ?? null
+	);
+}
+
+export function consumeApproval(
+	db: Db,
+	issueId: string,
+	lane: string,
+	bindingId: string,
+	runId: string,
+	now: number,
+): IssueApprovalRow | null {
+	return (
+		db
+			.update(schema.issueApprovals)
+			.set({ consumedAt: now, consumedBy: runId })
+			.where(liveApproval(db, issueId, lane, bindingId, now))
+			.returning()
+			.get() ?? null
+	);
 }
 
 /**
@@ -109,13 +136,13 @@ export function approveIssue(
 	if (args.expiresAt <= now) {
 		throw new MutationRejected("invalid", "An approval's expiry must be in the future");
 	}
-	const existing = findActiveApproval(db, args.issueId, args.lane, args.bindingId);
-	if (existing) {
-		db.update(schema.issueApprovals)
-			.set({ revokedAt: now, revokedBy: actor.member.userId })
-			.where(eq(schema.issueApprovals.id, existing.id))
-			.run();
+	if (args.expiresAt > now + MAX_APPROVAL_TTL_MS) {
+		throw new MutationRejected("invalid", "An approval may last at most seven days");
 	}
+	db.update(schema.issueApprovals)
+		.set({ revokedAt: now, revokedBy: actor.member.userId })
+		.where(unrevokedApproval(args.issueId, args.lane, args.bindingId))
+		.run();
 	db.insert(schema.issueApprovals)
 		.values({
 			id: args.id,

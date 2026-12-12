@@ -35,6 +35,7 @@ import { auditMutation } from "./audit";
 import { automationsDueNow } from "./automations";
 import { scheduleCycles } from "./cycles";
 import * as schema from "./db/schema";
+import { clearHold, initializeHolds, setHold } from "./holds";
 import { followIntake, notify, subscribeToIssue, updateInbox } from "./inbox";
 import { ChangeSet, type WriteResult } from "./log";
 import { memberName } from "./notifications";
@@ -239,17 +240,25 @@ export function applyMutation(
 			declineIssue(db, changes, actor, mutation.args);
 			break;
 		case "issue.approve":
-			// Two independent guards on purpose: a person, and an owner or admin. An agent must
-			// never hold approval authority, whatever workspace role it carries — and role and
-			// personhood stay separate questions, so both are asked.
-			requirePerson(actor, "Only people hold approval authority");
-			requireAdmin(actor, "Only owners and admins hold approval authority");
-			approveIssue(db, now, actor, mutation.args);
-			break;
 		case "issue.revokeApproval":
 			requirePerson(actor, "Only people hold approval authority");
 			requireAdmin(actor, "Only owners and admins hold approval authority");
-			revokeApproval(db, now, actor, mutation.args);
+			if (actor.clientId.startsWith("mcp:")) {
+				throw new MutationRejected("forbidden", "Manage approvals in the browser");
+			}
+			if (mutation.name === "issue.approve") approveIssue(db, now, actor, mutation.args);
+			else revokeApproval(db, now, actor, mutation.args);
+			break;
+		case "holds.initialize":
+		case "holds.set":
+		case "holds.clear":
+			// Two independent guards, as with every act of human authority: a person, and an
+			// owner or admin. No agent declares or clears a hold, whatever role it carries.
+			requirePerson(actor, "Only people hold this authority");
+			requireAdmin(actor, "Only owners and admins hold this authority");
+			if (mutation.name === "holds.initialize") initializeHolds(db, now, actor, mutation.args);
+			else if (mutation.name === "holds.set") setHold(db, now, actor, mutation.args);
+			else clearHold(db, now, actor, mutation.args);
 			break;
 		case "issue.addLabel":
 			addLabel(db, changes, actor, mutation.args);
@@ -1515,12 +1524,28 @@ function createComment(
 	args: MutationArgs<"comment.create">,
 ) {
 	if (!findLiveIssue(db, args.issueId)) throw new MutationRejected("not_found", "Issue not found");
-	if (db.select().from(schema.comments).where(eq(schema.comments.id, args.id)).get()) {
-		throw new MutationRejected("invalid", "Comment id already exists");
+	const existing = db.select().from(schema.comments).where(eq(schema.comments.id, args.id)).get();
+	if (existing) {
+		if (args.idempotencyFingerprint === undefined) {
+			throw new MutationRejected("invalid", "Comment id already exists");
+		}
+		if (
+			existing.deletedAt === null &&
+			existing.authorId === actor.member.userId &&
+			existing.issueId === args.issueId &&
+			existing.idempotencyFingerprint === args.idempotencyFingerprint &&
+			existing.body === args.body
+		)
+			return;
+		throw new MutationRejected(
+			"invalid",
+			"This comment idempotency key already names a different or deleted comment.",
+		);
 	}
 
 	const row: schema.CommentRow = {
 		...args,
+		idempotencyFingerprint: args.idempotencyFingerprint ?? null,
 		authorId: actor.member.userId,
 		createdAt: importedTime(actor, changes, args.createdAt),
 		updatedAt: changes.now,

@@ -232,6 +232,8 @@ export const comments = sqliteTable(
 			.references(() => issues.id),
 		authorId: text("author_id").notNull(),
 		body: text("body").notNull(),
+		// The body hash at creation. Subsequent edits do not change it.
+		idempotencyFingerprint: text("idempotency_fingerprint"),
 		createdAt: integer("created_at").notNull(),
 		updatedAt: integer("updated_at").notNull(),
 		deletedAt: integer("deleted_at"),
@@ -662,6 +664,39 @@ export const outboundExcludedIssues = sqliteTable("outbound_excluded_issues", {
 });
 
 /**
+ * Whether the workspace's hold state is known at all. A migrated workspace starts without
+ * this row: holds are unknown until one deliberate human initialization, reconciled against
+ * existing sources, writes it — and unknown is not empty, so the read stays silent until then.
+ */
+export const holdState = sqliteTable("hold_state", {
+	id: text("id").primaryKey(),
+	initializedBy: text("initialized_by").notNull(),
+	initializedAt: integer("initialized_at").notNull(),
+});
+
+/**
+ * A workspace-wide operational hold — a release or an incident — as a human owner or admin
+ * declared it. Rows never update or delete: clearing writes `clearedAt`/`clearedBy`, so what
+ * was held and when stays auditable forever, and an empty active set is a positive statement,
+ * never the absence of one. No expiry: a hold is live-declared state, not evidence.
+ */
+export const holds = sqliteTable(
+	"holds",
+	{
+		id: text("id").primaryKey(),
+		label: text("label").notNull(),
+		kind: text("kind", { enum: ["release", "incident"] }).notNull(),
+		createdBy: text("created_by").notNull(),
+		createdAt: integer("created_at").notNull(),
+		clearedAt: integer("cleared_at"),
+		clearedBy: text("cleared_by"),
+	},
+	(table) => [
+		uniqueIndex("holds_active_label_idx").on(table.label).where(sql`${table.clearedAt} IS NULL`),
+	],
+);
+
+/**
  * A human owner or admin's approval of one exact issue revision, for one lane and binding.
  * The row is the durable evidence: who approved, what they saw, until when, and who revoked.
  * No cascade and no update of the pin: an edit to the issue does not touch the row — the
@@ -682,6 +717,8 @@ export const issueApprovals = sqliteTable(
 		expiresAt: integer("expires_at").notNull(),
 		revokedAt: integer("revoked_at"),
 		revokedBy: text("revoked_by"),
+		consumedAt: integer("consumed_at"),
+		consumedBy: text("consumed_by"),
 	},
 	(table) => [
 		uniqueIndex("issue_approvals_active_idx")

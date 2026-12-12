@@ -330,9 +330,12 @@ describe("statuses", () => {
 			db.run(sql`drop table feedback_receipts`);
 			db.run(sql`drop table feedback_grants`);
 			db.run(sql`drop table outbound_excluded_issues`);
+			db.run(sql`alter table comments drop column idempotency_fingerprint`);
 			db.run(sql`drop table flows_transitions`);
 			db.run(sql`drop table flows_release_links`);
 			db.run(sql`drop table issue_approvals`);
+			db.run(sql`drop table hold_state`);
+			db.run(sql`drop table holds`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${first.when}`);
 			await migrate(db, migrations);
 		});

@@ -1247,6 +1247,13 @@ export function createTrackServer(
 				workspace: workspaceInput,
 				key: keyInput,
 				body: z.string().trim().min(1).max(100_000).describe(MENTION_HELP),
+				idempotencyKey: z
+					.string()
+					.regex(/^[A-Za-z0-9._:-]{1,128}$/)
+					.optional()
+					.describe(
+						"Stable key for one comment. Retry with the same issue, author, key and body to get the original comment if its body is unchanged and it still exists.",
+					),
 			}),
 			outputSchema: commentOutput,
 			annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -1255,13 +1262,32 @@ export function createTrackServer(
 			run(async () => {
 				const workspace = await open(access, input.workspace);
 				const issue = await findIssue(workspace, input.key);
-				const id = uuidv7();
+				const retryKey = input.idempotencyKey;
+				const id =
+					retryKey === undefined
+						? uuidv7()
+						: await commentDigest(["track:add_comment:v1", workspace.me.id, issue.id, retryKey]);
 				await apply(workspace, {
 					name: "comment.create",
-					args: { id, issueId: issue.id, body: input.body },
+					args: {
+						id,
+						issueId: issue.id,
+						body: input.body,
+						idempotencyFingerprint:
+							retryKey === undefined
+								? undefined
+								: await commentDigest(["track:add_comment:body:v1", input.body]),
+					},
 				});
 				const comment = (await workspace.comments(issue.id)).find((comment) => comment.id === id);
-				// Only a concurrent delete of the issue gets here.
+				if (
+					retryKey !== undefined &&
+					(!comment || comment.authorId !== workspace.me.id || comment.body !== input.body)
+				) {
+					throw new ToolError(
+						"This comment idempotency key already names a different or deleted comment.",
+					);
+				}
 				if (!comment) throw new ToolError("The issue was deleted.");
 				return commentView(await workspace.directory(), comment);
 			}),
@@ -1819,6 +1845,14 @@ async function run(body: () => Promise<Record<string, unknown>>): Promise<CallTo
 		if (!(error instanceof ToolError)) throw error;
 		return { content: [{ type: "text", text: error.message }], isError: true };
 	}
+}
+
+async function commentDigest(fields: string[]): Promise<string> {
+	const digest = await crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(JSON.stringify(fields)),
+	);
+	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 async function open(access: TrackAccess, slug: string): Promise<WorkspaceAccess> {

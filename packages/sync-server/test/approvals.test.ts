@@ -1,11 +1,12 @@
 import { runInDurableObject } from "cloudflare:test";
-import type { MutationInput } from "@gateweave/track-protocol";
+import { MAX_APPROVAL_TTL_MS, type MutationInput } from "@gateweave/track-protocol";
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { describe, expect, it } from "vitest";
 import type { MemberProfile } from "../src";
-import { readActiveApproval } from "../src/approvals";
+import { approveIssue, consumeApproval, readActiveApproval } from "../src/approvals";
 import * as schema from "../src/db/schema";
+import type { Db } from "../src/state";
 import { freshWorkspace, TestClient, whole } from "./client";
 
 const owner: MemberProfile = {
@@ -30,34 +31,36 @@ const BINDING = "binding-1";
 
 type Workspace = ReturnType<typeof freshWorkspace>;
 
-async function approvalsDb<T>(
-	workspace: Workspace,
-	read: (db: ReturnType<typeof drizzle>) => T,
-): Promise<T> {
+async function approvalsDb<T>(workspace: Workspace, read: (db: Db) => T): Promise<T> {
 	return runInDurableObject(workspace, (_instance, state) =>
-		read(drizzle(state.storage, { schema }) as ReturnType<typeof drizzle>),
+		read(drizzle(state.storage, { schema })),
 	);
 }
 
-async function lookup(workspace: Workspace, issueId: string, now: number) {
-	return approvalsDb(workspace, (db) =>
-		readActiveApproval(
-			db as never as Parameters<typeof readActiveApproval>[0],
-			issueId,
-			LANE,
-			BINDING,
-			now,
-		),
-	);
+async function lookup(
+	workspace: Workspace,
+	issueId: string,
+	now: number,
+	lane = LANE,
+	binding = BINDING,
+) {
+	return approvalsDb(workspace, (db) => readActiveApproval(db, issueId, lane, binding, now));
+}
+
+async function consume(workspace: Workspace, issueId: string, runId: string, now: number) {
+	return approvalsDb(workspace, (db) => consumeApproval(db, issueId, LANE, BINDING, runId, now));
+}
+
+async function expectUnconsumable(workspace: Workspace, issueId: string, now: number) {
+	expect(await consume(workspace, issueId, "run-late", now)).toBeNull();
+	expect(await approvalRows(workspace, issueId)).toEqual([
+		expect.objectContaining({ consumedAt: null, consumedBy: null }),
+	]);
 }
 
 async function approvalRows(workspace: Workspace, issueId: string) {
 	return approvalsDb(workspace, (db) =>
-		(db as ReturnType<typeof drizzle>)
-			.select()
-			.from(schema.issueApprovals)
-			.where(eq(schema.issueApprovals.issueId, issueId))
-			.all(),
+		db.select().from(schema.issueApprovals).where(eq(schema.issueApprovals.issueId, issueId)).all(),
 	);
 }
 
@@ -103,6 +106,74 @@ function approve(
 }
 
 describe("issue approvals", () => {
+	it("accepts exactly seven days and refuses one millisecond longer", async () => {
+		const { workspace, issue } = await withIssue();
+		const now = Date.now();
+		const expiresAt = now + MAX_APPROVAL_TTL_MS;
+		const accepted = approvalArgs(issue, { expiresAt });
+		await approvalsDb(workspace, (db) => {
+			const member = db
+				.select()
+				.from(schema.members)
+				.where(eq(schema.members.userId, owner.id))
+				.get();
+			if (!member) throw new Error("Missing workspace owner");
+			const actor = { member, clientId: "browser" };
+			approveIssue(db, now, actor, accepted);
+			expect(() =>
+				approveIssue(db, now, actor, approvalArgs(issue, { expiresAt: expiresAt + 1 })),
+			).toThrowError(expect.objectContaining({ reason: "invalid" }));
+		});
+		expect((await lookup(workspace, issue.id, now))?.id).toBe(accepted.id);
+	});
+
+	it("keeps approvals scoped to the issue, lane and binding", async () => {
+		const { workspace, admin, issue } = await withIssue();
+		await admin.apply({
+			name: "issue.create",
+			args: { id: "issue-2", teamId: TEAM_ID, title: "Other issue", sortOrder: "a1" },
+		});
+		const first = approvalArgs(issue);
+		await admin.apply({ name: "issue.approve", args: first });
+		const now = Date.now();
+		expect(await lookup(workspace, issue.id, now, LANE, "binding-2")).toBeNull();
+		expect(await lookup(workspace, issue.id, now, "other-lane")).toBeNull();
+		expect(await lookup(workspace, "issue-2", now)).toBeNull();
+		const second = approvalArgs(issue, { bindingId: "binding-2" });
+		await admin.apply({ name: "issue.approve", args: second });
+		expect((await lookup(workspace, issue.id, now))?.id).toBe(first.id);
+		expect((await lookup(workspace, issue.id, now, LANE, "binding-2"))?.id).toBe(second.id);
+	});
+
+	it("consumes an approval once and preserves the first run as evidence", async () => {
+		const { workspace, admin, issue } = await withIssue();
+		const args = approvalArgs(issue);
+		await admin.apply({ name: "issue.approve", args });
+		const now = Date.now();
+		const evidence = { id: args.id, consumedAt: now, consumedBy: "run-1" };
+		expect(await consume(workspace, issue.id, "run-1", now)).toMatchObject(evidence);
+		expect(await consume(workspace, issue.id, "run-2", now + 1)).toBeNull();
+		expect(await lookup(workspace, issue.id, now)).toBeNull();
+		await admin.apply(approve(issue));
+		expect(await approvalRows(workspace, issue.id)).toContainEqual(
+			expect.objectContaining({ ...evidence, revokedBy: owner.id }),
+		);
+	});
+
+	it("refuses MCP approval and revocation for the same owner who succeeds in the browser", async () => {
+		const { workspace, admin, issue } = await withIssue();
+		const mcp = await TestClient.live(workspace, owner, "mcp:test");
+		const grant = approve(issue);
+		expect(await mcp.mutate(grant)).toMatchObject({ type: "reject", reason: "forbidden" });
+		await admin.apply(grant);
+		const row = await lookup(workspace, issue.id, Date.now());
+		if (!row) throw new Error("Missing browser approval");
+		const revoke = { name: "issue.revokeApproval", args: { id: row.id } } as const;
+		expect(await mcp.mutate(revoke)).toMatchObject({ type: "reject", reason: "forbidden" });
+		await admin.apply(revoke);
+		expect(await lookup(workspace, issue.id, Date.now())).toBeNull();
+	});
+
 	it("records an owner approval pinned to the exact revision, lane, binding and expiry", async () => {
 		const { workspace, admin, issue } = await withIssue();
 		const args = approvalArgs(issue);
@@ -183,6 +254,7 @@ describe("issue approvals", () => {
 		// The row survives as evidence; only the lookup's answer changes.
 		expect(await approvalRows(workspace, issue.id)).toHaveLength(1);
 		expect(await lookup(workspace, issue.id, Date.now())).toBeNull();
+		await expectUnconsumable(workspace, issue.id, Date.now());
 	});
 
 	it("refuses an already-past expiry and reads an elapsed one as no approval", async () => {
@@ -194,6 +266,7 @@ describe("issue approvals", () => {
 		await admin.apply({ name: "issue.approve", args } as MutationInput);
 		expect((await lookup(workspace, issue.id, Date.now()))?.id).toBe(args.id);
 		expect(await lookup(workspace, issue.id, Date.now() + 31_000)).toBeNull();
+		await expectUnconsumable(workspace, issue.id, args.expiresAt);
 		// An elapsed approval is evidence, not authority: the row stays exactly as written.
 		expect((await approvalRows(workspace, issue.id))[0]?.revokedAt).toBeNull();
 	});
@@ -212,6 +285,7 @@ describe("issue approvals", () => {
 
 		await admin.apply({ name: "issue.revokeApproval", args: { id: args.id } } as MutationInput);
 		expect(await lookup(workspace, issue.id, Date.now())).toBeNull();
+		await expectUnconsumable(workspace, issue.id, Date.now());
 		const rows = await approvalRows(workspace, issue.id);
 		expect(rows).toHaveLength(1);
 		expect(rows[0]?.revokedAt).not.toBeNull();
@@ -253,6 +327,7 @@ describe("issue approvals", () => {
 		await admin.apply({ name: "issue.delete", args: { id: issue.id } } as MutationInput);
 		expect(await approvalRows(workspace, issue.id)).toHaveLength(1);
 		expect(await lookup(workspace, issue.id, Date.now())).toBeNull();
+		await expectUnconsumable(workspace, issue.id, Date.now());
 	});
 
 	it("does not replicate approvals to connected replicas", async () => {
@@ -325,6 +400,7 @@ describe("issue approvals", () => {
 		);
 		expect(rows[0]?.version).toBe(issue.version);
 		expect(await lookup(workspace, issue.id, Date.now())).toBeNull();
+		await expectUnconsumable(workspace, issue.id, Date.now());
 	});
 
 	it("denies specifically because of intake, the version pin untouched", async () => {
@@ -344,6 +420,7 @@ describe("issue approvals", () => {
 		);
 		expect(rows[0]?.version).toBe(issue.version);
 		expect(await lookup(workspace, issue.id, Date.now())).toBeNull();
+		await expectUnconsumable(workspace, issue.id, Date.now());
 	});
 
 	it("answers a duplicate approval id with a typed conflict, keeping every row's evidence", async () => {
