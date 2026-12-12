@@ -889,6 +889,7 @@ it("migrates a workspace with existing issues and mutation ids", async () => {
 		db.run(sql`drop table feedback_receipts`);
 		db.run(sql`drop table feedback_grants`);
 		db.run(sql`drop table outbound_excluded_issues`);
+		db.run(sql`alter table comments drop column idempotency_fingerprint`);
 		db.run(sql`drop table flows_transitions`);
 		db.run(sql`drop table flows_release_links`);
 		db.run(sql`drop table hold_state`);
@@ -1144,6 +1145,7 @@ it("does not offer undo for a mixed patch or retrofit legacy activity with a mat
 		db.run(sql`drop table feedback_receipts`);
 		db.run(sql`drop table feedback_grants`);
 		db.run(sql`drop table outbound_excluded_issues`);
+		db.run(sql`alter table comments drop column idempotency_fingerprint`);
 		db.run(sql`drop table flows_transitions`);
 		db.run(sql`drop table flows_release_links`);
 		db.run(sql`drop table hold_state`);

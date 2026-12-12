@@ -106,6 +106,12 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 			args: { id: "work", teamId: "eng", title: "Existing work", sortOrder: "a0" },
 		}),
 	).toMatchObject({ ok: true });
+	expect(
+		await workspace.mutate(owner, "browser", "legacy-comment", {
+			name: "comment.create",
+			args: { id: "original-note", issueId: "work", body: "Existing note" },
+		}),
+	).toMatchObject({ ok: true });
 	const before = await workspace.snapshot(owner);
 	const entry = migrations.journal.entries.find((row) => row.tag === "0033_sources_signals");
 	if (!entry) throw new Error("Missing sources migration");
@@ -119,6 +125,7 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 		const webhookTable = tables().find(({ name }) => name === "webhooks");
 		const requesterTable = tables().find(({ name }) => name === "requesters");
 		const teamsTable = tables().find(({ name }) => name === "teams");
+		const commentsTable = tables().find(({ name }) => name === "comments");
 		db.run(sql`drop table panel_seats`);
 		db.run(sql`drop table panels`);
 		db.run(sql`drop table work_run_attempts`);
@@ -139,15 +146,14 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 		db.run(sql`drop table feedback_receipts`);
 		db.run(sql`drop table feedback_grants`);
 		db.run(sql`drop table outbound_excluded_issues`);
+		db.run(sql`alter table comments drop column idempotency_fingerprint`);
 		db.run(sql`drop table flows_transitions`);
 		db.run(sql`drop table flows_release_links`);
 		db.run(sql`drop table hold_state`);
 		db.run(sql`drop table holds`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
-		const previous = tables().filter(
-			({ name }) =>
-				name !== "activities" && name !== "webhooks" && name !== "requesters" && name !== "teams",
-		);
+		const altered = ["activities", "webhooks", "requesters", "teams", "comments"];
+		const previous = tables().filter(({ name }) => !altered.includes(name));
 		await migrate(db, migrations);
 		const current = tables();
 		const added = [
@@ -168,20 +174,14 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 			"work_run_attempts",
 			"work_run_requests",
 		];
-		expect(
-			current.filter(
-				({ name }) =>
-					name !== "activities" &&
-					name !== "webhooks" &&
-					name !== "requesters" &&
-					name !== "teams" &&
-					!added.includes(name),
-			),
-		).toEqual(previous);
+		expect(current.filter(({ name }) => !altered.includes(name) && !added.includes(name))).toEqual(
+			previous,
+		);
 		expect(current.find(({ name }) => name === "activities")).toEqual(activityTable);
 		expect(current.find(({ name }) => name === "webhooks")).toEqual(webhookTable);
 		expect(current.find(({ name }) => name === "requesters")).toEqual(requesterTable);
 		expect(current.find(({ name }) => name === "teams")).toEqual(teamsTable);
+		expect(current.find(({ name }) => name === "comments")).toEqual(commentsTable);
 		expect(
 			current
 				.filter(({ name }) => added.includes(name))
@@ -263,6 +263,7 @@ it("WEB-86: attempts claimed before numbering get their number, and other runs k
 		db.run(sql`drop table feedback_receipts`);
 		db.run(sql`drop table feedback_grants`);
 		db.run(sql`drop table outbound_excluded_issues`);
+		db.run(sql`alter table comments drop column idempotency_fingerprint`);
 		db.run(sql`drop table flows_transitions`);
 		db.run(sql`drop table flows_release_links`);
 		db.run(sql`drop table hold_state`);
@@ -353,6 +354,7 @@ it("WEB-84: attempts claimed before 0039 get their registration's repository, ot
 		db.run(sql`drop table feedback_receipts`);
 		db.run(sql`drop table feedback_grants`);
 		db.run(sql`drop table outbound_excluded_issues`);
+		db.run(sql`alter table comments drop column idempotency_fingerprint`);
 		db.run(sql`drop table flows_transitions`);
 		db.run(sql`drop table flows_release_links`);
 		db.run(sql`drop table hold_state`);

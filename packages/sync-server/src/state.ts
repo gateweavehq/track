@@ -132,7 +132,11 @@ export const toProjectUpdate = ({
 
 export const toCycle = (cycle: schema.CycleRow): Cycle => cycle;
 
-export const toComment = ({ deletedAt: _, ...comment }: schema.CommentRow): Comment => comment;
+export const toComment = ({
+	deletedAt: _,
+	idempotencyFingerprint: _fingerprint,
+	...comment
+}: schema.CommentRow): Comment => comment;
 
 export function toActivity({ undo, ...activity }: schema.ActivityRow): Activity {
 	if (undo === null) return activity;
