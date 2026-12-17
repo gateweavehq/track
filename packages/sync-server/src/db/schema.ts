@@ -241,7 +241,11 @@ export const comments = sqliteTable(
 		updatedAt: integer("updated_at").notNull(),
 		deletedAt: integer("deleted_at"),
 	},
-	(table) => [index("comments_issue_idx").on(table.issueId)],
+	(table) => [
+		index("comments_issue_idx").on(table.issueId),
+		// Keep ordinary comment history out of waiting and resolution scans.
+		index("comments_routed_idx").on(table.id).where(sql`${table.routing} IS NOT NULL`),
+	],
 );
 
 export type ActivityUndo =

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "637508f1-c230-43d2-a0b4-0af81480574d",
+  "id": "d0c01015-71f4-4598-876f-dc2363e4bdbf",
   "prevId": "3b91c697-7420-4357-9db8-e6d54217dfb0",
   "tables": {
     "activities": {
@@ -345,6 +345,14 @@
             "issue_id"
           ],
           "isUnique": false
+        },
+        "comments_routed_idx": {
+          "name": "comments_routed_idx",
+          "columns": [
+            "id"
+          ],
+          "isUnique": false,
+          "where": "\"comments\".\"routing\" IS NOT NULL"
         }
       },
       "foreignKeys": {

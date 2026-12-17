@@ -7,9 +7,9 @@ import { activeMember, type Db } from "./state";
 // A deleted answer or replacement still resolves its target. The workspace owns
 // the whole table, so references can cross issues but never workspace boundaries.
 const unresolved = sql`${comments.id} NOT IN (
- SELECT json_extract(routing, '$.ack_of') FROM comments WHERE json_extract(routing, '$.ack_of') IS NOT NULL
+ SELECT json_extract(routing, '$.ack_of') FROM comments WHERE routing IS NOT NULL AND json_extract(routing, '$.ack_of') IS NOT NULL
  UNION ALL
- SELECT json_extract(routing, '$.supersedes') FROM comments WHERE json_extract(routing, '$.supersedes') IS NOT NULL
+ SELECT json_extract(routing, '$.supersedes') FROM comments WHERE routing IS NOT NULL AND json_extract(routing, '$.supersedes') IS NOT NULL
 )`;
 
 export function isOpenRequest(db: Db, id: string) {
