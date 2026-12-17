@@ -1614,7 +1614,11 @@ describe("Track MCP tools", () => {
 		}
 		const full = (await call("get_issue", input)).structuredContent;
 		const comments = workspace.comments_;
-		expect(full?.comments).toHaveLength(30);
+		expect(full).toMatchObject({ comments: expect.any(Array) });
+		expect(full).toHaveProperty("comments.length", 30);
+		const beforeTail = comments[27];
+		const latest = comments[29];
+		if (!beforeTail || !latest) throw new Error("Missing comment fixtures");
 		const fields = ["comments"];
 		const tail = (await call("get_issue", { ...input, fields, comments: { last: 2 } }))
 			.structuredContent;
@@ -1628,8 +1632,8 @@ describe("Track MCP tools", () => {
 		expect(JSON.stringify(tail).length).toBeLessThan(JSON.stringify(full).length * 0.7);
 		const after = async (since: string) =>
 			(await call("get_issue", { ...input, fields, comments: { since } })).structuredContent;
-		expect(await after(comments[27].id)).toEqual(tail);
-		expect(await after(comments[29].id)).toEqual({ key: "ENG-1", comments: [] });
+		expect(await after(beforeTail.id)).toEqual(tail);
+		expect(await after(latest.id)).toEqual({ key: "ENG-1", comments: [] });
 	});
 
 	it("skips unrequested comments and refuses ambiguous or stale windows", async () => {
@@ -1637,13 +1641,15 @@ describe("Track MCP tools", () => {
 		await created({ title: "Second" });
 		const input = { workspace: "acme", key: "ENG-1" };
 		await call("add_comment", { ...input, key: "ENG-2", body: "Private to the other issue" });
+		const other = workspace.comments_[0];
+		if (!other) throw new Error("Missing comment on ENG-2");
 		for (const comments of [
 			{ last: 0 },
 			{ last: 101 },
 			{ last: 1.5 },
 			{ since: " " },
 			{ last: 1, since: "a" },
-			{ since: workspace.comments_[0].id },
+			{ since: other.id },
 			{ since: "missing" },
 		]) {
 			expect((await call("get_issue", { ...input, comments })).isError).toBe(true);
