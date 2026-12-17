@@ -13,31 +13,34 @@ notes. Publishing a release deploys it to Gateweave Cloud.
 Agents can read a long issue in parts and follow a workspace through a resumable change feed
 instead of reading whole issues again, and an agent's comment can be retried without being posted
 twice. The groundwork for approvals that are bound to an exact issue revision and for deployment
-holds is in place, but nothing uses it yet and it changes no existing flow. The sync protocol
+holds is in place; no product flow uses it yet, and it changes no existing flow. The sync protocol
 stays at 38, there are no D1 migrations, and there are four additive workspace migrations.
 
 ### Added
 
 - **`get_issue` reads in parts.** An optional `fields` argument returns only the collections and
-  fields a caller asks for, and `last` and `since` return a window of comments, so a reader can
-  resume a long thread from the last comment it saw. A call without them returns the whole issue,
-  as before. ([#529](https://github.com/gateweavehq/track/pull/529))
+  fields a caller asks for (the issue key always comes back), and the `comments` option takes
+  either `last` or `since`, so a reader can resume a long thread from the last comment it saw. A
+  call without them returns the whole issue, as before. ([#529](https://github.com/gateweavehq/track/pull/529))
 - **A change feed for agents.** `GET /changes` with an agent key, and the `list_changes` MCP tool,
   return what changed in a workspace since a version the caller saw: public issue, comment and
-  proposal revisions, with mention IDs and the actor. A comment refresh names the comment, and
-  deleted text is never returned. A caller resumes from the version it was given.
+  proposal revisions, with the actor where known and mention IDs for issues and comments. A comment
+  refresh names the comment, and deleted text is never returned. A caller resumes from the version
+  it was given; a cursor that is invalid or older than the feed keeps answers with a reset.
   ([#530](https://github.com/gateweavehq/track/pull/530),
   [#531](https://github.com/gateweavehq/track/pull/531))
 - **Comment retries can be idempotent.** `add_comment` accepts an optional `idempotencyKey`. An
-  exact retry returns the original comment; the same key with a different body is refused as a
-  conflict. Calls without a key work as before.
+  exact retry by the same author on the same issue, with the same body, returns the original
+  comment while it still exists; the same key with a different body, or for a deleted comment, is
+  refused. Calls without a key work as before.
   ([#518](https://github.com/gateweavehq/track/pull/518))
 - **Groundwork for exact approvals and deployment holds.** A workspace owner or admin can record an
   approval that is bound to one issue revision and expires, and a workspace can keep an audited
   set of deployment holds once a person initializes it. Track can issue and redeem signed approval
-  receipts and, only when `TRACK_APPROVAL_RECEIPT_KEYS` is set, publish their public verification
-  keys. These are internal: nothing calls them yet, agents cannot approve, and a deployment without
-  the setting is unchanged.
+  receipts and, only when `TRACK_APPROVAL_RECEIPT_KEYS` holds a valid configuration for its issuer
+  origin, publish their public verification keys. No product flow uses them yet, only a person who
+  is an owner or admin can approve or initialize holds, agents cannot approve, and a deployment
+  without the setting is unchanged.
   ([#519](https://github.com/gateweavehq/track/pull/519),
   [#520](https://github.com/gateweavehq/track/pull/520),
   [#522](https://github.com/gateweavehq/track/pull/522),
@@ -50,7 +53,8 @@ stays at 38, there are no D1 migrations, and there are four additive workspace m
 - **Docs:** the quickstart has a section for AI agents on the CLI deploy, and its expected output
   matches the pinned tool versions. ([#516](https://github.com/gateweavehq/track/pull/516),
   [#517](https://github.com/gateweavehq/track/pull/517))
-- **The deployment smoke test checks the change feed** on staging, production and the demo.
+- **The deployment smoke test checks the change feed's door:** an anonymous request is refused
+  (401 on staging and production, 404 on the demo) and the answer is not cached.
   ([#532](https://github.com/gateweavehq/track/pull/532))
 
 ### Fixed
@@ -59,8 +63,8 @@ stays at 38, there are no D1 migrations, and there are four additive workspace m
   technology, a failed submission moves focus to an error summary, and the button shows that a
   submission is in progress and allows a retry after a failure.
   ([#526](https://github.com/gateweavehq/track/pull/526))
-- **The dependency audit fails closed** when its JSON output has an unexpected shape, instead of
-  counting zero advisories. ([#515](https://github.com/gateweavehq/track/pull/515))
+- **The dependency audit fails closed** when the `advisories` value in its JSON output is missing,
+  null or an array, instead of counting zero advisories. ([#515](https://github.com/gateweavehq/track/pull/515))
 - **A flaky intake reply-key rotation test** no longer depends on elapsed time.
   ([#521](https://github.com/gateweavehq/track/pull/521))
 
