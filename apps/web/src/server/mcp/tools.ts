@@ -8,6 +8,7 @@ import {
 	commentRoutingFields,
 	cycleState,
 	dayIn,
+	effectiveCommentRouting,
 	estimate,
 	type Issue,
 	type IssuePriority,
@@ -391,6 +392,7 @@ export const READ_TOOL_NAMES = new Set([
 	"get_workspace",
 	"search_issues",
 	"list_changes",
+	"list_waiting",
 	"get_issue",
 	"list_project_updates",
 	"get_insights",
@@ -1419,7 +1421,7 @@ export function createTrackServer(
 				const parsed = commentRouting.safeParse(fields);
 				if (!parsed.success)
 					throw new ToolError(parsed.error.issues[0]?.message ?? "Invalid comment routing");
-				const routing = Object.keys(fields).length ? parsed.data : undefined;
+				const routing = effectiveCommentRouting(parsed.data);
 				const id =
 					retryKey === undefined
 						? uuidv7()

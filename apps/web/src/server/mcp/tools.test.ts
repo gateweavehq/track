@@ -696,6 +696,21 @@ describe("Track MCP tools", () => {
 		expect((await read()).nextCursor).toBeTruthy();
 	});
 
+	it("retries explicit routing defaults as a plain comment", async () => {
+		await created({ title: "Plain comment" });
+		const input = { workspace: "acme", key: "ENG-1", body: "Done", idempotencyKey: "plain" };
+		const spy = vi.spyOn(workspace, "mutate");
+		const plain = await call("add_comment", input);
+		expect(plain.isError).not.toBe(true);
+		for (const fields of [{ waiting_on: [] }, { type: "status" }, { requires_reply: false }]) {
+			const retry = await call("add_comment", { ...input, ...fields });
+			expect(retry.structuredContent).toEqual(plain.structuredContent);
+			expect(spy.mock.lastCall?.[0]).toEqual(spy.mock.calls[0]?.[0]);
+		}
+		spy.mockRestore();
+		expect(workspace.comments_).toHaveLength(1);
+	});
+
 	it("recovers an exact comment retry after the first write's reply is lost", async () => {
 		await created({ title: "Weekly report" });
 		const input = {

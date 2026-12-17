@@ -5,6 +5,7 @@ import {
 	dayIn,
 	defaultStatuses,
 	displayToStore,
+	effectiveCommentRouting,
 	firstStatus,
 	type Issue,
 	type IssueTemplate,
@@ -404,7 +405,7 @@ export function applyOptimistic(draft: Draft, pending: PendingMutation, userId: 
 		case "comment.create": {
 			const { id, issueId, body } = mutation.args;
 			// Routing is server-only. Wait for validation of recipients and workspace links.
-			if (mutation.args.routing) return;
+			if (effectiveCommentRouting(mutation.args.routing)) return;
 			// A comment on an archived issue never reaches the replica.
 			if (draft.get("comment", id) || !wholeIssue(draft, issueId)) return;
 			const createdAt = Math.min(mutation.args.createdAt ?? now, now);

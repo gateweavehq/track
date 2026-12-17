@@ -126,6 +126,12 @@ describe("ID machine clients on MCP", () => {
 		const token = await machineToken(clientId);
 		const client = await connect(token);
 		const tools = await client.listTools();
+		const waiting = (args: Record<string, unknown>) =>
+			client.callTool({ name: "list_waiting", arguments: { workspace: "acme", ...args } });
+		expect((await waiting({})).structuredContent).toEqual({ items: [], nextCursor: null });
+		expect((await waiting({ workspace: "other" })).isError).toBe(true);
+		expect((await waiting({ recipient: "owner" })).isError).toBe(true);
+		expect((await waiting({ after: "unknown" })).isError).toBe(true);
 		const workspace = await client.callTool({
 			name: "get_workspace",
 			arguments: { workspace: "acme" },
@@ -149,6 +155,7 @@ describe("ID machine clients on MCP", () => {
 			"get_workspace",
 			"list_changes",
 			"list_project_updates",
+			"list_waiting",
 			"list_workspaces",
 			"search_issues",
 		]);

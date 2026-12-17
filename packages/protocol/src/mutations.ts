@@ -82,6 +82,21 @@ export const commentRouting = commentRoutingFields
 		"A request must name at least one recipient.",
 	)
 	.refine((value) => !value.ack_of || !value.supersedes, "Use only one of ack_of and supersedes.");
+/** Explicit defaults are equivalent to an ordinary comment, including on retries. */
+export function effectiveCommentRouting(value: z.infer<typeof commentRouting> | undefined) {
+	if (
+		value &&
+		value.type === "status" &&
+		value.waiting_on.length === 0 &&
+		!value.requires_reply &&
+		!value.due_at &&
+		!value.ack_of &&
+		!value.supersedes
+	)
+		return undefined;
+	return value;
+}
+
 /** Only the server can mark an attempted answer as unauthorized. */
 export type CommentRouting = z.infer<typeof commentRouting> & { rejected_ack_of?: string };
 
@@ -476,7 +491,7 @@ export const mutationSchema = z.discriminatedUnion("name", [
 			id,
 			issueId: id,
 			body: commentBody,
-			routing: commentRouting.optional(),
+			routing: commentRouting.transform(effectiveCommentRouting).optional(),
 			createdAt: importedCreatedAt,
 			idempotencyFingerprint: z
 				.string()

@@ -65,6 +65,20 @@ describe("waiting for an answer", () => {
 		});
 	});
 
+	it("stores no routing for explicit defaults but retains deadline-only routing", async () => {
+		const { w, send } = await setup();
+		await send(owner, add("empty", { waiting_on: [] }));
+		await send(owner, add("status", { type: "status", requires_reply: false }));
+		const due_at = "2026-12-17T13:00:00.000Z";
+		await send(owner, add("deadline", { due_at }));
+		const rows = await w.comments("one");
+		expect(rows).toHaveLength(3);
+		for (const row of rows) {
+			if (row.id === "deadline") expect(row.routing).toMatchObject({ due_at });
+			else expect(row).not.toHaveProperty("routing");
+		}
+	});
+
 	it("closes every recipient across issues, even after edits and answer deletion", async () => {
 		const { w, send } = await setup();
 		await send(owner, add("q", request));

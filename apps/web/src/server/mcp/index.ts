@@ -397,6 +397,9 @@ function machineAccessFor(clientId: string, rows: MachineWorkspace[], origin: st
 				slug,
 				me: profile,
 				directory: () => stub.directory(),
+				// Only members can receive requests. The synthetic machine ID is for display only.
+				waiting: async (_limit, after) =>
+					after === undefined ? { items: [], nextCursor: null } : null,
 				issues: (query: IssueQuery) => stub.issues(query),
 				issuePage: (query, version) => stub.issuePage(query, version),
 				changes: (since, limit) => stub.changes(since, limit),
