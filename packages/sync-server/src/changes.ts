@@ -14,7 +14,7 @@ interface Revision {
 
 type Change = Revision &
 	(
-		| { kind: "refresh" }
+		| { kind: "refresh"; commentId?: string }
 		| { kind: "issue"; status: string; assigneeId: string | null; mentions: string[] }
 		| { kind: "proposal"; proposalId: string; status: string }
 		| {
@@ -142,7 +142,9 @@ export async function changePage(
 			issue.archivedAt !== null ||
 			(comment && comment.deletedAt !== null)
 		) {
-			changes.push(Promise.resolve({ ...base, kind: "refresh" }));
+			changes.push(
+				Promise.resolve({ ...base, kind: "refresh", ...(comment && { commentId: comment.id }) }),
+			);
 		} else if (comment) {
 			const first = comment.body.trimStart().split(/\r?\n/, 1)[0] ?? "";
 			const header = /^\[(?:For |[^\]]+ (?:->|\u2192) )[^\]]+\]/i.test(first)

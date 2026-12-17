@@ -85,6 +85,63 @@ const inboxUpdate = (
 ) => ({ name: "inbox.update", args: { items, patch } }) satisfies MutationInput;
 
 describe("public change feed", () => {
+	it("bootstraps an empty workspace at zero and resumes without another reset", async () => {
+		const workspace = freshWorkspace();
+		expect(await workspace.changes()).toEqual({
+			cursor: 0,
+			reset: true,
+			changes: [],
+			hasMore: false,
+		});
+		expect(await workspace.changes(0)).toEqual({
+			cursor: 0,
+			reset: false,
+			changes: [],
+			hasMore: false,
+		});
+	});
+
+	it("requires a full read instead of returning a partial page after a purge", async () => {
+		const { workspace, as } = await workspaceWithTeam();
+		const start = await workspace.changes();
+		await as(owner, createIssue());
+		const visible = await workspace.changes(start.cursor);
+		expect(visible.changes).toContainEqual(expect.objectContaining({ key: "ENG-1" }));
+		// Simulate a retained revision whose parent row is no longer available.
+		const version = visible.cursor + 1;
+		await runInDurableObject(workspace, async (_, state) => {
+			const db = drizzle(state.storage, { schema });
+			db.insert(schema.oplog)
+				.values({ version, entity: "issue", entityId: "purged", op: "delete", at: Date.now() })
+				.run();
+		});
+		expect(await workspace.changes(start.cursor)).toEqual({
+			cursor: version,
+			reset: true,
+			changes: [],
+			hasMore: false,
+		});
+		expect(await workspace.changes(version)).toEqual({
+			cursor: version,
+			reset: false,
+			changes: [],
+			hasMore: false,
+		});
+	});
+
+	it("identifies a removed comment without replaying its body", async () => {
+		const { workspace, as } = await workspaceWithTeam();
+		await as(owner, createIssue());
+		await as(owner, comment("gone", "sensitive draft"));
+		const start = await workspace.changes();
+		await as(owner, { name: "comment.delete", args: { id: "gone" } });
+		const page = await workspace.changes(start.cursor);
+		expect(page.changes).toContainEqual(
+			expect.objectContaining({ kind: "refresh", key: "ENG-1", commentId: "gone" }),
+		);
+		expect(JSON.stringify(page)).not.toContain("sensitive draft");
+	});
+
 	it("advances over private rows and resumes at each visible revision", async () => {
 		const { workspace, as } = await workspaceWithTeam();
 		await as(owner, createIssue());

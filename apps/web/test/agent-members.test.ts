@@ -679,7 +679,7 @@ describe("agent members, in the Workers runtime", () => {
 		const client = "203.0.113.31";
 		const owner = await signUp(client, "Feed Owner", "feed@example.com");
 		const id = await workspace(client, owner, "Feed", "feed");
-		const { key } = await createAgent(client, owner, id, "Watcher");
+		const { key, agent } = await createAgent(client, owner, id, "Watcher");
 		const read = (query: string, token = key) =>
 			track.fetch(`${origin}/changes${query}`, {
 				headers: { authorization: `Bearer ${token}`, "cf-connecting-ip": client },
@@ -715,6 +715,12 @@ describe("agent members, in the Workers runtime", () => {
 				arguments: { workspace: "feed", since: cursor },
 			});
 			expect(tool.structuredContent).toEqual(data);
+			// A key whose owner no longer has the agent role fails the initial lookup.
+			await track.db
+				.prepare("UPDATE member SET role = 'member' WHERE organization_id = ? AND user_id = ?")
+				.bind(id, agent.id)
+				.run();
+			expect((await read("")).status).toBe(401);
 		} finally {
 			await mcp.close();
 		}
