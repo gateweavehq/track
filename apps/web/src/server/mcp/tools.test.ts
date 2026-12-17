@@ -1606,6 +1606,62 @@ describe("Track MCP tools", () => {
 		expect(result.structuredContent).toMatchObject({ issues: [{ key: "ENG-1", title: "Mine" }] });
 	});
 
+	it("projects a chronological comment window and resumes exclusively", async () => {
+		await created({ title: "Long thread" });
+		const input = { workspace: "acme", key: "ENG-1" };
+		for (let i = 0; i < 30; i++) {
+			await call("add_comment", { ...input, body: "Update " + i });
+		}
+		const full = (await call("get_issue", input)).structuredContent;
+		const comments = workspace.comments_;
+		expect(full?.comments).toHaveLength(30);
+		const fields = ["comments"];
+		const tail = (await call("get_issue", { ...input, fields, comments: { last: 2 } }))
+			.structuredContent;
+		expect(tail).toEqual({
+			key: "ENG-1",
+			comments: [
+				expect.objectContaining({ body: "Update 28" }),
+				expect.objectContaining({ body: "Update 29" }),
+			],
+		});
+		expect(JSON.stringify(tail).length).toBeLessThan(JSON.stringify(full).length * 0.7);
+		const after = async (since: string) =>
+			(await call("get_issue", { ...input, fields, comments: { since } })).structuredContent;
+		expect(await after(comments[27].id)).toEqual(tail);
+		expect(await after(comments[29].id)).toEqual({ key: "ENG-1", comments: [] });
+	});
+
+	it("skips unrequested comments and refuses ambiguous or stale windows", async () => {
+		await created({ title: "First" });
+		await created({ title: "Second" });
+		const input = { workspace: "acme", key: "ENG-1" };
+		await call("add_comment", { ...input, key: "ENG-2", body: "Private to the other issue" });
+		for (const comments of [
+			{ last: 0 },
+			{ last: 101 },
+			{ last: 1.5 },
+			{ since: " " },
+			{ last: 1, since: "a" },
+			{ since: workspace.comments_[0].id },
+			{ since: "missing" },
+		]) {
+			expect((await call("get_issue", { ...input, comments })).isError).toBe(true);
+		}
+		for (const fields of [[], ["unknown"], ["title"]]) {
+			expect((await call("get_issue", { ...input, fields, comments: { last: 1 } })).isError).toBe(
+				true,
+			);
+		}
+		workspace.comments = async () => {
+			throw new Error("Unrequested comments");
+		};
+		expect((await call("get_issue", { ...input, fields: ["title"] })).structuredContent).toEqual({
+			key: "ENG-1",
+			title: "First",
+		});
+	});
+
 	it("reads an issue by key, and says when there is none", async () => {
 		await created({ title: "Readable", description: "Body" });
 

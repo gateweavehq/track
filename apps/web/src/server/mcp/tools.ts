@@ -313,6 +313,18 @@ const openProposalOutput = proposalOutput.extend({
 	by: z.string().nullable().describe("The email of the agent that proposed it."),
 	createdAt: z.string(),
 });
+const issueReadOutput = issueDetail.extend({
+	subIssues: z.array(issueSummary),
+	relations: z.array(relationOutput),
+	comments: z.array(commentOutput),
+	proposals: z.array(openProposalOutput),
+	pullRequests: z.array(pullRequestOutput),
+});
+const commentWindow = z.union([
+	z.strictObject({ last: z.number().int().min(1).max(100) }),
+	z.strictObject({ since: z.string().trim().min(1).max(128) }),
+]);
+
 const proposedOutput = z
 	.array(proposalOutput)
 	.optional()
@@ -729,33 +741,57 @@ export function createTrackServer(
 			title: "Get issue",
 			description:
 				"Reads one issue, including its description, its sub-issues, its relations to other issues, its comments, oldest first, the changes agents proposed that wait for a person, and the pull requests on GitHub that mention it.",
-			inputSchema: strictInput("get_issue", { workspace: workspaceInput, key: keyInput }),
-			outputSchema: issueDetail.extend({
-				subIssues: z.array(issueSummary),
-				relations: z.array(relationOutput),
-				comments: z.array(commentOutput),
-				proposals: z.array(openProposalOutput),
-				pullRequests: z.array(pullRequestOutput),
+			inputSchema: strictInput("get_issue", {
+				workspace: workspaceInput,
+				key: keyInput,
+				fields: z
+					.array(issueReadOutput.keyof())
+					.min(1)
+					.optional()
+					.describe("Return only these fields plus key. Defaults to all fields."),
+				comments: commentWindow
+					.optional()
+					.describe(
+						"Return the last 1-100 comments or all comments after a visible comment ID (since), oldest first. Include comments in fields if set.",
+					),
 			}),
+			outputSchema: issueReadOutput.partial().required({ key: true }),
 			annotations: { readOnlyHint: true, openWorldHint: false },
 		},
-		({ workspace: slug, key }) =>
+		({ workspace: slug, key, fields, comments: window }) =>
 			run(async () => {
+				const wants = (field: keyof typeof issueReadOutput.shape) =>
+					!fields || fields.includes(field);
+				if (window && !wants("comments")) {
+					throw new ToolError("Include comments in fields when requesting a comment window.");
+				}
 				const workspace = await open(access, slug);
 				const directory = await workspace.directory();
 				const issue = await findIssue(workspace, key);
 				const [subIssues, relations, comments, proposals, pullRequests] = await Promise.all([
-					workspace.issues({ parentId: issue.id, limit: MAX_SUB_ISSUES }),
-					relationViews(access, workspace, directory, issue.id),
-					workspace.comments(issue.id),
-					workspace.proposals(issue.id),
-					workspace.pullRequests(issue.id),
+					wants("subIssues") ? workspace.issues({ parentId: issue.id, limit: MAX_SUB_ISSUES }) : [],
+					wants("relations") ? relationViews(access, workspace, directory, issue.id) : [],
+					wants("comments") ? workspace.comments(issue.id) : [],
+					wants("proposals") ? workspace.proposals(issue.id) : [],
+					wants("pullRequests") ? workspace.pullRequests(issue.id) : [],
 				]);
-				return {
-					...(await detail(access, workspace, directory, issue)),
+				let visible = comments;
+				if (window && "last" in window) {
+					visible = comments.slice(-window.last);
+				} else if (window) {
+					const index = comments.findIndex((comment) => comment.id === window.since);
+					if (index === -1) {
+						throw new ToolError(
+							"Comment cursor not found on this issue. Retry without since to refresh.",
+						);
+					}
+					visible = comments.slice(index + 1);
+				}
+				const result = {
+					...(await detail(access, workspace, directory, issue, wants("parent"))),
 					subIssues: subIssues.map((subIssue) => summarize(access, workspace, directory, subIssue)),
 					relations,
-					comments: comments.map((comment) => commentView(directory, comment)),
+					comments: visible.map((comment) => commentView(directory, comment)),
 					proposals: proposals.map((proposal) => ({
 						...proposalView(directory, proposal),
 						by: emailOf(directory, proposal.agentId),
@@ -770,6 +806,11 @@ export function createTrackServer(
 						author: pullRequest.author,
 						url: pullRequest.url,
 					})),
+				};
+				if (!fields) return result;
+				return {
+					...Object.fromEntries(fields.map((field) => [field, result[field]])),
+					key: result.key,
 				};
 			}),
 	);
@@ -2095,8 +2136,10 @@ async function detail(
 	workspace: WorkspaceAccess,
 	directory: Directory,
 	issue: Issue,
+	includeParent = true,
 ): Promise<IssueDetail> {
-	const parent = issue.parentId === null ? null : await workspace.issue(issue.parentId);
+	const parent =
+		!includeParent || issue.parentId === null ? null : await workspace.issue(issue.parentId);
 	const parentTeam = parent ? directory.teams.find((team) => team.id === parent.teamId) : undefined;
 	return {
 		...summarize(access, workspace, directory, issue),
