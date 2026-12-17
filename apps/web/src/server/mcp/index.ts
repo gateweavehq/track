@@ -311,6 +311,7 @@ export function accessFor(
 				issues: (query: IssueQuery) => stub.issues(query),
 				issuePage: (query, version) => stub.issuePage(query, version),
 				changes: (since, limit) => stub.changes(since, limit),
+				waiting: (limit, after) => stub.waiting(membership.profile.id, limit, after),
 				issue: (id) => stub.issue(id),
 				issueByKey: (teamKey, number) => stub.issueByKey(teamKey, number),
 				comments: (issueId) => stub.comments(issueId),

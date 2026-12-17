@@ -11,7 +11,6 @@ import {
 	archivedIssuesRequest,
 	auditPageRequest,
 	CloseCode,
-	type Comment,
 	claimWorkRunInput,
 	clientMessage,
 	findWorkRunInput,
@@ -232,6 +231,7 @@ import {
 	reserveFileStorage,
 	type StorageReservation,
 } from "./storage";
+import { type WaitingPage, waitingPage } from "./waiting";
 import {
 	isSealedSecret,
 	SecretsKeyError,
@@ -740,6 +740,15 @@ export class WorkspaceDO extends DurableObject {
 		return { ...findIssuePage(this.#db, issueQuery.parse(query)), version };
 	}
 
+	waiting(memberId: string, limit = 25, after?: string): Promise<WaitingPage | null> {
+		return waitingPage(
+			this.#db,
+			shortId.parse(memberId),
+			z.number().int().min(1).max(50).parse(limit),
+			shortId.optional().parse(after),
+		);
+	}
+
 	changes(since?: number, limit = 25): Promise<ChangePage> {
 		return changePage(
 			this.#db,
@@ -780,7 +789,7 @@ export class WorkspaceDO extends DurableObject {
 		);
 	}
 
-	comments(issueId: string): Comment[] {
+	comments(issueId: string): ReturnType<typeof findComments> {
 		return findComments(this.#db, shortId.parse(issueId));
 	}
 

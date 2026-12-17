@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import {
 	type Activity,
 	type Comment,
+	type CommentRouting,
 	calendarDate,
+	commentRouting,
+	commentRoutingFields,
 	cycleState,
 	dayIn,
 	estimate,
@@ -40,6 +43,7 @@ import type {
 	OpenPanelInput,
 	PanelView,
 	SubmitPositionInput,
+	WaitingPage,
 	WebhookResult,
 } from "@gateweave/track-sync-server";
 import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
@@ -76,12 +80,13 @@ export interface WorkspaceAccess {
 	submitPosition(input: SubmitPositionInput): Promise<WebhookResult<PanelView>>;
 	getPanel(input: GetPanelInput): Promise<WebhookResult<PanelView>>;
 	issues(query: IssueQuery): Promise<Issue[]>;
+	waiting?(limit?: number, after?: string): Promise<WaitingPage | null>;
 	changes(since?: number, limit?: number): Promise<ChangePage>;
 	issuePage(query: IssueQuery, version?: number): Promise<(IssuePage & { version: number }) | null>;
 	issue(id: string): Promise<Issue | null>;
 	issueByKey(teamKey: string, number: number): Promise<Issue | null>;
 	/** A live issue's comments, oldest first. */
-	comments(issueId: string): Promise<Comment[]>;
+	comments(issueId: string): Promise<(Comment & { routing?: CommentRouting })[]>;
 	/** A live project's updates, the latest first. */
 	projectUpdates(projectId: string): Promise<ProjectUpdate[]>;
 	/** A team's or a project's live issues, archived ones too, and their status changes. */
@@ -238,6 +243,10 @@ const relationOutput = z.looseObject({
 	url: z.string(),
 });
 const commentOutput = z.looseObject({
+	...commentRoutingFields.shape,
+	rejected_ack_of: z.string().optional(),
+	body_hash: z.string().optional(),
+	warning: z.string().optional(),
 	id: z.string(),
 	author: z
 		.string()
@@ -643,6 +652,44 @@ export function createTrackServer(
 	);
 
 	server.registerTool(
+		"list_waiting",
+		{
+			title: "List requests waiting on me",
+			description:
+				"Returns open requests addressed to your member ID, earliest due first. A null cursor ends the list. Read the issue to see the full comment.",
+			inputSchema: strictInput("list_waiting", {
+				workspace: workspaceInput,
+				limit: z.number().int().min(1).max(50).optional(),
+				after: z.string().min(1).max(64).optional(),
+			}),
+			outputSchema: z.looseObject({
+				items: z.array(
+					z.looseObject({
+						key: z.string(),
+						commentId: z.string(),
+						authorId: z.string(),
+						type: commentRoutingFields.shape.type.unwrap(),
+						due_at: z.string().nullable(),
+						body_hash: z.string(),
+					}),
+				),
+				nextCursor: z.string().nullable(),
+			}),
+			annotations: { readOnlyHint: true, openWorldHint: false },
+		},
+		({ workspace: slug, limit, after }) =>
+			run(async () => {
+				const workspace = await open(access, slug);
+				const page = await workspace.waiting?.(limit, after);
+				if (!page)
+					throw new ToolError(
+						"Waiting position unavailable. Restart the query as a workspace member.",
+					);
+				return { ...page };
+			}),
+	);
+
+	server.registerTool(
 		"list_changes",
 		{
 			title: "List issue changes",
@@ -677,6 +724,13 @@ export function createTrackServer(
 						edited: z.boolean().optional(),
 						header: z.string().nullable().optional(),
 						bodyHash: z.string().optional(),
+						routing: z
+							.looseObject({
+								...commentRoutingFields.shape,
+								rejected_ack_of: z.string().optional(),
+							})
+							.optional(),
+						headerConflict: z.boolean().optional(),
 						proposalId: z.string().optional(),
 					}),
 				),
@@ -1336,6 +1390,7 @@ export function createTrackServer(
 			title: "Add comment",
 			description: "Comments on an issue as you. Everyone in the workspace sees it at once.",
 			inputSchema: strictInput("add_comment", {
+				...commentRoutingFields.shape,
 				workspace: workspaceInput,
 				key: keyInput,
 				body: z.string().trim().min(1).max(100_000).describe(MENTION_HELP),
@@ -1354,7 +1409,17 @@ export function createTrackServer(
 			run(async () => {
 				const workspace = await open(access, input.workspace);
 				const issue = await findIssue(workspace, input.key);
-				const retryKey = input.idempotencyKey;
+				const {
+					workspace: _workspace,
+					key: _key,
+					body: _body,
+					idempotencyKey: retryKey,
+					...fields
+				} = input;
+				const parsed = commentRouting.safeParse(fields);
+				if (!parsed.success)
+					throw new ToolError(parsed.error.issues[0]?.message ?? "Invalid comment routing");
+				const routing = Object.keys(fields).length ? parsed.data : undefined;
 				const id =
 					retryKey === undefined
 						? uuidv7()
@@ -1365,10 +1430,15 @@ export function createTrackServer(
 						id,
 						issueId: issue.id,
 						body: input.body,
+						...(routing && { routing }),
 						idempotencyFingerprint:
 							retryKey === undefined
 								? undefined
-								: await commentDigest(["track:add_comment:body:v1", input.body]),
+								: await commentDigest(
+										routing
+											? ["track:add_comment:body:v2", input.body, JSON.stringify(routing)]
+											: ["track:add_comment:body:v1", input.body],
+									),
 					},
 				});
 				const comment = (await workspace.comments(issue.id)).find((comment) => comment.id === id);
@@ -2259,8 +2329,21 @@ function proposalView(directory: Directory, { change }: Proposal): ProposalOutpu
 	}
 }
 
-function commentView(directory: Directory, comment: Comment): CommentOutput {
+function commentView(
+	directory: Directory,
+	comment: Comment & { routing?: CommentRouting },
+): CommentOutput {
+	const routing = comment.routing;
 	return {
+		...(routing && {
+			...routing,
+			body_hash: createHash("sha256").update(comment.body).digest("hex"),
+			...(routing.due_at &&
+				Date.parse(routing.due_at) < Date.now() && { warning: "Due date is in the past." }),
+			...(routing.rejected_ack_of && {
+				warning: "Only a listed recipient can answer. The request remains open.",
+			}),
+		}),
 		id: comment.id,
 		author: actorOf(directory, comment.authorId),
 		body: comment.body,

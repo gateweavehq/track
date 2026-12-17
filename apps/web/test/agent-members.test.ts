@@ -675,6 +675,70 @@ describe("agent members, in the Workers runtime", () => {
 		expect(JSON.stringify(edits)).not.toContain(runId);
 	});
 
+	it("routes typed requests only to the caller's inbox and closes them across issues", async () => {
+		const client = "203.0.113.37";
+		const owner = await signUp(client, "Waiting Owner", "waiting-owner@example.com");
+		const id = await workspace(client, owner, "Waiting", "waiting");
+		const sender = await createAgent(client, owner, id, "Sender");
+		const reader = await createAgent(client, owner, id, "Reader");
+		const writer = await connect(sender.key);
+		const receiver = await connect(reader.key);
+		const call = async (c: typeof writer, name: string, args: Record<string, unknown> = {}) =>
+			c.callTool({ name, arguments: { workspace: "waiting", ...args } });
+		try {
+			for (const title of ["Question", "Answer"])
+				expect((await call(writer, "create_issue", { team: "ENG", title })).isError).not.toBe(true);
+			const args = {
+				key: "ENG-1",
+				body: "Who owns this?",
+				type: "question",
+				waiting_on: [reader.agent.id],
+				due_at: "2020-01-01T00:00:00Z",
+				idempotencyKey: "test-routing",
+			};
+			const first = await call(writer, "add_comment", args);
+			expect(first.structuredContent).toMatchObject({
+				requires_reply: true,
+				warning: expect.any(String),
+				body_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
+			});
+			expect((await call(writer, "add_comment", args)).structuredContent).toEqual(
+				first.structuredContent,
+			);
+			expect((await call(writer, "add_comment", { ...args, requires_reply: false })).isError).toBe(
+				true,
+			);
+			const requestId = (first.structuredContent as { id: string }).id;
+			expect((await call(writer, "list_waiting")).structuredContent).toEqual({
+				items: [],
+				nextCursor: null,
+			});
+			expect((await call(receiver, "list_waiting")).structuredContent).toMatchObject({
+				items: [{ commentId: requestId, key: "ENG-1" }],
+			});
+			expect((await call(writer, "list_waiting", { memberId: reader.agent.id })).isError).toBe(
+				true,
+			);
+			expect(
+				(
+					await call(receiver, "add_comment", {
+						key: "ENG-2",
+						type: "ack",
+						ack_of: requestId,
+						body: "I do.",
+					})
+				).isError,
+			).not.toBe(true);
+			expect((await call(receiver, "list_waiting")).structuredContent).toEqual({
+				items: [],
+				nextCursor: null,
+			});
+		} finally {
+			await writer.close();
+			await receiver.close();
+		}
+	});
+
 	it("binds GET /changes to a live agent key and matches the MCP cursor", async () => {
 		const client = "203.0.113.31";
 		const owner = await signUp(client, "Feed Owner", "feed@example.com");

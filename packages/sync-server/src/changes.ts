@@ -1,7 +1,7 @@
-import { mentionedIds } from "@gateweave/track-protocol";
+import { type CommentRouting, mentionedIds } from "@gateweave/track-protocol";
 import { and, asc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { commentBodyHash } from "./comment-hash";
-import { comments, issues, oplog, proposals, teams } from "./db/schema";
+import { comments, issues, members, oplog, proposals, teams } from "./db/schema";
 import { currentVersion, oplogFloor } from "./log";
 import type { Db } from "./state";
 
@@ -24,6 +24,8 @@ type Change = Revision &
 				edited: boolean;
 				header: string | null;
 				bodyHash: string;
+				routing?: CommentRouting;
+				headerConflict?: boolean;
 				mentions: string[];
 		  }
 	);
@@ -76,6 +78,7 @@ export async function changePage(
 				id: comments.id,
 				issueId: comments.issueId,
 				body: comments.body,
+				routing: comments.routing,
 				createdAt: comments.createdAt,
 				updatedAt: comments.updatedAt,
 				deletedAt: comments.deletedAt,
@@ -117,6 +120,19 @@ export async function changePage(
 			.all()
 			.map((row) => [row.id, row]),
 	);
+	const names = new Map<string, string>();
+	const recipientIds = [
+		...new Set(Array.from(commentRows.values()).flatMap((c) => c.routing?.waiting_on ?? [])),
+	];
+	for (let i = 0; i < recipientIds.length; i += 100) {
+		for (const m of db
+			.select({ id: members.userId, name: members.name })
+			.from(members)
+			.where(inArray(members.userId, recipientIds.slice(i, i + 100)))
+			.all()) {
+			names.set(m.id, m.name);
+		}
+	}
 	const changes: Promise<Change>[] = [];
 	for (const row of rows) {
 		const comment = row.entity === "comment" ? commentRows.get(row.id) : undefined;
@@ -146,6 +162,8 @@ export async function changePage(
 			const header = /^\[(?:For |[^\]]+ (?:->|\u2192) )[^\]]+\]/i.test(first)
 				? first.slice(0, 240)
 				: null;
+			const routing = comment.routing;
+			const conflict = routing && header ? headerConflict(first, routing, names) : false;
 			changes.push(
 				commentBodyHash(comment.body).then(
 					(bodyHash): Change => ({
@@ -155,6 +173,7 @@ export async function changePage(
 						edited: comment.updatedAt > comment.createdAt,
 						header,
 						bodyHash,
+						...(routing && { routing, headerConflict: conflict }),
 						mentions: mentionedIds(comment.body),
 					}),
 				),
@@ -181,4 +200,30 @@ export async function changePage(
 		}
 	}
 	return { cursor, hasMore, reset: false, changes: await Promise.all(changes) };
+}
+
+/** A header is a compatibility hint only. It never grants authority or determines routing. */
+function headerConflict(
+	line: string,
+	routing: CommentRouting,
+	names: Map<string, string>,
+): boolean {
+	const parsed = /^\[(?:For ([^\]]+)|[^\]]+ (?:->|\u2192) ([^\]]+))\]\s*(.*)$/i.exec(line);
+	if (!parsed) return false;
+	const recipients = (parsed[1] ?? parsed[2] ?? "").split("/").map((s) => s.trim().toLowerCase());
+	const text = parsed[3] ?? "";
+	const kind = /(?:^|\u00b7)\s*(question|decision|ack|status|design|review-request)\b/i
+		.exec(text)?.[1]
+		?.toLowerCase();
+	const reply = /\breply:\s*(yes|no|by)\b/i.exec(text)?.[1]?.toLowerCase();
+	return (
+		(kind !== undefined && kind !== routing.type) ||
+		(reply !== undefined && (reply !== "no") !== routing.requires_reply) ||
+		recipients.length !== routing.waiting_on.length ||
+		routing.waiting_on.some(
+			(id) =>
+				!recipients.includes(id.toLowerCase()) &&
+				!recipients.includes(names.get(id)?.toLowerCase() ?? ""),
+		)
+	);
 }

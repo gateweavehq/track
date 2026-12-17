@@ -1,128 +1,180 @@
+import { commentRouting, type MutationInput } from "@gateweave/track-protocol";
 import { describe, expect, it } from "vitest";
-import { waitingFor, waitingSummaries } from "../src/waiting";
+import type { MemberProfile } from "../src";
+import { freshWorkspace } from "./client";
 
-const question = {
-	id: "q",
-	issueId: "one",
-	waitingOn: ["a", "b"],
-	requiresReply: true,
-	body: "Who owns this?",
+const owner: MemberProfile = {
+	id: "owner",
+	role: "owner",
+	name: "Owner",
+	email: "owner@example.com",
+	image: null,
 };
-const receipt = { id: "receipt", issueId: "one", waitingOn: [], requiresReply: false };
-const answer = { ...receipt, id: "answer", ackOf: question.id };
-
+const alice: MemberProfile = {
+	...owner,
+	id: "alice",
+	name: "Alice",
+	email: "alice@example.com",
+	role: "member",
+};
+const bob: MemberProfile = {
+	...owner,
+	id: "bob",
+	name: "Bob",
+	email: "bob@example.com",
+	role: "member",
+};
+async function setup() {
+	const w = freshWorkspace();
+	for (const user of [owner, alice, bob]) await w.syncMember(user);
+	let i = 0;
+	const send = async (user: MemberProfile, m: MutationInput) => {
+		const result = await w.mutate(user, "client-" + user.id, "m-" + ++i, m);
+		if (!result.ok) throw Error(result.message);
+	};
+	await send(owner, { name: "team.create", args: { id: "team", key: "ENG", name: "Engineering" } });
+	for (const id of ["one", "two"])
+		await send(owner, {
+			name: "issue.create",
+			args: { id, teamId: "team", title: id, sortOrder: "a0" },
+		});
+	return { w, send };
+}
+type Routing = NonNullable<Extract<MutationInput, { name: "comment.create" }>["args"]["routing"]>;
+const request: Routing = { type: "question", waiting_on: [alice.id, bob.id] };
+const add = (
+	id: string,
+	routing: Routing,
+	issueId = "one",
+	body = "Who owns this?",
+): MutationInput => ({ name: "comment.create", args: { id, issueId, body, routing } });
 describe("waiting for an answer", () => {
-	it("keeps a delivered question open until one answer closes it for every recipient", () => {
-		for (const recipient of question.waitingOn) {
-			expect(waitingFor([question, receipt], recipient)).toEqual([question]);
-			expect(waitingFor([question, receipt, answer], recipient)).toEqual([]);
-		}
-		expect(waitingFor([question], "c")).toEqual([]);
-		expect(waitingFor([{ ...question, requiresReply: false }], "a")).toEqual([]);
+	it("validates request recipients and normalizes dates and defaults", () => {
+		expect(commentRouting.safeParse({ type: "review-request" }).success).toBe(false);
+		expect(commentRouting.safeParse({ type: "question", waiting_on: [] }).success).toBe(false);
+		expect(commentRouting.safeParse({ requires_reply: true }).success).toBe(false);
+		expect(commentRouting.safeParse({ due_at: "yesterday" }).success).toBe(false);
+		expect(commentRouting.safeParse({ body_hash: "forged" }).success).toBe(false);
+		expect(
+			commentRouting.parse({ waiting_on: ["b", "a", "b"], due_at: "2026-12-17T15:00:00+02:00" }),
+		).toEqual({
+			type: "status",
+			waiting_on: ["a", "b"],
+			requires_reply: true,
+			due_at: "2026-12-17T13:00:00.000Z",
+		});
 	});
 
-	it("keeps an edited question closed even when the answer appears first", () => {
-		const edited = { ...question, body: "Updated question", waitingOn: ["c"] };
-		expect(waitingFor([answer, edited], "c")).toEqual([]);
-	});
-
-	it("shows only the last replacement even if the recipients change", () => {
-		const second = { ...question, id: "q2", supersedes: question.id };
-		const third = { ...question, id: "q3", supersedes: second.id, waitingOn: ["c"] };
-		const rows = [third, question, second, answer];
-		expect(waitingFor(rows, "a")).toEqual([]);
-		expect(waitingFor(rows, "c")).toEqual([third]);
-		expect(waitingFor([...rows, { ...answer, id: "a3", ackOf: third.id }], "c")).toEqual([]);
-	});
-
-	it("ignores references from other issues and self-references", () => {
-		const other = { ...answer, issueId: "two" };
-		const self = { ...question, supersedes: question.id };
-		expect(waitingFor([self, other], "a")).toEqual([self]);
-	});
-});
-
-describe("waiting summaries", () => {
-	it("matches the feed digest of the current UTF-8 body without forwarding raw text", async () => {
-		const edited = {
-			...question,
-			body: "G\u00fcncel \ud83d\udc3e\n\u0130kinci sat\u0131r",
-			bodyHash: "untrusted",
-		};
-		const page = await waitingSummaries([edited], "a", 1);
-		expect(page).toEqual({
-			items: [
+	it("closes every recipient across issues, even after edits and answer deletion", async () => {
+		const { w, send } = await setup();
+		await send(owner, add("q", request));
+		await send(alice, add("delivery", { type: "ack" }));
+		for (const user of [alice, bob])
+			expect((await w.waiting(user.id))?.items).toEqual([
 				{
-					issueId: "one",
 					commentId: "q",
-					bodyHash: "e7bbed0d35e37806c813a05bcb195de08f93b338e5211575f8648cb64ff7651b",
+					authorId: owner.id,
+					key: "ENG-1",
+					type: "question",
+					due_at: null,
+					body_hash: "58cece1b9781cdedf25b79aa190745b19cc03aae5c1f9609d68bf0e74a358c25",
 				},
-			],
-			hasMore: false,
+			]);
+		expect((await w.waiting(owner.id))?.items).toEqual([]);
+		const before = await w.changes();
+		await send(alice, add("answer", { type: "ack", ack_of: "q" }, "two"));
+		await send(owner, {
+			name: "comment.update",
+			args: { id: "q", body: "G\u00fcncel \ud83d\udc3e\n\u0130kinci sat\u0131r" },
 		});
-		expect((await waitingSummaries([question], "a", 1)).items[0]?.bodyHash).toBe(
-			"58cece1b9781cdedf25b79aa190745b19cc03aae5c1f9609d68bf0e74a358c25",
+		const page = await w.changes(before.cursor);
+		expect(page.changes).toContainEqual(
+			expect.objectContaining({ key: "ENG-2", routing: expect.objectContaining({ ack_of: "q" }) }),
 		);
-	});
-
-	it("resolves the whole thread before limiting the page and reports remaining questions", async () => {
-		const next = { ...question, id: "next" };
-		const later = { ...question, id: "later" };
-		const closed = { ...answer, body: "Answered" };
-		const page = await waitingSummaries([question, next, later, closed], "b", 1);
-		expect(page.items.map((row) => row.commentId)).toEqual(["next"]);
-		expect(page.hasMore).toBe(true);
-		expect(await waitingSummaries([question, closed], "a", 1)).toEqual({
-			items: [],
-			hasMore: false,
-		});
-	});
-
-	it("leaves closed, unrelated and out-of-window bodies unread", async () => {
-		const hidden = {
-			...question,
-			get body(): string {
-				throw new Error("Unneeded body");
-			},
-		};
-		const other = {
-			...question,
-			id: "other",
-			waitingOn: ["c"],
-			get body(): string {
-				throw new Error("Other recipient");
-			},
-		};
-		const later = {
-			...question,
-			id: "later",
-			get body(): string {
-				throw new Error("Outside window");
-			},
-		};
-		const page = await waitingSummaries(
-			[hidden, other, { ...question, id: "open" }, later, { ...answer, body: "ok" }],
-			"a",
-			1,
+		expect(page.changes).toContainEqual(
+			expect.objectContaining({
+				commentId: "q",
+				edited: true,
+				bodyHash: "e7bbed0d35e37806c813a05bcb195de08f93b338e5211575f8648cb64ff7651b",
+			}),
 		);
-		expect(page.items.map((item) => item.commentId)).toEqual(["open"]);
+		await send(alice, { name: "comment.delete", args: { id: "answer" } });
+		for (const user of [alice, bob]) expect((await w.waiting(user.id))?.items).toEqual([]);
 	});
 
-	it("resumes after the last open comment and rejects stale or unrelated positions", async () => {
-		const rows = [question, { ...question, id: "middle" }, { ...question, id: "last" }];
-		const first = await waitingSummaries(rows, "a", 2);
-		expect(first.items.map((row) => row.commentId)).toEqual(["q", "middle"]);
-		const next = await waitingSummaries(rows, "a", 2, first.items.at(-1)?.commentId);
-		expect(next.items.map((row) => row.commentId)).toEqual(["last"]);
-		expect(next.hasMore).toBe(false);
-		const answered = [...rows, { ...answer, body: "ok", ackOf: "middle" }];
-		await expect(waitingSummaries(answered, "a", 2, "middle")).rejects.toThrow("Restart");
-		await expect(waitingSummaries(rows, "c", 2, "middle")).rejects.toThrow("Restart");
-		await expect(waitingSummaries(rows, "a", 2, "unknown")).rejects.toThrow("Restart");
+	it("filters before slicing and keeps only the last replacement with due dates first", async () => {
+		const { w, send } = await setup();
+		await send(owner, add("a", request));
+		await send(owner, add("b", { ...request, supersedes: "a" }));
+		await send(owner, add("c", { ...request, waiting_on: [alice.id], supersedes: "b" }));
+		await send(owner, add("late", { ...request, due_at: "2027-01-03T00:00:00Z" }));
+		await send(owner, add("early", { ...request, due_at: "2027-01-02T00:00:00Z" }));
+		await send(owner, add("silent", { ...request, requires_reply: false }));
+		expect((await w.waiting(bob.id))?.items.map((r) => r.commentId)).toEqual(["early", "late"]);
+		const page = await w.waiting(alice.id, 2);
+		expect(page?.items.map((r) => r.commentId)).toEqual(["early", "late"]);
+		expect(page?.nextCursor).toBe("late");
+		expect((await w.waiting(alice.id, 2, "late"))?.items.map((r) => r.commentId)).toEqual(["c"]);
+		expect(await w.waiting(bob.id, 1, "c")).toBeNull();
+		const beforeDelete = await w.changes();
+		await send(owner, { name: "comment.delete", args: { id: "late" } });
+		expect((await w.changes(beforeDelete.cursor)).changes).toContainEqual(
+			expect.objectContaining({ kind: "refresh", commentId: "late" }),
+		);
+		expect(await w.waiting(alice.id, 1, "late")).toBeNull();
+		await send(owner, { name: "comment.delete", args: { id: "c" } });
+		expect((await w.waiting(alice.id))?.items.map((r) => r.commentId)).toEqual(["early"]);
 	});
 
-	it("rejects invalid limits instead of silently hiding requests", async () => {
-		for (const limit of [0, -1, 1.5, NaN, Infinity])
-			await expect(waitingSummaries([question], "a", limit)).rejects.toThrow(RangeError);
+	it("flags unauthorized answers and rejects invalid links and replacements", async () => {
+		const { w, send } = await setup();
+		await expect(send(owner, add("invalid", { waiting_on: ["missing"] }))).rejects.toThrow(
+			"recipient",
+		);
+		await expect(send(owner, add("other", { ack_of: "foreign" }))).rejects.toThrow("open request");
+		await send(owner, add("q", request));
+		const start = await w.changes();
+		await send(owner, add("own", { ack_of: "q" }));
+		const attempted = (await w.changes(start.cursor)).changes.find(
+			(r) => r.kind === "comment" && r.commentId === "own",
+		);
+		expect(attempted).toMatchObject({ routing: { rejected_ack_of: "q" } });
+		expect(attempted).not.toHaveProperty("routing.ack_of");
+		expect((await w.waiting(alice.id))?.items.map((r) => r.commentId)).toEqual(["q"]);
+		await expect(send(alice, add("replace", { supersedes: "q" }))).rejects.toThrow("author");
+		await send(bob, add("ok", { ack_of: "q" }));
+		await expect(send(alice, add("again", { ack_of: "q" }))).rejects.toThrow("open request");
+		expect(await w.waiting("absent")).toBeNull();
+	});
+
+	it("gives explicit fields precedence over a contradictory header", async () => {
+		const { w, send } = await setup();
+		const start = await w.changes();
+		await send(
+			owner,
+			add(
+				"conflict",
+				{ type: "question", waiting_on: ["bob"] },
+				"one",
+				"[Owner -> Alice] status reply: no",
+			),
+		);
+		await send(
+			owner,
+			add(
+				"match",
+				{ type: "question", waiting_on: ["alice"] },
+				"one",
+				"[Owner -> Alice] question reply: yes",
+			),
+		);
+		const page = await w.changes(start.cursor);
+		expect(page.changes).toContainEqual(
+			expect.objectContaining({ commentId: "conflict", headerConflict: true }),
+		);
+		expect(page.changes).toContainEqual(
+			expect.objectContaining({ commentId: "match", headerConflict: false }),
+		);
+		expect((await w.waiting(alice.id))?.items.map((r) => r.commentId)).toEqual(["match"]);
 	});
 });

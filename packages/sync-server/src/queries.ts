@@ -1,6 +1,7 @@
 import {
 	type Activity,
 	type Comment,
+	type CommentRouting,
 	type Cycle,
 	compareStatuses,
 	type Issue,
@@ -345,7 +346,7 @@ export function findInsightSource(
 }
 
 /** A live issue's comments, oldest first. Empty for a deleted or unknown issue. */
-export function findComments(db: Db, issueId: string): Comment[] {
+export function findComments(db: Db, issueId: string): (Comment & { routing?: CommentRouting })[] {
 	if (!findIssueById(db, issueId)) return [];
 	return db
 		.select()
@@ -353,7 +354,7 @@ export function findComments(db: Db, issueId: string): Comment[] {
 		.where(and(eq(schema.comments.issueId, issueId), isNull(schema.comments.deletedAt)))
 		.orderBy(asc(schema.comments.createdAt), asc(schema.comments.id))
 		.all()
-		.map(toComment);
+		.map((row) => ({ ...toComment(row), ...(row.routing && { routing: row.routing }) }));
 }
 
 /** A live project's updates, the latest first. */

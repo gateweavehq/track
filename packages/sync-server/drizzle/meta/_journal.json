@@ -393,6 +393,13 @@
       "when": 1797103682319,
       "tag": "0055_approval_receipt_reservations",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1797506733948,
+      "tag": "0056_lying_scorpion",
+      "breakpoints": true
     }
   ]
 }

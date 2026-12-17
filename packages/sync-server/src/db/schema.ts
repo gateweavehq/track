@@ -9,6 +9,7 @@ import {
 	type AuditAction,
 	type AuditDetail,
 	type AuditTargetType,
+	type CommentRouting,
 	type CycleSettings,
 	ENTITY_NAMES,
 	type InboxEvent,
@@ -232,6 +233,8 @@ export const comments = sqliteTable(
 			.references(() => issues.id),
 		authorId: text("author_id").notNull(),
 		body: text("body").notNull(),
+		/** Immutable delivery metadata. Old comments and ordinary chat have none. */
+		routing: text("routing", { mode: "json" }).$type<CommentRouting>(),
 		// The body hash at creation. Subsequent edits do not change it.
 		idempotencyFingerprint: text("idempotency_fingerprint"),
 		createdAt: integer("created_at").notNull(),

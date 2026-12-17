@@ -348,6 +348,7 @@ export function fileReply(
 		issueId: issue.id,
 		authorId: EMAIL_ACTOR.id,
 		body: reply.body,
+		routing: null,
 		idempotencyFingerprint: null,
 		createdAt: now,
 		updatedAt: now,

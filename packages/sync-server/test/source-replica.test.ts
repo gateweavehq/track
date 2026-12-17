@@ -146,6 +146,7 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 		db.run(sql`drop table feedback_receipts`);
 		db.run(sql`drop table feedback_grants`);
 		db.run(sql`drop table outbound_excluded_issues`);
+		db.run(sql`alter table comments drop column routing`);
 		db.run(sql`alter table comments drop column idempotency_fingerprint`);
 		db.run(sql`drop table flows_transitions`);
 		db.run(sql`drop table flows_release_links`);
@@ -265,6 +266,7 @@ it("WEB-86: attempts claimed before numbering get their number, and other runs k
 		db.run(sql`drop table feedback_receipts`);
 		db.run(sql`drop table feedback_grants`);
 		db.run(sql`drop table outbound_excluded_issues`);
+		db.run(sql`alter table comments drop column routing`);
 		db.run(sql`alter table comments drop column idempotency_fingerprint`);
 		db.run(sql`drop table flows_transitions`);
 		db.run(sql`drop table flows_release_links`);
@@ -357,6 +359,7 @@ it("WEB-84: attempts claimed before 0039 get their registration's repository, ot
 		db.run(sql`drop table feedback_receipts`);
 		db.run(sql`drop table feedback_grants`);
 		db.run(sql`drop table outbound_excluded_issues`);
+		db.run(sql`alter table comments drop column routing`);
 		db.run(sql`alter table comments drop column idempotency_fingerprint`);
 		db.run(sql`drop table flows_transitions`);
 		db.run(sql`drop table flows_release_links`);

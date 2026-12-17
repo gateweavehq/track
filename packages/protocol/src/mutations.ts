@@ -54,6 +54,37 @@ export const calendarDate = z
 /** Points. Teams pick their own scale; 0 is a valid size, for work too small to count. */
 export const estimate = z.number().int().min(0).max(1000);
 export const MAX_COMMENT_BODY_LENGTH = 100_000;
+export const commentRoutingFields = z.strictObject({
+	type: z.enum(["question", "decision", "ack", "status", "design", "review-request"]).optional(),
+	waiting_on: z.array(id).max(100).optional(),
+	requires_reply: z.boolean().optional(),
+	due_at: z.iso.datetime({ offset: true }).optional(),
+	supersedes: id.optional(),
+	ack_of: id.optional(),
+});
+
+export const commentRouting = commentRoutingFields
+	.transform((input) => {
+		const waiting_on = [...new Set(input.waiting_on ?? [])].sort();
+		return {
+			type: input.type ?? ("status" as const),
+			waiting_on,
+			requires_reply: input.requires_reply ?? waiting_on.length > 0,
+			...(input.due_at && { due_at: new Date(input.due_at).toISOString() }),
+			...(input.supersedes && { supersedes: input.supersedes }),
+			...(input.ack_of && { ack_of: input.ack_of }),
+		};
+	})
+	.refine(
+		(value) =>
+			value.waiting_on.length > 0 ||
+			(!value.requires_reply && value.type !== "question" && value.type !== "review-request"),
+		"A request must name at least one recipient.",
+	)
+	.refine((value) => !value.ack_of || !value.supersedes, "Use only one of ack_of and supersedes.");
+/** Only the server can mark an attempted answer as unauthorized. */
+export type CommentRouting = z.infer<typeof commentRouting> & { rejected_ack_of?: string };
+
 const commentBody = userText.trim().min(1).max(MAX_COMMENT_BODY_LENGTH);
 /**
  * When an issue, comment or project update was first written, in the tracker it is imported
@@ -445,6 +476,7 @@ export const mutationSchema = z.discriminatedUnion("name", [
 			id,
 			issueId: id,
 			body: commentBody,
+			routing: commentRouting.optional(),
 			createdAt: importedCreatedAt,
 			idempotencyFingerprint: z
 				.string()

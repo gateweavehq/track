@@ -135,6 +135,7 @@ export const toCycle = (cycle: schema.CycleRow): Cycle => cycle;
 export const toComment = ({
 	deletedAt: _,
 	idempotencyFingerprint: _fingerprint,
+	routing: _routing,
 	...comment
 }: schema.CommentRow): Comment => comment;
 

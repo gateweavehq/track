@@ -474,6 +474,7 @@ describe("Track MCP tools", () => {
 			"link_issues",
 			"list_changes",
 			"list_project_updates",
+			"list_waiting",
 			"list_workspaces",
 			"open_panel",
 			"post_project_update",

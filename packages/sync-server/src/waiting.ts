@@ -1,66 +1,97 @@
+import type { CommentRouting } from "@gateweave/track-protocol";
+import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { commentBodyHash } from "./comment-hash";
+import { comments, issues, teams } from "./db/schema";
+import { activeMember, type Db } from "./state";
 
-/** Resolution fields on a validated comment. Transport receipts have no answer reference. */
-interface WaitingComment {
-	id: string;
-	issueId: string;
-	requiresReply: boolean;
-	waitingOn: readonly string[];
-	ackOf?: string | null;
-	supersedes?: string | null;
+// A deleted answer or replacement still resolves its target. The workspace owns
+// the whole table, so references can cross issues but never workspace boundaries.
+const unresolved = sql`${comments.id} NOT IN (
+ SELECT json_extract(routing, '$.ack_of') FROM comments WHERE json_extract(routing, '$.ack_of') IS NOT NULL
+ UNION ALL
+ SELECT json_extract(routing, '$.supersedes') FROM comments WHERE json_extract(routing, '$.supersedes') IS NOT NULL
+)`;
+
+export function isOpenRequest(db: Db, id: string) {
+	return !!db
+		.select({ id: comments.id })
+		.from(comments)
+		.where(and(eq(comments.id, id), unresolved))
+		.get();
 }
 
-/**
- * Resolve references before filtering by recipient. An answer closes a question for
- * everyone, even when the answer itself has no recipients. Edits keep the comment ID.
- * Input order need not match creation order and determines the order of the result.
- */
-export function waitingFor<T extends WaitingComment>(
-	comments: readonly T[],
-	recipient: string,
-): T[] {
-	const closed = new Map<string, Set<string>>();
-	for (const comment of comments) {
-		for (const target of [comment.ackOf, comment.supersedes]) {
-			if (!target || target === comment.id) continue;
-			let ids = closed.get(comment.issueId);
-			if (!ids) {
-				ids = new Set();
-				closed.set(comment.issueId, ids);
-			}
-			ids.add(target);
-		}
-	}
-	return comments.filter(
-		(comment) =>
-			comment.requiresReply &&
-			comment.waitingOn.includes(recipient) &&
-			!closed.get(comment.issueId)?.has(comment.id),
-	);
+export interface WaitingPage {
+	items: Array<{
+		key: string;
+		commentId: string;
+		authorId: string;
+		type: CommentRouting["type"];
+		due_at: string | null;
+		body_hash: string;
+	}>;
+	nextCursor: string | null;
 }
 
-/**
- * Start from validated rows for the full thread, including answers and replacements.
- * Slice after resolution so an answer outside the requested window still closes its question.
- * Hash only returned bodies. Never forward the original rows or a client-supplied digest.
- */
-export async function waitingSummaries(
-	comments: readonly (WaitingComment & { body: string })[],
+/** Membership is checked at the gateway. Resolve the whole workspace before limiting.
+ * Only materialize the bodies on this page and never include them in the result. */
+export async function waitingPage(
+	db: Db,
 	recipient: string,
 	limit: number,
 	after?: string,
-) {
-	if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("Invalid waiting limit");
-	const open = waitingFor(comments, recipient);
-	// A resolved or invisible cursor must restart the read rather than skip pending work.
-	const offset = after === undefined ? 0 : open.findIndex((comment) => comment.id === after) + 1;
-	if (after !== undefined && offset === 0) throw new RangeError("Restart the waiting query");
+): Promise<WaitingPage | null> {
+	if (!activeMember(db, recipient)) return null;
+	const due = sql<string>`coalesce(json_extract(${comments.routing}, '$.due_at'), 'Z')`;
+	const visible = and(
+		isNotNull(comments.routing),
+		isNull(comments.deletedAt),
+		isNull(issues.deletedAt),
+		sql`json_extract(${comments.routing}, '$.requires_reply') = 1`,
+		sql`exists (select 1 from json_each(${comments.routing}, '$.waiting_on') as recipient where recipient.value = ${recipient})`,
+		unresolved,
+	);
+	const position =
+		after === undefined
+			? undefined
+			: db
+					.select({ due, at: comments.createdAt })
+					.from(comments)
+					.innerJoin(issues, eq(issues.id, comments.issueId))
+					.where(and(visible, eq(comments.id, after)))
+					.get();
+	if (after !== undefined && !position) return null;
+	const rows = db
+		.select({
+			id: comments.id,
+			authorId: comments.authorId,
+			body: comments.body,
+			routing: comments.routing,
+			team: teams.key,
+			number: issues.number,
+		})
+		.from(comments)
+		.innerJoin(issues, eq(issues.id, comments.issueId))
+		.innerJoin(teams, eq(teams.id, issues.teamId))
+		.where(
+			and(
+				visible,
+				position
+					? sql`(${due},${comments.createdAt},${comments.id}) > (${position.due},${position.at},${after})`
+					: undefined,
+			),
+		)
+		.orderBy(asc(due), asc(comments.createdAt), asc(comments.id))
+		.limit(limit + 1)
+		.all();
 	const items = await Promise.all(
-		open.slice(offset, offset + limit).map(async (comment) => ({
-			issueId: comment.issueId,
-			commentId: comment.id,
-			bodyHash: await commentBodyHash(comment.body),
+		rows.slice(0, limit).map(async (row) => ({
+			key: `${row.team}-${row.number}`,
+			commentId: row.id,
+			authorId: row.authorId,
+			type: row.routing?.type ?? ("status" as const),
+			due_at: row.routing?.due_at ?? null,
+			body_hash: await commentBodyHash(row.body),
 		})),
 	);
-	return { items, hasMore: open.length > offset + items.length };
+	return { items, nextCursor: rows.length > limit ? (items.at(-1)?.commentId ?? null) : null };
 }

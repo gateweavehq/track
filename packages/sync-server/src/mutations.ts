@@ -93,6 +93,7 @@ import {
 	updateStatus,
 } from "./statuses";
 import { createTemplate, deleteTemplate, dropTemplateLabel, updateTemplate } from "./templates";
+import { isOpenRequest } from "./waiting";
 import { type ChangeEvent, queueDeliveries, queuesIssueUpdate } from "./webhooks";
 
 export interface Actor {
@@ -1517,6 +1518,13 @@ function updateCycle(db: Db, changes: ChangeSet, args: MutationArgs<"cycle.updat
 	if (row) changes.put("cycle", toCycle(row));
 }
 
+/** Compare the submitted intent on retries, even when the answer was not authorized. */
+function submittedRouting(routing: schema.CommentRow["routing"]) {
+	if (!routing?.rejected_ack_of) return routing;
+	const { rejected_ack_of, ...rest } = routing;
+	return { ...rest, ack_of: rejected_ack_of };
+}
+
 function createComment(
 	db: Db,
 	changes: ChangeSet,
@@ -1534,6 +1542,7 @@ function createComment(
 			existing.authorId === actor.member.userId &&
 			existing.issueId === args.issueId &&
 			existing.idempotencyFingerprint === args.idempotencyFingerprint &&
+			JSON.stringify(submittedRouting(existing.routing)) === JSON.stringify(args.routing ?? null) &&
 			existing.body === args.body
 		)
 			return;
@@ -1543,8 +1552,30 @@ function createComment(
 		);
 	}
 
+	let routing: schema.CommentRow["routing"] = args.routing ?? null;
+	if (routing) {
+		for (const id of routing.waiting_on) {
+			if (!activeMember(db, id)) throw new MutationRejected("invalid", "Unknown waiting recipient");
+		}
+		const targetId = routing.ack_of ?? routing.supersedes;
+		if (targetId) {
+			const target = findLiveComment(db, targetId);
+			if (!target?.routing?.requires_reply || !isOpenRequest(db, targetId)) {
+				throw new MutationRejected("invalid", "An open request in this workspace is required");
+			}
+			if (routing.ack_of && !target.routing.waiting_on.includes(actor.member.userId)) {
+				// Keep the comment, but never emit a valid answer reference for this attempt.
+				const { ack_of, ...rest } = routing;
+				routing = { ...rest, rejected_ack_of: ack_of };
+			}
+			if (routing.supersedes && target.authorId !== actor.member.userId) {
+				throw new MutationRejected("forbidden", "Only the author can replace a request");
+			}
+		}
+	}
 	const row: schema.CommentRow = {
 		...args,
+		routing,
 		idempotencyFingerprint: args.idempotencyFingerprint ?? null,
 		authorId: actor.member.userId,
 		createdAt: importedTime(actor, changes, args.createdAt),
