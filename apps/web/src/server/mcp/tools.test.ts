@@ -123,6 +123,10 @@ class FakeWorkspace implements WorkspaceAccess {
 		this.queries.push(query);
 		return this.#findIssues(query);
 	}
+	async changes(since?: number, limit?: number) {
+		return { cursor: since ?? 10, reset: since === undefined, hasMore: limit === 1, changes: [] };
+	}
+
 	async issuePage(query: IssueQuery, expectedVersion?: number) {
 		this.queries.push(query);
 		const version = this.mutations.length;
@@ -468,6 +472,7 @@ describe("Track MCP tools", () => {
 			"get_panel",
 			"get_workspace",
 			"link_issues",
+			"list_changes",
 			"list_project_updates",
 			"list_workspaces",
 			"open_panel",
@@ -1666,6 +1671,28 @@ describe("Track MCP tools", () => {
 			key: "ENG-1",
 			title: "First",
 		});
+	});
+
+	it("scopes list_changes to membership and validates the page bounds", async () => {
+		const workspace = "acme";
+		expect((await call("list_changes", { workspace })).structuredContent).toEqual({
+			cursor: 10,
+			reset: true,
+			hasMore: false,
+			changes: [],
+		});
+		expect(
+			(await call("list_changes", { workspace, since: 8, limit: 1 })).structuredContent,
+		).toMatchObject({ cursor: 8, reset: false, hasMore: true });
+		for (const input of [
+			{ workspace: "other" },
+			{ workspace, since: -1 },
+			{ workspace, since: 1.5 },
+			{ workspace, limit: 51 },
+			{ workspace, limit: 0 },
+		]) {
+			expect((await call("list_changes", input)).isError).toBe(true);
+		}
 	});
 
 	it("reads an issue by key, and says when there is none", async () => {

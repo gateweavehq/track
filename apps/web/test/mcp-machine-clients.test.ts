@@ -147,6 +147,7 @@ describe("ID machine clients on MCP", () => {
 			"get_insights",
 			"get_issue",
 			"get_workspace",
+			"list_changes",
 			"list_project_updates",
 			"list_workspaces",
 			"search_issues",

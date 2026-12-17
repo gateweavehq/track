@@ -3,6 +3,7 @@ import handler from "@tanstack/react-start/server-entry";
 import { isAutomated } from "./lib/intake-email";
 import { approvalReceiptJwksPath, handleApprovalReceiptJwks } from "./server/approval-receipt-jwks";
 import { db, handleAuthRequest } from "./server/auth";
+import { handleChanges } from "./server/changes";
 import { handleConnectRequest, isConnectRequest, sweepAllConnections } from "./server/connect";
 import { pruneExpired } from "./server/db/prune";
 import { demoEnabled } from "./server/demo/mode";
@@ -62,6 +63,7 @@ async function route(request: Request, nonce: string): Promise<Response> {
 		return handleApprovalReceiptJwks(request, env.TRACK_APPROVAL_RECEIPT_KEYS);
 	}
 	if (url.pathname === "/api/events") return handleEvent(request);
+	if (url.pathname === "/changes") return handleChanges(request);
 	if (isWorkRunRequest(url)) return handleWorkRunRequest(request);
 	if (isFlowsRequest(url)) return handleFlowsRequest(request);
 	if (isIntakeKeysRequest(url)) return handleIntakeKeysRequest(request);

@@ -675,6 +675,51 @@ describe("agent members, in the Workers runtime", () => {
 		expect(JSON.stringify(edits)).not.toContain(runId);
 	});
 
+	it("binds GET /changes to a live agent key and matches the MCP cursor", async () => {
+		const client = "203.0.113.31";
+		const owner = await signUp(client, "Feed Owner", "feed@example.com");
+		const id = await workspace(client, owner, "Feed", "feed");
+		const { key } = await createAgent(client, owner, id, "Watcher");
+		const read = (query: string, token = key) =>
+			track.fetch(`${origin}/changes${query}`, {
+				headers: { authorization: `Bearer ${token}`, "cf-connecting-ip": client },
+			});
+		expect((await read("", "invalid")).status).toBe(401);
+		for (const query of [
+			"?since=-1",
+			"?since=0&since=1",
+			"?limit=51",
+			"?workspace=other",
+			"?since=9007199254740992",
+		]) {
+			expect((await read(query)).status).toBe(400);
+		}
+		const start = await read("");
+		expect(start.headers.get("cache-control")).toBe("no-store");
+		const { cursor } = (await start.json()) as { cursor: number };
+		const mcp = await connect(key);
+		try {
+			await mcp.callTool({
+				name: "create_issue",
+				arguments: { workspace: "feed", team: "ENG", title: "Watch me" },
+			});
+			const page = await read(`?since=${cursor}`);
+			expect(page.status).toBe(200);
+			const data = await page.json();
+			expect(data).toMatchObject({
+				reset: false,
+				changes: expect.arrayContaining([expect.objectContaining({ kind: "issue", key: "ENG-1" })]),
+			});
+			const tool = await mcp.callTool({
+				name: "list_changes",
+				arguments: { workspace: "feed", since: cursor },
+			});
+			expect(tool.structuredContent).toEqual(data);
+		} finally {
+			await mcp.close();
+		}
+	});
+
 	it("lets an admin make an agent that works in its workspace over MCP, as itself", async () => {
 		const client = "203.0.113.10";
 		const maya = await signUp(client, "Maya Chen", "maya@example.com");

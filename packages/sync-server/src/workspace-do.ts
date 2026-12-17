@@ -71,6 +71,7 @@ import {
 } from "./audit";
 import { nextAutomationsAt, runAutomations } from "./automations";
 import { type BackupRow, readForBackup } from "./backup";
+import { type ChangePage, changePage } from "./changes";
 import { advanceCycles, nextCycleChange } from "./cycles";
 import * as schema from "./db/schema";
 import { emailDeliveryId, recordDelivery, wasDelivered } from "./email-deliveries";
@@ -737,6 +738,14 @@ export class WorkspaceDO extends DurableObject {
 		// between them. A later page with an obsolete version must start the search over.
 		if (expectedVersion !== undefined && expectedVersion !== version) return null;
 		return { ...findIssuePage(this.#db, issueQuery.parse(query)), version };
+	}
+
+	changes(since?: number, limit = 25): Promise<ChangePage> {
+		return changePage(
+			this.#db,
+			z.number().int().nonnegative().optional().parse(since),
+			z.number().int().min(1).max(50).parse(limit),
+		);
 	}
 
 	issue(id: string): Issue | null {

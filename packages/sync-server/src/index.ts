@@ -1,4 +1,5 @@
 export type { BackupRow } from "./backup";
+export type { ChangePage } from "./changes";
 export type { FlowsTimeline } from "./flows-timeline";
 export type { GitHubDelivery } from "./github";
 export type { IntakeRequest, IntakeTarget } from "./intake";
