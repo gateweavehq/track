@@ -1,3 +1,5 @@
+import { commentBodyHash } from "./comment-hash";
+
 /** Resolution fields on a validated comment. Transport receipts have no answer reference. */
 interface WaitingComment {
 	id: string;
@@ -35,4 +37,30 @@ export function waitingFor<T extends WaitingComment>(
 			comment.waitingOn.includes(recipient) &&
 			!closed.get(comment.issueId)?.has(comment.id),
 	);
+}
+
+/**
+ * Start from validated rows for the full thread, including answers and replacements.
+ * Slice after resolution so an answer outside the requested window still closes its question.
+ * Hash only returned bodies. Never forward the original rows or a client-supplied digest.
+ */
+export async function waitingSummaries(
+	comments: readonly (WaitingComment & { body: string })[],
+	recipient: string,
+	limit: number,
+	after?: string,
+) {
+	if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("Invalid waiting limit");
+	const open = waitingFor(comments, recipient);
+	// A resolved or invisible cursor must restart the read rather than skip pending work.
+	const offset = after === undefined ? 0 : open.findIndex((comment) => comment.id === after) + 1;
+	if (after !== undefined && offset === 0) throw new RangeError("Restart the waiting query");
+	const items = await Promise.all(
+		open.slice(offset, offset + limit).map(async (comment) => ({
+			issueId: comment.issueId,
+			commentId: comment.id,
+			bodyHash: await commentBodyHash(comment.body),
+		})),
+	);
+	return { items, hasMore: open.length > offset + items.length };
 }

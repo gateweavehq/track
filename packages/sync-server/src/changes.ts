@@ -1,5 +1,6 @@
 import { mentionedIds } from "@gateweave/track-protocol";
 import { and, asc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { commentBodyHash } from "./comment-hash";
 import { comments, issues, oplog, proposals, teams } from "./db/schema";
 import { currentVersion, oplogFloor } from "./log";
 import type { Db } from "./state";
@@ -32,11 +33,6 @@ export interface ChangePage {
 	reset: boolean;
 	hasMore: boolean;
 	changes: Change[];
-}
-
-async function hash(body: string) {
-	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
-	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** A wake-up feed, not an audit log. Never replay a superseded or removed body.
@@ -151,7 +147,7 @@ export async function changePage(
 				? first.slice(0, 240)
 				: null;
 			changes.push(
-				hash(comment.body).then(
+				commentBodyHash(comment.body).then(
 					(bodyHash): Change => ({
 						...base,
 						kind: "comment",
