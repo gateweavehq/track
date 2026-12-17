@@ -8,6 +8,62 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.54.0] - 2026-12-17
+
+Agents can read a long issue in parts and follow a workspace through a resumable change feed
+instead of reading whole issues again, and an agent's comment can be retried without being posted
+twice. The groundwork for approvals that are bound to an exact issue revision and for deployment
+holds is in place, but nothing uses it yet and it changes no existing flow. The sync protocol
+stays at 38, there are no D1 migrations, and there are four additive workspace migrations.
+
+### Added
+
+- **`get_issue` reads in parts.** An optional `fields` argument returns only the collections and
+  fields a caller asks for, and `last` and `since` return a window of comments, so a reader can
+  resume a long thread from the last comment it saw. A call without them returns the whole issue,
+  as before. ([#529](https://github.com/gateweavehq/track/pull/529))
+- **A change feed for agents.** `GET /changes` with an agent key, and the `list_changes` MCP tool,
+  return what changed in a workspace since a version the caller saw: public issue, comment and
+  proposal revisions, with mention IDs and the actor. A comment refresh names the comment, and
+  deleted text is never returned. A caller resumes from the version it was given.
+  ([#530](https://github.com/gateweavehq/track/pull/530),
+  [#531](https://github.com/gateweavehq/track/pull/531))
+- **Comment retries can be idempotent.** `add_comment` accepts an optional `idempotencyKey`. An
+  exact retry returns the original comment; the same key with a different body is refused as a
+  conflict. Calls without a key work as before.
+  ([#518](https://github.com/gateweavehq/track/pull/518))
+- **Groundwork for exact approvals and deployment holds.** A workspace owner or admin can record an
+  approval that is bound to one issue revision and expires, and a workspace can keep an audited
+  set of deployment holds once a person initializes it. Track can issue and redeem signed approval
+  receipts and, only when `TRACK_APPROVAL_RECEIPT_KEYS` is set, publish their public verification
+  keys. These are internal: nothing calls them yet, agents cannot approve, and a deployment without
+  the setting is unchanged.
+  ([#519](https://github.com/gateweavehq/track/pull/519),
+  [#520](https://github.com/gateweavehq/track/pull/520),
+  [#522](https://github.com/gateweavehq/track/pull/522),
+  [#523](https://github.com/gateweavehq/track/pull/523),
+  [#524](https://github.com/gateweavehq/track/pull/524),
+  [#525](https://github.com/gateweavehq/track/pull/525))
+
+### Changed
+
+- **Docs:** the quickstart has a section for AI agents on the CLI deploy, and its expected output
+  matches the pinned tool versions. ([#516](https://github.com/gateweavehq/track/pull/516),
+  [#517](https://github.com/gateweavehq/track/pull/517))
+- **The deployment smoke test checks the change feed** on staging, production and the demo.
+  ([#532](https://github.com/gateweavehq/track/pull/532))
+
+### Fixed
+
+- **Sign-in and sign-up forms are more accessible.** Invalid fields are marked for assistive
+  technology, a failed submission moves focus to an error summary, and the button shows that a
+  submission is in progress and allows a retry after a failure.
+  ([#526](https://github.com/gateweavehq/track/pull/526))
+- **The dependency audit fails closed** when its JSON output has an unexpected shape, instead of
+  counting zero advisories. ([#515](https://github.com/gateweavehq/track/pull/515))
+- **A flaky intake reply-key rotation test** no longer depends on elapsed time.
+  ([#521](https://github.com/gateweavehq/track/pull/521))
+
 ## [0.53.0] - 2026-12-09
 
 GitHub connection secrets, the keys where requesters reply to decisions, and the keys of a team's
