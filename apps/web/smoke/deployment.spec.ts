@@ -32,13 +32,15 @@ function watch(page: Page, origin: string): string[] {
 	return problems;
 }
 
+function loginHeading(page: Page) {
+	return page.getByRole("heading", { name: /^(Sign in to Gateweave Track|Try Gateweave Track)$/ });
+}
+
 test("the sign-in page loads, runs, and makes the app work offline", async ({ page, baseURL }) => {
 	const origin = new URL(baseURL ?? "").origin;
 	const problems = watch(page, origin);
 	await page.goto("/login");
-	await expect(
-		page.getByRole("heading", { name: /^(Sign in to Gateweave Track|Try Gateweave Track)$/ }),
-	).toBeVisible();
+	await expect(loginHeading(page)).toBeVisible();
 	// Installing the service worker downloads the app shell and every file of this build, so it
 	// fails if any of them is missing.
 	await page.evaluate(async () => {
@@ -61,6 +63,27 @@ test("accounts are looked up", async ({ request, baseURL }) => {
 test("the sync gateway keeps workspaces to their members", async ({ request }) => {
 	const response = await request.get("/api/sync/smoke-check/snapshot");
 	expect(response.status()).toBe(401);
+});
+
+test("the change feed rejects anonymous reads without caching the response", async ({
+	request,
+	page,
+}) => {
+	const response = await request.get("/changes?since=0", {
+		headers: { accept: "application/json" },
+		maxRedirects: 0,
+	});
+	// Determine the deployment independently so a missing route cannot pass as a demo.
+	await page.goto("/login");
+	const heading = loginHeading(page);
+	await expect(heading).toBeVisible();
+	const demo = (await heading.textContent())?.trim() === "Try Gateweave Track";
+	expect(response.status()).toBe(demo ? 404 : 401);
+	expect(response.headers()["cache-control"]).toContain("no-store");
+	expect(response.headers()["content-type"]).toContain("application/json");
+	expect(await response.json()).toEqual({
+		error: demo ? "Not found" : "Invalid agent key",
+	});
 });
 
 test("the MCP endpoint asks agents for a token", async ({ request }) => {
