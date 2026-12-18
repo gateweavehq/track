@@ -74,7 +74,7 @@ It offers:
   is what Cloudflare Tunnel and Cloudflare Access already do. Gateweave ID is the identity
   provider behind Access and sets both up from one screen, so there is no tunnel server to build
   or run.
-- SAML, SCIM provisioning and audit export are enterprise features in `ee/`.
+- SAML, SCIM provisioning and audit export remain part of the open-source product when built.
 
 ### Data stays per product
 
@@ -161,13 +161,15 @@ same time as the sync engine. Every product gets the same keyboard-first command
 
 ## Open source and business
 
-- Every product is AGPL-3.0 and self-hostable.
-- Enterprise features (SAML SSO, audit export, advanced permissions) live in an `ee/` directory
-  under a commercial license: the open-core model.
-- **Gateweave Cloud** hosts every product. A workspace subscribes to the products it uses, and
-  bundles cost less than the sum of their parts.
-- One contributor license agreement covers every Gateweave project, so contributions can ship in
-  both the open-source and commercial editions.
+- Every product is AGPL-3.0-only and self-hostable.
+- **Gateweave Cloud** is hosting only: a workspace subscribes to the hosted products it uses,
+  and bundles cost less than the sum of their parts. The product source is not split into a
+  separate paid edition.
+- Commercial licences are available only on request for a customer with a special need. There is
+  no public price or separate commercial product, and existing or contributed features stay in the
+  AGPL edition.
+- One contributor license agreement covers every Gateweave project, so the maintainer can grant
+  those individual commercial licences without taking away the open-source edition.
 
 ## Decisions for the maintainer
 
