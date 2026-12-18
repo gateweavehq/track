@@ -8,6 +8,19 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.55.2] - 2026-12-19
+
+People who were invited to a workspace now see the invitation after they sign in. There is no
+sync protocol change (it stays at 38), and there are no migrations.
+
+### Fixed
+
+- **Pending invitations show after sign-in.** Someone invited to a workspace who signed up or
+  signed in without opening the invitation link in that browser never saw the invitation, and it
+  stayed pending on the members page. The home screen now lists your own pending invitations,
+  once your email is verified, with Accept and Decline.
+  ([#545](https://github.com/gateweavehq/track/pull/545))
+
 ## [0.55.1] - 2026-12-18
 
 Dates and relative times are written in the interface language. There is no sync protocol change
