@@ -6,6 +6,7 @@ import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { authClient } from "#/lib/auth-client";
 import { authFailure } from "#/lib/auth-failure";
+import { UI_LOCALE } from "#/lib/dates";
 import { MAX_ALLOW_NOTE } from "#/lib/sign-up-allow";
 
 // "Who runs this server" in docs/architecture.md. Only the owner's account page shows this, and the
@@ -317,7 +318,7 @@ function List({
 									<p className="font-medium break-all">{item.entry}</p>
 									{item.note && <p className="break-words text-muted-foreground">{item.note}</p>}
 									<p className="text-xs text-muted-foreground">
-										{`Added ${new Date(item.addedAt).toLocaleDateString(undefined, { dateStyle: "medium" })}. `}
+										{`Added ${new Date(item.addedAt).toLocaleDateString(UI_LOCALE, { dateStyle: "medium" })}. `}
 										{accountWords(item)}
 									</p>
 								</div>

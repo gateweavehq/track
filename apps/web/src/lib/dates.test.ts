@@ -3,12 +3,22 @@ import {
 	addDays,
 	formatDay,
 	formatFullDay,
+	formatRelative,
 	formatShortDay,
 	formatWeekday,
 	parseDay,
 	toDay,
 	today,
+	UI_LOCALE,
 } from "./dates";
+
+describe("interface language", () => {
+	it("writes relative times in English whatever the browser language", () => {
+		const now = Date.UTC(2026, 11, 18, 12);
+		expect(formatRelative(now + 3 * 24 * 60 * 60 * 1000, now)).toBe("in 3 days");
+		expect(formatRelative(now - 2 * 60 * 60 * 1000, now)).toBe("2 hours ago");
+	});
+});
 
 describe("calendar days", () => {
 	it("formats a day without moving it across time zones", () => {
@@ -24,7 +34,7 @@ describe("calendar days", () => {
 		expect(formatFullDay("2026-12-31")).toMatch(/31/);
 		expect(formatFullDay("2026-12-31")).toMatch(/2026/);
 		expect(formatWeekday("2026-11-02")).toBe(
-			new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(new Date(2026, 10, 2)),
+			new Intl.DateTimeFormat(UI_LOCALE, { weekday: "short" }).format(new Date(2026, 10, 2)),
 		);
 		expect(formatFullDay("nonsense")).toBe("nonsense");
 	});

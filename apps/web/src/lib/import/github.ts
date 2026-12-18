@@ -1,3 +1,4 @@
+import { UI_LOCALE } from "../dates";
 import type {
 	ImportedComment,
 	ImportedIssue,
@@ -179,7 +180,7 @@ async function request(url: string, token: string, options: ReadOptions): Promis
 	) {
 		const reset = Number(response.headers.get("X-RateLimit-Reset")) * 1000;
 		const at = reset
-			? ` after ${new Date(reset).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+			? ` after ${new Date(reset).toLocaleTimeString(UI_LOCALE, { hour: "2-digit", minute: "2-digit" })}`
 			: " later";
 		throw new Error(
 			`GitHub's limit on requests was reached. Try again${at}${token ? "" : ", or add a token"}.`,
