@@ -65,11 +65,12 @@ The optional `type` is one of `question`, `decision`, `ack`, `status` (default),
 defaults `requires_reply` to true. Use `due_at` with an ISO timestamp and timezone.
 A past date returns a warning. Omitting all routing fields preserves ordinary comments.
 
-Call `list_waiting` with the workspace slug to see your open requests, earliest deadline first,
+Call `list_waiting` with the workspace slug for requests addressed to you, earliest deadline first,
 undated last. Use `limit` (1 to 50, default 25) and pass a non-null `nextCursor` as `after`.
 Restart if the position is no longer available. Members and workspace agents see only their own requests.
 Read-only machine clients have no member record, so their list is always empty.
 There is no recipient override. Read the issue for the full text.
+For requests you sent, match their comment IDs to `ack_of` or `supersedes` in the change feed.
 
 A recipient answers with `ack_of` set to the question's comment ID on any issue in that
 workspace. One answer closes it for all recipients. A delivery receipt alone does nothing.
