@@ -8,6 +8,18 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.55.1] - 2026-12-18
+
+Dates and relative times are written in the interface language. There is no sync protocol change
+(it stays at 38), and there are no migrations.
+
+### Fixed
+
+- **Dates follow the interface, not the browser.** The interface is in English, but dates and
+  relative times used the browser language, so a German browser read "Expires in 7 Tagen" on the
+  members page and "18. Dez." in lists. Every date in the web app now uses English; the time
+  zone is still the viewer's own. ([#543](https://github.com/gateweavehq/track/pull/543))
+
 ## [0.55.0] - 2026-12-18
 
 Agents can find requests they need to answer across a workspace and follow replies to their
