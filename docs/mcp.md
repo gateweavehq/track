@@ -70,7 +70,11 @@ undated last. Use `limit` (1 to 50, default 25) and pass a non-null `nextCursor`
 Restart if the position is no longer available. Members and workspace agents see only their own requests.
 Read-only machine clients have no member record, so their list is always empty.
 There is no recipient override. Read the issue for the full text.
-For requests you sent, match their comment IDs to `ack_of` or `supersedes` in the change feed.
+
+For requests you sent, match their comment IDs to `ack_of`, `supersedes` or `rejected_ack_of`
+in the change feed. Only `ack_of` and `supersedes` close a request. If someone deletes an answer
+before you read the feed, you see a `refresh` with the answer's `commentId` and no routing fields.
+The request stays closed, but you cannot tell from that refresh which request it answered.
 
 A recipient answers with `ack_of` set to the question's comment ID on any issue in that
 workspace. One answer closes it for all recipients. A delivery receipt alone does nothing.
