@@ -8,6 +8,14 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.55.3] - 2026-12-19
+
+The workspace menu says when an invitation to another workspace is waiting. There is no sync protocol change (it stays at 38), and there are no migrations.
+
+### Added
+
+- **Waiting invitations in the workspace menu.** Someone who already belongs to a workspace usually opens it directly and never passes the home screen, which lists pending invitations since 0.55.2. Inside a workspace, the workspace menu now shows a dot when an invitation waits for you, and the number beside "Switch workspace", which leads to that list. It counts only your own invitations that can still be answered. With an unverified email, offline or in the demo it counts nothing, and the menu works as before. A browser test covers the whole way in: invited by address, never sent the link, seen in the menu, joined from home. ([#547](https://github.com/gateweavehq/track/pull/547))
+
 ## [0.55.2] - 2026-12-19
 
 People who were invited to a workspace now see the invitation after they sign in. There is no
