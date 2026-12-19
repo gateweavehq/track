@@ -1,5 +1,5 @@
 import type { Issue } from "@gateweave/track-protocol";
-import { addDays, parseDay, toDay } from "./dates";
+import { addDays, parseDay, toDay, UI_LOCALE } from "./dates";
 import { compareIssues } from "./issues";
 import { compareForList, type StatusMap, statusOf } from "./statuses";
 
@@ -24,7 +24,7 @@ export function formatMonth(month: string): string {
 	return first ? MONTH.format(first) : month;
 }
 
-const MONTH = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+const MONTH = new Intl.DateTimeFormat(UI_LOCALE, { month: "long", year: "numeric" });
 
 /** The weeks that show a month, Monday first: whole weeks of days, spilling into the neighbors. */
 export function monthWeeks(month: string): string[][] {

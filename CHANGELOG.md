@@ -8,6 +8,47 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.55.4] - 2026-12-19
+
+The GitHub import reads its pages more carefully. There is no sync protocol change (it stays at 38), and there are no migrations.
+
+### Fixed
+
+- **GitHub import paging is bounded and keeps your token on GitHub.** The import followed GitHub's next-page links without limits. It now follows them only under `https://api.github.com/`, so your GitHub token is never sent to another host. A link back to a page already read, or more than 1,000 pages, stops the import with an error instead of looping, and an answer that is not a list says that GitHub answered with a list Track could not read. ([#549](https://github.com/gateweavehq/track/pull/549))
+
+## [0.55.3] - 2026-12-19
+
+The workspace menu says when an invitation to another workspace is waiting. There is no sync protocol change (it stays at 38), and there are no migrations.
+
+### Added
+
+- **Waiting invitations in the workspace menu.** Someone who already belongs to a workspace usually opens it directly and never passes the home screen, which lists pending invitations since 0.55.2. Inside a workspace, the workspace menu now shows a dot when an invitation waits for you, and the number beside "Switch workspace", which leads to that list. It counts only your own invitations that can still be answered. With an unverified email, in the demo, or when the invitation list cannot be loaded at first, it counts nothing, and the menu works as before. A browser test covers the whole way in: invited by address, never sent the link, seen in the menu, joined from home. ([#547](https://github.com/gateweavehq/track/pull/547))
+
+## [0.55.2] - 2026-12-19
+
+People who were invited to a workspace now see the invitation after they sign in. There is no
+sync protocol change (it stays at 38), and there are no migrations.
+
+### Fixed
+
+- **Pending invitations show after sign-in.** Someone invited to a workspace who signed up or
+  signed in without opening the invitation link in that browser never saw the invitation, and it
+  stayed pending on the members page. The home screen now lists your own pending invitations,
+  once your email is verified, with Accept and Decline.
+  ([#545](https://github.com/gateweavehq/track/pull/545))
+
+## [0.55.1] - 2026-12-18
+
+Dates and relative times are written in the interface language. There is no sync protocol change
+(it stays at 38), and there are no migrations.
+
+### Fixed
+
+- **Dates follow the interface, not the browser.** The interface is in English, but dates and
+  relative times used the browser language, so a German browser read "Expires in 7 Tagen" on the
+  members page and "18. Dez." in lists. Every date in the web app now uses English; the time
+  zone is still the viewer's own. ([#543](https://github.com/gateweavehq/track/pull/543))
+
 ## [0.55.0] - 2026-12-18
 
 Agents can find requests they need to answer across a workspace and follow replies to their

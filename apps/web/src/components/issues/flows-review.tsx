@@ -1,6 +1,7 @@
 import type { FlowsTimeline } from "@gateweave/track-sync-server";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "#/components/ui/button";
+import { UI_LOCALE } from "#/lib/dates";
 
 type Review = {
 	approval_id: string;
@@ -207,7 +208,7 @@ function IssueFlowsReview({ workspace, issueId }: { workspace: string; issueId: 
 						Status: {item.outcome}
 						{item.consumed ? " (consumed)" : ""}
 					</p>
-					<p>Expires: {new Date(item.expires_at).toLocaleString()}</p>
+					<p>Expires: {new Date(item.expires_at).toLocaleString(UI_LOCALE)}</p>
 				</div>
 			)}
 			<div className="flex flex-wrap gap-2">

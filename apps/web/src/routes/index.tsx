@@ -1,6 +1,7 @@
 import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { LegalLinks } from "#/components/legal-links";
+import { PendingInvitations } from "#/components/pending-invitations";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
 import { Input } from "#/components/ui/input";
@@ -62,6 +63,8 @@ function WorkspacesPage() {
 					</Button>
 				</div>
 			</header>
+
+			<PendingInvitations user={session.user} />
 
 			<section className="space-y-2">
 				{workspaces.isPending ? (

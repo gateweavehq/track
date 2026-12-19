@@ -1,3 +1,10 @@
+/**
+ * The interface is in English (`<html lang="en">`). Dates and relative times use the same
+ * language, not the browser's: a German browser otherwise read "Expires in 7 Tagen". The time
+ * zone is still the viewer's own.
+ */
+export const UI_LOCALE = "en-US";
+
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
 	["year", 365 * 24 * 60 * 60 * 1000],
 	["month", 30 * 24 * 60 * 60 * 1000],
@@ -7,7 +14,7 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
 	["minute", 60 * 1000],
 ];
 
-const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+const relative = new Intl.RelativeTimeFormat(UI_LOCALE, { numeric: "auto" });
 
 /** "3 days ago", "yesterday", "just now". */
 export function formatRelative(time: number, now = Date.now()): string {
@@ -18,8 +25,8 @@ export function formatRelative(time: number, now = Date.now()): string {
 	return "just now";
 }
 
-const short = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-const long = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const short = new Intl.DateTimeFormat(UI_LOCALE, { month: "short", day: "numeric" });
+const long = new Intl.DateTimeFormat(UI_LOCALE, { dateStyle: "medium", timeStyle: "short" });
 
 /** "Oct 27". */
 export function formatShortDate(time: number): string {
@@ -34,7 +41,7 @@ export function formatDateTime(time: number): string {
 // Calendar days (`YYYY-MM-DD`), such as due dates: a day on the calendar, the same in every time
 // zone, unlike the instants above. ISO days compare correctly as text.
 
-const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const day = new Intl.DateTimeFormat(UI_LOCALE, { dateStyle: "medium" });
 
 /** "Dec 31, 2026" for a calendar day. */
 export function formatDay(date: string): string {
@@ -42,8 +49,8 @@ export function formatDay(date: string): string {
 	return parsed ? day.format(parsed) : date;
 }
 
-const full = new Intl.DateTimeFormat(undefined, { dateStyle: "full" });
-const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+const full = new Intl.DateTimeFormat(UI_LOCALE, { dateStyle: "full" });
+const weekday = new Intl.DateTimeFormat(UI_LOCALE, { weekday: "short" });
 
 /** "Thursday, December 31, 2026", for labels. */
 export function formatFullDay(date: string): string {

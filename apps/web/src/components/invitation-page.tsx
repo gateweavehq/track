@@ -129,41 +129,6 @@ function ValidInvitation({
 		}
 	}
 
-	async function accept() {
-		setPending(true);
-		try {
-			const result = await authClient.organization.acceptInvitation({ invitationId });
-			if (result.error) {
-				toast.error("Could not join", { description: result.error.message });
-				return;
-			}
-			onFinished?.();
-			await router.navigate({ to: "/$workspace", params: { workspace: invitation.workspaceSlug } });
-		} catch {
-			toast.error("Could not join", { description: "Check your connection and try again." });
-		} finally {
-			setPending(false);
-		}
-	}
-
-	async function decline() {
-		setPending(true);
-		try {
-			const result = await authClient.organization.rejectInvitation({ invitationId });
-			if (result.error) {
-				toast.error("Could not decline", { description: result.error.message });
-				return;
-			}
-			onFinished?.();
-			toast.success("Invitation declined");
-			await router.navigate({ to: "/" });
-		} catch {
-			toast.error("Could not decline", { description: "Check your connection and try again." });
-		} finally {
-			setPending(false);
-		}
-	}
-
 	if (!viewer) {
 		return (
 			<InvitationCard legal={legal} title={title}>
@@ -222,15 +187,85 @@ function ValidInvitation({
 	return (
 		<InvitationCard legal={legal} title={title}>
 			{intro}
-			<div className="space-y-2">
-				<LiveButton className="w-full" onClick={accept} disabled={pending}>
-					Join {invitation.workspaceName}
-				</LiveButton>
-				<LiveButton variant="ghost" className="w-full" onClick={decline} disabled={pending}>
-					Decline
-				</LiveButton>
-			</div>
+			<InvitationActions
+				invitationId={invitationId}
+				workspace={{ name: invitation.workspaceName, slug: invitation.workspaceSlug }}
+				onFinished={onFinished}
+			/>
 		</InvitationCard>
+	);
+}
+
+export function InvitationActions({
+	invitationId,
+	workspace,
+	onFinished,
+}: {
+	invitationId: string;
+	workspace: { slug: string; name: string } | { id: string };
+	onFinished?: (() => void) | undefined;
+}) {
+	const router = useRouter();
+	const [pending, setPending] = useState(false);
+	const linked = "slug" in workspace;
+
+	async function accept() {
+		setPending(true);
+		let joined = false;
+		try {
+			const result = await authClient.organization.acceptInvitation({ invitationId });
+			if (result.error) {
+				toast.error("Could not join", { description: result.error.message });
+				return;
+			}
+			joined = true;
+			onFinished?.();
+			// The personal invitation list gives an organization id, but only members can list slugs.
+			const slug = linked
+				? workspace.slug
+				: (await authClient.organization.list()).data?.find((org) => org.id === workspace.id)?.slug;
+			if (slug) await router.navigate({ to: "/$workspace", params: { workspace: slug } });
+			else toast.error("You joined. Reload to see your workspaces.");
+		} catch {
+			if (joined) toast.error("You joined. Reload to see your workspaces.");
+			else toast.error("Could not join", { description: "Check your connection and try again." });
+		} finally {
+			setPending(false);
+		}
+	}
+
+	async function decline() {
+		setPending(true);
+		try {
+			const result = await authClient.organization.rejectInvitation({ invitationId });
+			if (result.error) {
+				toast.error("Could not decline", { description: result.error.message });
+				return;
+			}
+			onFinished?.();
+			toast.success("Invitation declined");
+			if (linked) await router.navigate({ to: "/" });
+		} catch {
+			toast.error("Could not decline", { description: "Check your connection and try again." });
+		} finally {
+			setPending(false);
+		}
+	}
+
+	return (
+		<div className={linked ? "space-y-2" : "flex gap-1"}>
+			<LiveButton className={linked ? "w-full" : ""} onClick={accept} disabled={pending}>
+				{linked ? `Join ${workspace.name}` : "Accept"}
+			</LiveButton>
+			<LiveButton
+				variant="ghost"
+				className={linked ? "w-full" : ""}
+				onClick={decline}
+				disabled={pending}
+			>
+				Decline
+			</LiveButton>
+		</div>
 	);
 }
 
