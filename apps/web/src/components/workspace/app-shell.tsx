@@ -27,6 +27,7 @@ import {
 import { type ReactNode, useEffect, useState } from "react";
 import { useUnreadInboxCount } from "#/components/inbox/hooks";
 import { MemberAvatar } from "#/components/members/member-avatar";
+import { usePendingInvitationCount } from "#/components/pending-invitations";
 import { Button } from "#/components/ui/button";
 import {
 	DropdownMenu,
@@ -349,12 +350,19 @@ function OpenAssignedCount({ userId }: { userId: string }) {
 
 const LEGAL_ICONS = { notice: Scale, privacy: Shield, terms: FileText };
 
+const TEXT = {
+	invitationsWaiting: (count: number) =>
+		count === 1 ? "1 workspace invitation waiting" : `${count} workspace invitations waiting`,
+};
+
 function WorkspaceMenu() {
 	const { name, slug, legal, demo } = useWorkspace();
 	const legalPages = legalEntries(legal);
 	const admin = isAdmin(useMyRole());
 	const client = useSyncClient();
 	const navigate = useNavigate();
+	// A demo sandbox has no account of its own to be invited.
+	const invitations = usePendingInvitationCount(!demo);
 
 	async function signOut() {
 		// Close the replica first so its storage can be deleted.
@@ -377,7 +385,14 @@ function WorkspaceMenu() {
 						{name.slice(0, 1).toUpperCase()}
 					</span>
 					<span className="truncate">{name}</span>
-					<ChevronDown className="ml-auto size-4 text-muted-foreground" />
+					{invitations > 0 && (
+						<span className="ml-auto size-2 shrink-0 rounded-full bg-primary">
+							<span className="sr-only">{TEXT.invitationsWaiting(invitations)}</span>
+						</span>
+					)}
+					<ChevronDown
+						className={cn("size-4 text-muted-foreground", invitations === 0 && "ml-auto")}
+					/>
 				</button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="start" className="w-56">
@@ -406,6 +421,12 @@ function WorkspaceMenu() {
 					<Link to="/">
 						<ArrowLeftRight />
 						Switch workspace
+						{invitations > 0 && (
+							<span className="ml-auto text-xs text-muted-foreground tabular-nums">
+								<span aria-hidden="true">{invitations}</span>
+								<span className="sr-only">({TEXT.invitationsWaiting(invitations)})</span>
+							</span>
+						)}
 					</Link>
 				</DropdownMenuItem>
 				{!demo && (

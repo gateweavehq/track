@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { PendingInvitations } from "./pending-invitations";
+import { PendingInvitations, usePendingInvitationCount } from "./pending-invitations";
 
 const { navigate, organization } = vi.hoisted(() => ({
 	navigate: vi.fn(),
@@ -82,4 +82,39 @@ it("does not fetch invitations for an unverified address", () => {
 	const { container } = render(<PendingInvitations user={{ ...user, emailVerified: false }} />);
 	expect(organization.listUserInvitations).not.toHaveBeenCalled();
 	expect(container.firstChild).toBeNull();
+});
+
+function Count({ enabled }: { enabled: boolean }) {
+	return <p>count {usePendingInvitationCount(enabled)}</p>;
+}
+
+it("counts only invitations that can still be answered, for the workspace menu", async () => {
+	organization.listUserInvitations.mockResolvedValue({
+		data: [
+			invite,
+			{ ...invite, id: "second", organizationName: "Globex" },
+			{ ...invite, id: "old", expiresAt: new Date(0).toISOString() },
+			{ ...invite, id: "used", status: "accepted" },
+		],
+	});
+	render(<Count enabled />);
+	await screen.findByText("count 2");
+});
+
+it("counts nothing, and asks nothing, when turned off", async () => {
+	await act(async () => {
+		render(<Count enabled={false} />);
+	});
+	expect(organization.listUserInvitations).not.toHaveBeenCalled();
+	screen.getByText("count 0");
+});
+
+it("counts nothing when the list cannot be read", async () => {
+	// Offline, or an unverified address the server refuses to list for.
+	organization.listUserInvitations.mockRejectedValue(new Error("offline"));
+	await act(async () => {
+		render(<Count enabled />);
+	});
+	expect(organization.listUserInvitations).toHaveBeenCalledOnce();
+	screen.getByText("count 0");
 });
