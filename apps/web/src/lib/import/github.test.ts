@@ -170,6 +170,44 @@ describe("readGitHubImport", () => {
 		expect(github.asked.every((ask) => ask.authorization === null)).toBe(true);
 	});
 
+	it("stops on a list that leads back to a page it read", async () => {
+		const github = fakeGitHub(repo, (url) =>
+			url.pathname === "/repos/acme/api/issues"
+				? json([issue(1)], {
+						Link: '<https://api.github.com/repos/acme/api/issues?page=2>; rel="next"',
+					})
+				: undefined,
+		);
+		await expect(
+			readGitHubImport({ owner: "acme", name: "api" }, "t", { fetch: github.fetch }),
+		).rejects.toThrow("could not read");
+		expect(github.asked).toHaveLength(3);
+	});
+
+	it("never sends the token to a next page off GitHub's API", async () => {
+		const github = fakeGitHub(repo, (url) =>
+			url.pathname === "/repos/acme/api/issues"
+				? json([issue(1)], { Link: '<https://example.com/steal?page=2>; rel="next"' })
+				: undefined,
+		);
+		await expect(
+			readGitHubImport({ owner: "acme", name: "api" }, "t", { fetch: github.fetch }),
+		).rejects.toThrow("could not read");
+		expect(github.asked.map((ask) => ask.url.split("?")[0])).toEqual([
+			"/repos/acme/api",
+			"/repos/acme/api/issues",
+		]);
+	});
+
+	it("says so when a page is not a list", async () => {
+		const github = fakeGitHub(repo, (url) =>
+			url.pathname === "/repos/acme/api/issues" ? json({ message: "Moved" }) : undefined,
+		);
+		await expect(
+			readGitHubImport({ owner: "acme", name: "api" }, "t", { fetch: github.fetch }),
+		).rejects.toThrow("could not read");
+	});
+
 	it("explains what went wrong", async () => {
 		const read = (status: number, token: string, headers: Record<string, string> = {}) =>
 			readGitHubImport({ owner: "acme", name: "api" }, token, {

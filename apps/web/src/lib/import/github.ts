@@ -153,15 +153,31 @@ function toStatus(issue: GitHubIssue): ImportedStatus {
 		: { name: "Done", category: "completed" };
 }
 
-/** Every page of a list, following GitHub's `Link` header. */
+/** The most pages read of one list: 100,000 issues or comments, far past any repository's. */
+const MAX_PAGES = 1_000;
+
+/**
+ * Every page of a list, following GitHub's `Link` header. The token goes with each request, so a
+ * next page is followed only on GitHub's API, and a list that leads back to a page it read, or
+ * goes on without end, is an error rather than a loop.
+ */
 async function* pages<T>(get: (url: string) => Promise<Response>, first: string) {
+	const read = new Set<string>();
 	let url: string | null = first;
 	while (url) {
+		if (read.has(url) || read.size === MAX_PAGES || !url.startsWith(`${API}/`)) {
+			throw new Error(UNREADABLE);
+		}
+		read.add(url);
 		const response = await get(url);
-		yield (await response.json()) as T[];
+		const page: unknown = await response.json().catch(() => null);
+		if (!Array.isArray(page)) throw new Error(UNREADABLE);
+		yield page as T[];
 		url = /<([^>]+)>;\s*rel="next"/.exec(response.headers.get("Link") ?? "")?.[1] ?? null;
 	}
 }
+
+const UNREADABLE = "GitHub answered with a list Track could not read. Try again later.";
 
 async function request(url: string, token: string, options: ReadOptions): Promise<Response> {
 	const response = await (options.fetch ?? fetch)(url, {
