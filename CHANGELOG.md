@@ -8,6 +8,14 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.55.4] - 2026-12-19
+
+The GitHub import reads its pages more carefully. There is no sync protocol change (it stays at 38), and there are no migrations.
+
+### Fixed
+
+- **GitHub import paging is bounded and keeps your token on GitHub.** The import followed GitHub's next-page links without limits. It now follows them only under `https://api.github.com/`, so your GitHub token is never sent to another host. A link back to a page already read, or more than 1,000 pages, stops the import with an error instead of looping, and an answer that is not a list says that GitHub answered with a list Track could not read. ([#549](https://github.com/gateweavehq/track/pull/549))
+
 ## [0.55.3] - 2026-12-19
 
 The workspace menu says when an invitation to another workspace is waiting. There is no sync protocol change (it stays at 38), and there are no migrations.
