@@ -52,13 +52,7 @@ export const TEAMS: Record<TeamKey, string> = {
 };
 
 export type LabelKey =
-	| "bug"
-	| "feature"
-	| "improvement"
-	| "performance"
-	| "security"
-	| "accessibility"
-	| "docs";
+	"bug" | "feature" | "improvement" | "performance" | "security" | "accessibility" | "docs";
 
 export const LABELS: Record<LabelKey, { name: string; color: string }> = {
 	bug: { name: "Bug", color: "#e5484d" },

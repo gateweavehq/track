@@ -136,9 +136,7 @@ function retarget(change: Extract<ActivityChange, { from: unknown; to: unknown }
 }
 
 export type ActivityRecording =
-	| { candidates: schema.ActivityRow[] }
-	| { undoOfActivityId: string }
-	| { standalone: true };
+	{ candidates: schema.ActivityRow[] } | { undoOfActivityId: string } | { standalone: true };
 
 /**
  * Adds a change to an issue's history. Runs inside the mutation's transaction. `proposedBy` is

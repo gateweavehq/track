@@ -166,8 +166,7 @@ interface UploadFile {
  * approval of the same client is another consent, so it does not revive what the old one asked for.
  */
 export type UploadAsker =
-	| { kind: "key"; id: string }
-	| { kind: "grant"; id: string; credentialExpires: number };
+	{ kind: "key"; id: string } | { kind: "grant"; id: string; credentialExpires: number };
 
 interface UploadGrant extends UploadFile {
 	type: string;

@@ -69,9 +69,7 @@ export interface AgentByKey {
 
 /** What an agent key resolves to: the live member, an expired key, or no usable key. */
 export type AgentKeyLookup =
-	| { status: "live"; agent: AgentByKey }
-	| { status: "expired" }
-	| { status: "invalid" };
+	{ status: "live"; agent: AgentByKey } | { status: "expired" } | { status: "invalid" };
 
 /**
  * The agent a key belongs to, while it is still an agent member of the workspace the key was made

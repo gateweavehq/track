@@ -7,8 +7,7 @@ export type { RulePreview } from "@gateweave/track-protocol";
 
 /** A preview's outcome, as the workspace's Durable Object decided it. */
 export type RulePreviewOutcome =
-	| { ok: true; value: RulePreview }
-	| { ok: false; reason: RejectReason; message: string };
+	{ ok: true; value: RulePreview } | { ok: false; reason: RejectReason; message: string };
 
 const slug = z.string().min(1);
 

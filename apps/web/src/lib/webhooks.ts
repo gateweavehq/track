@@ -13,8 +13,7 @@ export type { Webhook, WebhookDelivery } from "@gateweave/track-protocol";
 
 /** An action's outcome, as the workspace's Durable Object decided it. */
 export type WebhookOutcome<T> =
-	| { ok: true; value: T }
-	| { ok: false; reason: RejectReason; message: string };
+	{ ok: true; value: T } | { ok: false; reason: RejectReason; message: string };
 
 export interface WorkspaceWebhooks {
 	admin: boolean;

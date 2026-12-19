@@ -18,8 +18,7 @@ const resetSearch = z.object({
 });
 
 type ResetOutcome =
-	| { status: "pending" | "done" | "expired" }
-	| { status: "error"; message: string };
+	{ status: "pending" | "done" | "expired" } | { status: "error"; message: string };
 
 export const Route = createFileRoute("/reset-password")({
 	validateSearch: resetSearch,
