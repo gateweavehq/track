@@ -14,7 +14,7 @@ The workspace menu says when an invitation to another workspace is waiting. Ther
 
 ### Added
 
-- **Waiting invitations in the workspace menu.** Someone who already belongs to a workspace usually opens it directly and never passes the home screen, which lists pending invitations since 0.55.2. Inside a workspace, the workspace menu now shows a dot when an invitation waits for you, and the number beside "Switch workspace", which leads to that list. It counts only your own invitations that can still be answered. With an unverified email, offline or in the demo it counts nothing, and the menu works as before. A browser test covers the whole way in: invited by address, never sent the link, seen in the menu, joined from home. ([#547](https://github.com/gateweavehq/track/pull/547))
+- **Waiting invitations in the workspace menu.** Someone who already belongs to a workspace usually opens it directly and never passes the home screen, which lists pending invitations since 0.55.2. Inside a workspace, the workspace menu now shows a dot when an invitation waits for you, and the number beside "Switch workspace", which leads to that list. It counts only your own invitations that can still be answered. With an unverified email, in the demo, or when the invitation list cannot be loaded at first, it counts nothing, and the menu works as before. A browser test covers the whole way in: invited by address, never sent the link, seen in the menu, joined from home. ([#547](https://github.com/gateweavehq/track/pull/547))
 
 ## [0.55.2] - 2026-12-19
 
