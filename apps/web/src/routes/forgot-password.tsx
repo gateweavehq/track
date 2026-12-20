@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useLocation } from "@tanstack/react-router";
 import { type FormEvent, useRef, useState } from "react";
 import { z } from "zod";
 import { AuthPage } from "#/components/auth-page";
@@ -9,6 +9,13 @@ import { authClient } from "#/lib/auth-client";
 import { getAuthOptions } from "#/lib/session";
 import { useDocumentTitle } from "#/lib/title";
 
+// Keep addresses entered at sign-in out of the request URL and referrer.
+declare module "@tanstack/react-router" {
+	interface HistoryState {
+		recoveryEmail?: string;
+	}
+}
+
 export const Route = createFileRoute("/forgot-password")({
 	validateSearch: z.object({ email: z.string().optional().catch(undefined) }),
 	loader: () => getAuthOptions(),
@@ -18,6 +25,7 @@ export const Route = createFileRoute("/forgot-password")({
 function ForgotPasswordPage() {
 	const options = Route.useLoaderData();
 	const search = Route.useSearch();
+	const recoveryEmail = useLocation({ select: (location) => location.state.recoveryEmail });
 	const [sentTo, setSentTo] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [pending, setPending] = useState(false);
@@ -103,7 +111,7 @@ function ForgotPasswordPage() {
 						name="email"
 						type="email"
 						autoComplete="email"
-						defaultValue={search.email}
+						defaultValue={recoveryEmail ?? search.email}
 						autoFocus
 						required
 					/>

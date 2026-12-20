@@ -140,6 +140,7 @@ function SignInForm() {
 	const next = destination.href;
 	const router = useRouter();
 	const [mode, setMode] = useState<"sign-in" | "sign-up">(search.mode ?? "sign-in");
+	const [recoveryEmail, setRecoveryEmail] = useState(search.email ?? "");
 	const [error, setError] = useState<SignInFailure | null>(() => {
 		const message = signInRefusal(search.error);
 		return message ? { message, code: search.error } : null;
@@ -174,6 +175,8 @@ function SignInForm() {
 		const form = new FormData(event.currentTarget);
 		const email = String(form.get("email"));
 		const password = String(form.get("password"));
+		// A password manager can fill the field without firing a change event.
+		setRecoveryEmail(email);
 		submissionInFlight.current = true;
 		setPending(true);
 		setError(null);
@@ -259,7 +262,7 @@ function SignInForm() {
 						}
 					>
 						{needsInvitation ? signInRefusal("SIGN_UP_CLOSED") : error.message}
-						{needsInvitation && options.github && (
+						{needsInvitation && mode === "sign-in" && options.github && (
 							<span className="mt-1 block">
 								If GitHub chose a different account, switch to your linked account on GitHub and try
 								again.
@@ -268,7 +271,7 @@ function SignInForm() {
 						{needsInvitation && options.email && (
 							<Link
 								to="/forgot-password"
-								search={{ email: search.email }}
+								state={{ recoveryEmail }}
 								className="mt-2 inline-block py-1 font-medium underline underline-offset-4"
 							>
 								Reset your Track password
@@ -335,7 +338,8 @@ function SignInForm() {
 							name="email"
 							type="email"
 							autoComplete="email"
-							defaultValue={search.email}
+							defaultValue={recoveryEmail}
+							onChange={(event) => setRecoveryEmail(event.currentTarget.value)}
 							aria-invalid={invalidFields.email || undefined}
 							className="user-invalid:border-destructive"
 							required
@@ -347,7 +351,7 @@ function SignInForm() {
 							{mode === "sign-in" && options.email && (
 								<Link
 									to="/forgot-password"
-									search={{ email: search.email }}
+									state={{ recoveryEmail }}
 									className="text-sm font-medium underline-offset-4 hover:underline"
 								>
 									Forgot password?
