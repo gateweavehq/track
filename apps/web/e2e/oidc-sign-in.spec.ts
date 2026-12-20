@@ -170,6 +170,15 @@ test("a provider that cannot be reached leaves the button ready to try again", a
 	await expect(page.getByRole("button", { name: BUTTON })).toBeEnabled();
 });
 
+test("a network failure before the provider opens lets the member retry", async ({ page }) => {
+	await page.route("**/api/auth/sign-in/social", (route) => route.abort());
+	await pressButton(page);
+
+	await expect(page.getByRole("alert")).toBeFocused();
+	await expect(page.getByRole("alert")).toContainText("could not reach Test Provider");
+	await expect(page.getByRole("button", { name: BUTTON })).toBeEnabled();
+});
+
 test("an agent's authorization carries on after signing in through the provider", async ({
 	page,
 	context,

@@ -255,6 +255,13 @@ describe("a server whose owner has closed sign-up", () => {
 		expect(await signedIn(track, github.cookie)).toBe(false);
 		expect(await userCount(track, "github-801@example.com")).toBe(0);
 
+		// Follow the real refusal back to Track. A browser may have used a different GitHub account.
+		const page = await (await track.fetch(github.location.href)).text();
+		expect(page).toContain("Already a member?");
+		expect(page).toContain("switch to your linked account on GitHub");
+		expect(page).toMatch(/href="\/forgot-password"[^>]*>Reset your Track password</);
+		expect(page).not.toContain("github-801@example.com");
+
 		const oidc = await signInWithProvider(track, provider, {
 			sub: "sub-stranger",
 			email: "provider-stranger@elsewhere.test",
@@ -725,7 +732,8 @@ describe("a server with no accounts, closed", () => {
 	it("does not call itself closed to whoever is first, and offers no way to ask", async () => {
 		const html = await login();
 		expect(html).not.toContain("Ask for access");
-		expect(html).not.toContain("takes new accounts by invitation");
+		expect(html).not.toContain("New accounts are by invitation only");
+		expect(html).not.toContain("without a new invitation");
 	});
 
 	it("makes the first account its owner, and turns the second away", async () => {
@@ -736,9 +744,14 @@ describe("a server with no accounts, closed", () => {
 		expect(second).toMatchObject({ status: 403, body: REFUSAL });
 	});
 
-	it("links to where someone can ask for access, once it is closed to them", async () => {
+	it("keeps the invitation note below sign-in, with access requests for newcomers", async () => {
 		const html = await login();
-		expect(html).toContain("This server takes new accounts by invitation");
+		expect(html).toContain("Members can sign in without a new invitation.");
+		expect(html).not.toContain('role="alert"');
+		expect(html).toContain("</form>");
+		expect(html.indexOf("New accounts are by invitation only")).toBeGreaterThan(
+			html.indexOf("</form>"),
+		);
 		expect(html).toMatch(/href="https:\/\/gateweave\.com\/waitlist"[^>]*>Ask for access</);
 	});
 
@@ -794,7 +807,7 @@ describe("a link to ask for access", () => {
 			await signUp(track, "someone@track.test");
 			await track.db.prepare("UPDATE deployment SET sign_up = 'closed'").run();
 			const html = await (await track.fetch(`${origin}/login`)).text();
-			expect(html).toContain("This server takes new accounts by invitation");
+			expect(html).toContain("New accounts are by invitation only");
 			expect(html).not.toContain("Ask for access");
 			expect(html).not.toContain("insecure.test");
 		} finally {

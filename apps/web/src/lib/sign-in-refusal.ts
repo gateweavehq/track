@@ -15,9 +15,9 @@ const REFUSALS: Record<string, string> = {
 	client_disabled: NOT_CONNECTABLE,
 	unauthorized_client: NOT_CONNECTABLE,
 	invalid_redirect: NOT_CONNECTABLE,
-	// The words the server gives for every address it refuses, so this says nothing about any one.
+	// Give every address the same way back. A provider may have picked a different account.
 	SIGN_UP_CLOSED:
-		"This server takes new accounts by invitation. Ask whoever runs it to invite you.",
+		"New accounts are by invitation only. Already a member? Use your usual Track sign-in method.",
 };
 
 /**

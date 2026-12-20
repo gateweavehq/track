@@ -85,6 +85,8 @@ function thisPage() {
 	return `/login${rest && `?${rest}`}`;
 }
 
+type SignInFailure = { message: string; code?: string | undefined };
+
 /** "Continue with …": sends someone to GitHub or the configured provider, and back to `next`. */
 function ProviderButton({
 	provider,
@@ -95,28 +97,33 @@ function ProviderButton({
 	provider: "github" | typeof OIDC_PROVIDER;
 	label: string;
 	next: string;
-	onFailure: (message: string | null) => void;
+	onFailure: (failure: SignInFailure | null) => void;
 }) {
 	const [pending, setPending] = useState(false);
 
 	async function onClick() {
 		setPending(true);
 		onFailure(null);
-		const result = await authClient.signIn.social({
-			provider,
-			callbackURL: next,
-			errorCallbackURL: thisPage(),
-		});
-		if (result.error) {
-			// Track finds out what a provider offers only now, and cannot tell it if the provider is down.
-			onFailure(
-				result.error.code === "PROVIDER_NOT_FOUND"
-					? `We could not reach ${label}. Try again, or use your password.`
-					: (result.error.message ?? "Something went wrong"),
-			);
+		const unavailable = `We could not reach ${label}. Try again, or use your Track password.`;
+		try {
+			const result = await authClient.signIn.social({
+				provider,
+				callbackURL: next,
+				errorCallbackURL: thisPage(),
+			});
+			if (result.error) {
+				const { code, message } = result.error;
+				onFailure({
+					code,
+					message: code === "PROVIDER_NOT_FOUND" ? unavailable : (message ?? unavailable),
+				});
+			}
+		} catch {
+			onFailure({ message: unavailable });
+		} finally {
+			// Returning from the provider can restore this page with the button still disabled.
+			setPending(false);
 		}
-		// Going back from the provider can bring this page back as it was, so it must not stay disabled.
-		setPending(false);
 	}
 
 	return (
@@ -133,11 +140,15 @@ function SignInForm() {
 	const next = destination.href;
 	const router = useRouter();
 	const [mode, setMode] = useState<"sign-in" | "sign-up">(search.mode ?? "sign-in");
-	const [error, setError] = useState(() => signInRefusal(search.error));
+	const [error, setError] = useState<SignInFailure | null>(() => {
+		const message = signInRefusal(search.error);
+		return message ? { message, code: search.error } : null;
+	});
 	const [pending, setPending] = useState(false);
 	const [invalidFields, setInvalidFields] = useState<Partial<Record<string, boolean>>>({});
 	const submissionInFlight = useRef(false);
 	const errorSummary = useRef<HTMLParagraphElement>(null);
+	const needsInvitation = error?.code === "SIGN_UP_CLOSED";
 	const submitLabel = mode === "sign-in" ? "Sign in" : "Create account";
 	const pendingLabel = mode === "sign-in" ? "Signing in…" : "Creating account…";
 
@@ -179,7 +190,10 @@ function SignInForm() {
 							callbackURL: next,
 						});
 			if (result.error) {
-				setError(result.error.message ?? "Something went wrong");
+				setError({
+					code: result.error.code,
+					message: result.error.message ?? "Something went wrong",
+				});
 				return;
 			}
 			if (mode === "sign-up" && options.email) {
@@ -202,11 +216,12 @@ function SignInForm() {
 			if (!destination.reloadDocument) await router.invalidate();
 			await router.navigate(destination);
 		} catch {
-			setError(
-				mode === "sign-in"
-					? "Could not sign in. Try again."
-					: "Could not create your account. Try again.",
-			);
+			setError({
+				message:
+					mode === "sign-in"
+						? "Could not sign in. Try again."
+						: "Could not create your account. Try again.",
+			});
 		} finally {
 			if (!redirecting) {
 				submissionInFlight.current = false;
@@ -222,29 +237,44 @@ function SignInForm() {
 					<h1 className="text-xl font-semibold tracking-tight">
 						{mode === "sign-in" ? "Sign in to Gateweave Track" : "Create your account"}
 					</h1>
-					<p className="text-sm text-muted-foreground">Open-source, realtime issue tracking.</p>
+					{!needsInvitation && (
+						<p className="text-sm text-muted-foreground">
+							{mode === "sign-in" && options.signUpClosed
+								? "Members can sign in without a new invitation."
+								: "Open-source, realtime issue tracking."}
+						</p>
+					)}
 				</div>
 
-				{options.signUpClosed && (
-					<div
-						role="note"
-						aria-label="Sign-up is closed"
-						className="space-y-1 rounded-lg border p-3 text-center text-sm text-muted-foreground"
+				{error && (
+					<p
+						id="sign-in-error"
+						ref={errorSummary}
+						role="alert"
+						tabIndex={-1}
+						className={
+							needsInvitation
+								? "rounded-lg border bg-muted/40 p-4 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+								: "rounded-md border border-destructive/40 p-3 text-sm text-destructive focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-destructive"
+						}
 					>
-						<p>This server takes new accounts by invitation. Ask whoever runs it to invite you.</p>
-						{options.askForAccess && (
-							<p>
-								<a
-									href={options.askForAccess}
-									target="_blank"
-									rel="noreferrer"
-									className="font-medium text-foreground underline underline-offset-4"
-								>
-									Ask for access
-								</a>
-							</p>
+						{needsInvitation ? signInRefusal("SIGN_UP_CLOSED") : error.message}
+						{needsInvitation && options.github && (
+							<span className="mt-1 block">
+								If GitHub chose a different account, switch to your linked account on GitHub and try
+								again.
+							</span>
 						)}
-					</div>
+						{needsInvitation && options.email && (
+							<Link
+								to="/forgot-password"
+								search={{ email: search.email }}
+								className="mt-2 inline-block py-1 font-medium underline underline-offset-4"
+							>
+								Reset your Track password
+							</Link>
+						)}
+					</p>
 				)}
 
 				{(options.oidc || options.github) && (
@@ -258,7 +288,14 @@ function SignInForm() {
 							/>
 						)}
 						{options.github && (
-							<ProviderButton provider="github" label="GitHub" next={next} onFailure={setError} />
+							<div className="space-y-2">
+								<ProviderButton provider="github" label="GitHub" next={next} onFailure={setError} />
+								{mode === "sign-in" && options.signUpClosed && !needsInvitation && (
+									<p className="text-center text-sm text-muted-foreground">
+										Use the GitHub account you linked to Track.
+									</p>
+								)}
+							</div>
 						)}
 						<div className="flex items-center gap-3 text-xs text-muted-foreground">
 							<span className="h-px flex-1 bg-border" />
@@ -277,17 +314,6 @@ function SignInForm() {
 					onSubmit={onSubmit}
 					className="space-y-4"
 				>
-					{error && (
-						<p
-							id="sign-in-error"
-							ref={errorSummary}
-							role="alert"
-							tabIndex={-1}
-							className="rounded-md border border-destructive/40 p-3 text-sm text-destructive focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-destructive"
-						>
-							{error}
-						</p>
-					)}
 					{mode === "sign-up" && (
 						<div className="space-y-2">
 							<Label htmlFor="name">Name</Label>
@@ -322,7 +348,7 @@ function SignInForm() {
 								<Link
 									to="/forgot-password"
 									search={{ email: search.email }}
-									className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+									className="text-sm font-medium underline-offset-4 hover:underline"
 								>
 									Forgot password?
 								</Link>
@@ -344,21 +370,45 @@ function SignInForm() {
 					</LiveButton>
 				</form>
 
-				<p className="text-center text-sm text-muted-foreground">
-					{mode === "sign-in" ? "New to Gateweave Track? " : "Already have an account? "}
-					<button
-						type="button"
-						disabled={pending}
-						className="font-medium text-foreground underline-offset-4 hover:underline"
-						onClick={() => {
-							setMode(mode === "sign-in" ? "sign-up" : "sign-in");
-							setError(null);
-							setInvalidFields({});
-						}}
-					>
-						{mode === "sign-in" ? "Create an account" : "Sign in"}
-					</button>
-				</p>
+				<div className="space-y-2 text-center text-sm text-muted-foreground">
+					{options.signUpClosed && (!needsInvitation || options.askForAccess) && (
+						<p role="note" aria-label="New accounts">
+							{!needsInvitation && "New accounts are by invitation only."}
+							{options.askForAccess && (
+								<>
+									{" "}
+									<a
+										href={options.askForAccess}
+										target="_blank"
+										rel="noreferrer"
+										className="font-medium text-foreground underline underline-offset-4"
+									>
+										Ask for access
+									</a>
+								</>
+							)}
+						</p>
+					)}
+					<p>
+						{mode === "sign-up"
+							? "Already have an account? "
+							: options.signUpClosed
+								? "Have an invitation? "
+								: "New to Gateweave Track? "}
+						<button
+							type="button"
+							disabled={pending}
+							className="font-medium text-foreground underline-offset-4 hover:underline"
+							onClick={() => {
+								setMode(mode === "sign-in" ? "sign-up" : "sign-in");
+								setError(null);
+								setInvalidFields({});
+							}}
+						>
+							{mode === "sign-in" ? "Create an account" : "Sign in"}
+						</button>
+					</p>
+				</div>
 
 				<LegalLinks links={options.legal} agreeing />
 			</div>
