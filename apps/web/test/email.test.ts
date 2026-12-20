@@ -61,6 +61,14 @@ async function emailsTo(address: string) {
 describe("password reset", () => {
 	const client = "203.0.113.10";
 
+	it("identifies which password this page resets without implying that email was sent", async () => {
+		const page = await (await track.fetch(`${origin}/forgot-password`)).text();
+		expect(page).toContain("Reset your Track password");
+		expect(page).toContain("This changes only your Track password.");
+		expect(page).toContain("Send reset link");
+		expect(page).not.toContain("Check your email");
+	});
+
 	it("emails a link that sets a new password and signs out everywhere", async () => {
 		const oldSession = await signUp(client, "Sam Ortiz", "sam@example.com", "the-old-password");
 
