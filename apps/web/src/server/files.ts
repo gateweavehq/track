@@ -3,8 +3,10 @@ import {
 	attachmentName,
 	attachmentPath,
 	isFileId,
+	isImageType,
 	isInlineType,
 	MAX_FILE_BYTES,
+	PREVIEW_MAX_BYTES,
 } from "#/lib/attachments";
 import { db, getAuth } from "./auth";
 import { hasAgentKey } from "./auth/agents";
@@ -28,7 +30,10 @@ export function isFileRequest(url: URL): boolean {
  *   PUT  /api/files/:workspaceId/:fileId/:name  upload; the browser makes the id
  *   PUT  /api/files/:workspaceId/:fileId/:name  an agent's upload, no session, with the token in
  *     the X-Track-Upload header so request logs do not write it down with the URL
- *   GET  /api/files/:workspaceId/:fileId/:name  the file, with ranges and revalidation
+ *   GET  /api/files/:workspaceId/:fileId/:name  the file, with ranges and revalidation;
+ *     `?download=1` asks the browser to save it instead of showing it
+ *   GET  /api/files/:workspaceId/:fileId/:name  an agent's download, no session, with the token
+ *     `read_file` gave in the X-Track-Download header, checked again on every request
  *   HEAD /api/files/:workspaceId/:fileId/:name
  *
  * A file is never served as a page of this origin: only images, audio, video and plain text show
@@ -45,6 +50,20 @@ export async function handleFileRequest(request: Request): Promise<Response> {
 	const write = request.method === "PUT";
 	if (!write && request.method !== "GET" && request.method !== "HEAD") {
 		return error(405, "Method not allowed");
+	}
+	// Each address does one thing: a download address never uploads, an upload address never
+	// reads. Neither falls through to a session, so a refused address is never a cookie's request.
+	const downloadToken = request.headers.get(DOWNLOAD_HEADER);
+	if (downloadToken !== null) {
+		if (write) return error(403, "A download address cannot upload");
+		return downloadByAddress(request, downloadToken, {
+			workspaceId: decoded(workspaceId) ?? "",
+			fileId,
+			name,
+		});
+	}
+	if (!write && request.headers.has(UPLOAD_HEADER)) {
+		return error(403, "An upload address cannot read files");
 	}
 	// Anyone can join the public demo, so it keeps no files.
 	if (write && demoEnabled()) return error(403, "Attachments are turned off in the demo");
@@ -78,7 +97,10 @@ export async function handleFileRequest(request: Request): Promise<Response> {
 		const type = mediaType(request.headers.get("Content-Type"));
 		return upload(request, bucket, membership.workspaceId, key, session.user.id, type);
 	}
-	return serve(request, bucket, key, name);
+	return serve(request, bucket, key, name, {
+		saveAs: url.searchParams.get("download") === "1",
+		agent: false,
+	});
 }
 
 async function upload(
@@ -112,12 +134,20 @@ async function upload(
 	}
 	let stored: R2Object | null;
 	try {
+		// The file is read whole, at most MAX_FILE_BYTES, so its SHA-256 is kept with it: a reader
+		// can then check the bytes it got against the digest read_file names.
+		const bytes = await request.arrayBuffer();
+		if (bytes.byteLength !== length) {
+			await releaseFileStorage(workspaceId, length);
+			return error(400, "The file's bytes did not match its length");
+		}
+		const sha256 = toHex(await crypto.subtle.digest("SHA-256", bytes));
 		// The browser puts a file's link in the text before the upload ends, so other members can
 		// see the id first. Only the first write stores anything, and R2 decides which was first.
-		stored = await bucket.put(key, request.body, {
+		stored = await bucket.put(key, bytes, {
 			onlyIf: new Headers({ "If-None-Match": "*" }),
 			httpMetadata: { contentType: type },
-			customMetadata: { uploadedBy: userId },
+			customMetadata: { uploadedBy: userId, sha256 },
 		});
 	} catch (cause) {
 		await releaseFileStorage(workspaceId, length);
@@ -254,11 +284,258 @@ async function uploadByAddress(
 	return upload(request, bucket, membership.workspaceId, key, grant.userId, grant.type, grant.size);
 }
 
-async function askerIsLive({ asker, workspaceId, userId }: UploadGrant): Promise<boolean> {
+async function askerIsLive({
+	asker,
+	workspaceId,
+	userId,
+}: {
+	asker: UploadAsker;
+	workspaceId: string;
+	userId: string;
+}): Promise<boolean> {
 	if (asker.kind === "key") return hasAgentKey(db, asker.id, userId, workspaceId);
 	// Agent keys carry their own expiry; a consent relies on the access credential's.
 	if (asker.credentialExpires * 1000 <= Date.now()) return false;
 	return hasConsent(db, userId, asker.id, MCP_SCOPE);
+}
+
+// Download addresses. An agent working over MCP has no session either, so `read_file` hands it
+// one address for one file, the mirror of an upload address: a token under a purpose of its own
+// that names the workspace, the file, its size, its R2 etag and SHA-256, the member who asked and
+// the agent key or OAuth approval they asked with. Every GET or HEAD with it, each range and each
+// resume, checks again that the member still belongs and the key or approval is still live, and
+// that the object is still the one the token names.
+
+const DOWNLOAD_HEADER = "x-track-download";
+const DOWNLOAD_PURPOSE = "track-file-download";
+/** Long enough to fetch a large file over a slow link, short enough that a leaked address soon goes. */
+const DOWNLOAD_TTL_SECONDS = 10 * 60;
+const SHA256 = /^[0-9a-f]{64}$/;
+
+interface DownloadGrant extends UploadFile {
+	size: number;
+	etag: string;
+	sha256: string;
+	userId: string;
+	asker: UploadAsker;
+	/** Seconds since the epoch. */
+	expires: number;
+}
+
+export interface DownloadAddress {
+	/** The address to `GET` the file's bytes from. */
+	url: string;
+	/** The header the file's token travels in, so it stays out of request URLs. */
+	headers: Record<string, string>;
+	path: string;
+	fileId: string;
+	name: string;
+	type: string;
+	size: number;
+	sha256: string;
+	expiresAt: number;
+	/** The image's bytes, base64, when a preview was asked for and the file is a small image. */
+	preview?: string;
+}
+
+export type DownloadAnswer =
+	| { address: DownloadAddress }
+	| { refused: "off" | "not_found" | "too_large" };
+
+/** The workspace, id and name in an attachment's path, or its full URL on this origin. */
+export function parseAttachmentPath(
+	origin: string,
+	value: string,
+): { workspaceId: string; fileId: string; name: string } | null {
+	let url: URL;
+	try {
+		url = new URL(value, origin);
+	} catch {
+		return null;
+	}
+	if (url.origin !== new URL(origin).origin) return null;
+	const match = FILE_ROUTE.exec(url.pathname);
+	if (!match) return null;
+	const [, workspaceId, fileId, encodedName] = match as unknown as [string, string, string, string];
+	const name = decoded(encodedName);
+	const workspace = decoded(workspaceId);
+	if (!name || !workspace || !isFileId(fileId) || attachmentName(name) !== name) return null;
+	return { workspaceId: workspace, fileId, name };
+}
+
+/**
+ * An address a member may download one attached file from, without a session, for ten minutes.
+ * The caller has checked membership; every download checks it again, and that the key or grant
+ * that asked still works. Files uploaded before digests were kept get theirs computed here, from
+ * the stored bytes, without writing anything back: R2 can only change an object's metadata by
+ * writing the object again, and a file never changes under its id.
+ */
+export async function downloadAddress(
+	origin: string,
+	request: {
+		workspaceId: string;
+		userId: string;
+		asker: UploadAsker;
+		path: string;
+		preview: boolean;
+	},
+	now = Date.now(),
+): Promise<DownloadAnswer> {
+	const bucket = env.FILES;
+	if (!bucket || demoEnabled()) return { refused: "off" };
+	const file = parseAttachmentPath(origin, request.path);
+	if (!file || file.workspaceId !== request.workspaceId) return { refused: "not_found" };
+	const key = `${file.workspaceId}/${file.fileId}/${file.name}`;
+	const head = await bucket.head(key);
+	if (!head) return { refused: "not_found" };
+	if (head.size > MAX_FILE_BYTES) return { refused: "too_large" };
+	const type = head.httpMetadata?.contentType ?? "application/octet-stream";
+	const stored = head.customMetadata?.sha256;
+	const wantsPreview = request.preview && isImageType(type) && head.size <= PREVIEW_MAX_BYTES;
+	let sha256 = stored && SHA256.test(stored) ? stored : null;
+	let preview: string | undefined;
+	if (!sha256 || wantsPreview) {
+		// Read by etag, so the digest and the preview are of the object the token will name.
+		const object = await bucket.get(key, { onlyIf: { etagMatches: head.etag } });
+		if (!object || !("body" in object)) return { refused: "not_found" };
+		const bytes = await (object as R2ObjectBody).arrayBuffer();
+		sha256 ??= toHex(await crypto.subtle.digest("SHA-256", bytes));
+		if (wantsPreview) preview = toBase64(new Uint8Array(bytes));
+	}
+	const grant: DownloadGrant = {
+		...file,
+		size: head.size,
+		etag: head.etag,
+		sha256,
+		userId: request.userId,
+		asker: request.asker,
+		expires: Math.floor(now / 1000) + DOWNLOAD_TTL_SECONDS,
+	};
+	const path = attachmentPath(file.workspaceId, file.fileId, file.name);
+	// Workers Logs keeps who read which file; never the token.
+	console.log(
+		JSON.stringify({
+			event: "file.read",
+			member: request.userId,
+			workspace: file.workspaceId,
+			file: file.fileId,
+			size: head.size,
+			sha256,
+		}),
+	);
+	return {
+		address: {
+			url: `${origin}${path}`,
+			headers: { [DOWNLOAD_HEADER]: await downloadToken(grant) },
+			path,
+			fileId: file.fileId,
+			name: file.name,
+			type,
+			size: head.size,
+			sha256,
+			expiresAt: grant.expires * 1000,
+			...(preview !== undefined && { preview }),
+		},
+	};
+}
+
+async function downloadByAddress(
+	request: Request,
+	token: string,
+	file: UploadFile,
+): Promise<Response> {
+	const grant = await readDownloadToken(token);
+	if (
+		!grant ||
+		grant.workspaceId !== file.workspaceId ||
+		grant.fileId !== file.fileId ||
+		grant.name !== file.name
+	) {
+		return error(403, "This download address does not work. It may have expired");
+	}
+	// Checked on every request, so a range or a resume after a revoke gets nothing more.
+	const membership = await findMembershipById(db, grant.workspaceId, grant.userId);
+	if (!membership) return error(404, "Not found");
+	if (!(await askerIsLive(grant))) return error(404, "Not found");
+	const bucket = env.FILES;
+	if (!bucket) return error(503, "File uploads are not set up on this deployment");
+	const key = `${membership.workspaceId}/${grant.fileId}/${grant.name}`;
+	const object = await bucket.head(key);
+	if (!object) return error(404, "Not found");
+	// The address is for the bytes read_file described, and no others.
+	if (object.size !== grant.size || object.etag !== grant.etag) {
+		return error(412, "The file is not the one this address was made for");
+	}
+	return serve(request, bucket, key, grant.name, { saveAs: true, agent: true });
+}
+
+async function downloadToken(grant: DownloadGrant): Promise<string> {
+	const payload = toBase64Url(
+		new TextEncoder().encode(
+			JSON.stringify([
+				grant.workspaceId,
+				grant.fileId,
+				grant.name,
+				grant.size,
+				grant.etag,
+				grant.sha256,
+				grant.userId,
+				grant.expires,
+				grant.asker.kind,
+				grant.asker.id,
+				grant.asker.kind === "grant" ? grant.asker.credentialExpires : null,
+			]),
+		),
+	);
+	return signToken(DOWNLOAD_PURPOSE, payload);
+}
+
+async function readDownloadToken(token: string): Promise<DownloadGrant | null> {
+	const fields = await verifiedFields(DOWNLOAD_PURPOSE, token);
+	if (!Array.isArray(fields) || fields.length !== 11) return null;
+	const [
+		workspaceId,
+		fileId,
+		name,
+		size,
+		etag,
+		sha256,
+		userId,
+		expires,
+		askerKind,
+		askerId,
+		credential,
+	] = fields as unknown[];
+	if (
+		typeof workspaceId !== "string" ||
+		typeof fileId !== "string" ||
+		typeof name !== "string" ||
+		typeof etag !== "string" ||
+		typeof sha256 !== "string" ||
+		typeof userId !== "string" ||
+		(askerKind !== "key" && askerKind !== "grant") ||
+		typeof askerId !== "string" ||
+		!Number.isInteger(size) ||
+		!Number.isInteger(expires) ||
+		(expires as number) * 1000 <= Date.now() ||
+		(askerKind === "grant" ? !Number.isInteger(credential) : credential !== null)
+	) {
+		return null;
+	}
+	return {
+		workspaceId,
+		fileId,
+		name,
+		size: size as number,
+		etag,
+		sha256,
+		userId,
+		asker:
+			askerKind === "grant"
+				? { kind: "grant", id: askerId, credentialExpires: credential as number }
+				: { kind: "key", id: askerId },
+		expires: expires as number,
+	};
 }
 
 async function uploadToken(grant: UploadGrant): Promise<string> {
@@ -278,25 +555,11 @@ async function uploadToken(grant: UploadGrant): Promise<string> {
 			]),
 		),
 	);
-	const mac = await crypto.subtle.sign("HMAC", await uploadKey(), uploadMessage(payload));
-	return `${payload}.${toBase64Url(new Uint8Array(mac))}`;
+	return signToken(UPLOAD_PURPOSE, payload);
 }
 
 async function readUploadToken(token: string): Promise<UploadGrant | null> {
-	const [payload = "", signature = "", ...rest] = token.split(".");
-	const mac = fromBase64Url(signature);
-	const bytes = fromBase64Url(payload);
-	if (rest.length > 0 || !mac || mac.length !== 32 || !bytes) return null;
-	// `verify` compares in constant time.
-	if (!(await crypto.subtle.verify("HMAC", await uploadKey(), mac, uploadMessage(payload)))) {
-		return null;
-	}
-	let fields: unknown;
-	try {
-		fields = JSON.parse(new TextDecoder().decode(bytes));
-	} catch {
-		return null;
-	}
+	const fields = await verifiedFields(UPLOAD_PURPOSE, token);
 	if (!Array.isArray(fields) || fields.length !== 10) return null;
 	const [workspaceId, fileId, name, type, size, userId, expires, askerKind, askerId, credential] =
 		fields as unknown[];
@@ -330,8 +593,45 @@ async function readUploadToken(token: string): Promise<UploadGrant | null> {
 	};
 }
 
-/** A key of the app's secret for upload addresses alone, so no other token of it is one. */
-async function uploadKey() {
+/** Signs a token's payload under its purpose. */
+async function signToken(purpose: string, payload: string): Promise<string> {
+	const mac = await crypto.subtle.sign(
+		"HMAC",
+		await purposeKey(purpose),
+		tokenMessage(purpose, payload),
+	);
+	return `${payload}.${toBase64Url(new Uint8Array(mac))}`;
+}
+
+/** A token's fields when it is well formed and signed under `purpose`, else null. */
+async function verifiedFields(purpose: string, token: string): Promise<unknown> {
+	const [payload = "", signature = "", ...rest] = token.split(".");
+	const mac = fromBase64Url(signature);
+	const bytes = fromBase64Url(payload);
+	if (rest.length > 0 || !mac || mac.length !== 32 || !bytes) return null;
+	// `verify` compares in constant time.
+	if (
+		!(await crypto.subtle.verify(
+			"HMAC",
+			await purposeKey(purpose),
+			mac,
+			tokenMessage(purpose, payload),
+		))
+	) {
+		return null;
+	}
+	try {
+		return JSON.parse(new TextDecoder().decode(bytes));
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * A key of the app's secret for one purpose alone: upload addresses or download addresses. A
+ * token made under one purpose is never valid under another, nor as any other token of the secret.
+ */
+async function purposeKey(purpose: string) {
 	const secret = await crypto.subtle.importKey(
 		"raw",
 		new TextEncoder().encode(env.BETTER_AUTH_SECRET),
@@ -344,7 +644,7 @@ async function uploadKey() {
 			name: "HKDF",
 			hash: "SHA-256",
 			salt: new Uint8Array(),
-			info: new TextEncoder().encode(UPLOAD_PURPOSE),
+			info: new TextEncoder().encode(purpose),
 		},
 		secret,
 		{ name: "HMAC", hash: "SHA-256" },
@@ -353,8 +653,18 @@ async function uploadKey() {
 	);
 }
 
-function uploadMessage(payload: string) {
-	return new TextEncoder().encode(`${UPLOAD_PURPOSE}:${payload}`);
+function tokenMessage(purpose: string, payload: string) {
+	return new TextEncoder().encode(`${purpose}:${payload}`);
+}
+
+function toBase64(bytes: Uint8Array): string {
+	let binary = "";
+	for (const byte of bytes) binary += String.fromCharCode(byte);
+	return btoa(binary);
+}
+
+function toHex(buffer: ArrayBuffer): string {
+	return Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -374,22 +684,29 @@ function fromBase64Url(value: string): Uint8Array<ArrayBuffer> | null {
 	}
 }
 
+/** How a file is answered: `saveAs` downloads it; an agent's copy is never cached. */
+interface ServeAs {
+	saveAs: boolean;
+	agent: boolean;
+}
+
 async function serve(
 	request: Request,
 	bucket: R2Bucket,
 	key: string,
 	name: string,
+	as: ServeAs,
 ): Promise<Response> {
 	if (request.method === "HEAD") {
 		const object = await bucket.head(key);
 		if (!object) return error(404, "Not found");
-		const headers = fileHeaders(object, name);
+		const headers = fileHeaders(object, name, as);
 		headers.set("Content-Length", String(object.size));
 		return new Response(null, { headers });
 	}
 	const object = await bucket.get(key, { onlyIf: request.headers, range: request.headers });
 	if (!object) return error(404, "Not found");
-	const headers = fileHeaders(object, name);
+	const headers = fileHeaders(object, name, as);
 	// Without a body, a precondition failed: the browser's copy is current.
 	if (!("body" in object)) return new Response(null, { status: 304, headers });
 	const body = (object as R2ObjectBody).body;
@@ -406,14 +723,16 @@ async function serve(
 	return new Response(body, { headers });
 }
 
-function fileHeaders(object: R2Object, name: string): Headers {
+function fileHeaders(object: R2Object, name: string, as: ServeAs): Headers {
 	const stored = object.httpMetadata?.contentType ?? "application/octet-stream";
-	const inline = isInlineType(stored);
-	const type = !inline
-		? "application/octet-stream"
-		: stored === "text/plain"
-			? "text/plain; charset=utf-8"
-			: stored;
+	const inline = isInlineType(stored) && !as.saveAs && !as.agent;
+	// An agent gets the stored type even for a download, so it can tell a video from an error.
+	const type =
+		!inline && !(as.agent && isInlineType(stored))
+			? "application/octet-stream"
+			: stored === "text/plain"
+				? "text/plain; charset=utf-8"
+				: stored;
 	return new Headers({
 		"Content-Type": type,
 		"Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${asciiName(name)}"; filename*=UTF-8''${encodeURIComponent(name)}`,
@@ -422,8 +741,9 @@ function fileHeaders(object: R2Object, name: string): Headers {
 			"default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox",
 		"X-Content-Type-Options": "nosniff",
 		"Cross-Origin-Resource-Policy": "same-origin",
-		// A file never changes under its id. Private: it is only for members.
-		"Cache-Control": "private, max-age=31536000, immutable",
+		// A file never changes under its id. Private: it is only for members. An agent's copy goes
+		// to a client that keeps its own file; nothing on the way may keep one.
+		"Cache-Control": as.agent ? "private, no-store" : "private, max-age=31536000, immutable",
 		"Accept-Ranges": "bytes",
 		ETag: object.httpEtag,
 	});

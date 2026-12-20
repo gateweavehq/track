@@ -570,6 +570,34 @@ export async function startTrack(
 			};
 			return (await bucket.list({ prefix })).objects.map((object) => object.key);
 		},
+		/**
+		 * Writes an object into the bucket of attached files directly, as nothing in the app may:
+		 * a file stored before digests were kept, or one changed behind an address's back.
+		 */
+		async putFile(key: string, bytes: Uint8Array, type: string, metadata: Record<string, string>) {
+			const bucket = (await mf.getR2Bucket("FILES", names[0])) as unknown as {
+				put(
+					key: string,
+					value: Uint8Array,
+					options: {
+						httpMetadata: { contentType: string };
+						customMetadata: Record<string, string>;
+					},
+				): Promise<unknown>;
+			};
+			await bucket.put(key, bytes, {
+				httpMetadata: { contentType: type },
+				customMetadata: metadata,
+			});
+		},
+		/** The custom metadata of an object in the bucket of attached files, or null. */
+		async fileMetadata(key: string): Promise<Record<string, string> | null> {
+			const bucket = (await mf.getR2Bucket("FILES", names[0])) as unknown as {
+				head(key: string): Promise<{ customMetadata?: Record<string, string> } | null>;
+			};
+			const object = await bucket.head(key);
+			return object ? (object.customMetadata ?? {}) : null;
+		},
 		/** Runs the Worker's Cron Trigger once, as Cloudflare would. */
 		async runScheduled(now = Date.now()) {
 			// Miniflare's Fetcher type leaves out the scheduled() workerd adds to every Worker stub.
