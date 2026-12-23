@@ -260,6 +260,8 @@ ${legalFooter()}
 			"Content-Type": "text/html; charset=utf-8",
 			"Cache-Control": "no-store",
 			"Referrer-Policy": "no-referrer",
+			// The form uses none of these features, so a script that got in cannot ask for them.
+			"Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
 			// Turnstile's script and frame are all the page loads from elsewhere.
 			"Content-Security-Policy":
 				"default-src 'none'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",

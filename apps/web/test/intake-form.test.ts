@@ -123,6 +123,9 @@ describe("request form", () => {
 		const page = await track.fetch(`${origin}/request/${workspaceId}/${key}`);
 		expect(page.status).toBe(200);
 		expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+		expect(page.headers.get("permissions-policy")).toBe(
+			"camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+		);
 		const html = await page.text();
 		expect(html).toContain("Engineering at Acme");
 		expect(html).toContain(`data-sitekey="${TURNSTILE_SITE_KEY}"`);
