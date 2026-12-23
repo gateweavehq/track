@@ -28,6 +28,7 @@ minimumReleaseAgeExclude:
   - typescript
   - "@typescript/typescript-*"
   - wrangler
+  - "@cloudflare/workers-utils"
   - miniflare
   - workerd
   - "@cloudflare/workerd-*"
