@@ -111,8 +111,9 @@ Where Gateweave Track is going, in order. Dates are deliberately absent; each ph
   configuration, so a person's [Gateweave ID](ecosystem.md#identity-and-workspaces) account
   opens Track without a new password. Without that configuration nothing changes.
 - **Agents that triage and work on issues.** Gateweave Agents has two ready-made agents that use the
-  agent members and webhooks above: "Triage Track issues" labels, deduplicates and routes new
-  issues, and "Work on Track issues" works on an assigned issue and proposes a pull request (see
+  agent members and webhooks above: "Triage Track issues" labels, prioritizes and comments on new
+  issues, points out likely duplicates and says when an issue belongs to another team, and
+  "Work on Track issues" works on an assigned issue and proposes a pull request (see
   [ecosystem.md](ecosystem.md#agents-are-members)).
 
 ## Next: launch
