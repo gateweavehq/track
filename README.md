@@ -7,13 +7,14 @@
 <p align="center">
   <strong>An open-source, realtime issue tracker that runs on one Cloudflare Worker.</strong><br>
   No server to patch, no Postgres to back up. It opens at once and keeps working offline.<br>
-  AI agents are members of the team: assign one an issue and a pull request comes back.
+  AI agents are members of the team: assign one an issue and a pull request comes back.<br>
+  AGPL-3.0-only.
 </p>
 
 <p align="center">
   <a href="https://github.com/gateweavehq/track/releases/latest"><img src="https://img.shields.io/github/v/release/gateweavehq/track?label=release" alt="Latest release"></a>
   <a href="https://github.com/gateweavehq/track/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/gateweavehq/track/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/gateweavehq/track" alt="License: AGPL-3.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/gateweavehq/track" alt="License: AGPL-3.0-only"></a>
 </p>
 
 <p align="center">

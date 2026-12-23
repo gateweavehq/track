@@ -20,6 +20,13 @@ afterAll(async () => {
 	await track?.dispose();
 });
 
+it("offers neither email recovery nor an unconfigured provider after a sign-up refusal", async () => {
+	const html = await (await track.fetch(`${origin}/login?error=SIGN_UP_CLOSED`)).text();
+	expect(html).toContain("Already a member?");
+	expect(html).not.toContain("linked account on GitHub");
+	expect(html).not.toContain('href="/forgot-password"');
+});
+
 let clients = 0;
 
 function post(path: string, body: object) {

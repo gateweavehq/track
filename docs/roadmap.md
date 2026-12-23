@@ -110,6 +110,11 @@ Where Gateweave Track is going, in order. Dates are deliberately absent; each ph
 - **OpenID Connect sign-in.** Sign in through any OpenID Connect provider, set up by
   configuration, so a person's [Gateweave ID](ecosystem.md#identity-and-workspaces) account
   opens Track without a new password. Without that configuration nothing changes.
+- **Agents that triage and work on issues.** Gateweave Agents has two ready-made agents that use the
+  agent members and webhooks above: "Triage Track issues" labels, prioritizes and comments on new
+  issues, points out likely duplicates and says when an issue belongs to another team, and
+  "Work on Track issues" works on an assigned issue and proposes a pull request (see
+  [ecosystem.md](ecosystem.md#agents-are-members)).
 
 ## Next: launch
 
@@ -117,11 +122,3 @@ Where Gateweave Track is going, in order. Dates are deliberately absent; each ph
   [How Track syncs](https://gateweave.com/blog/how-track-syncs), on how a Durable Object per
   workspace, an oplog and a local replica make a fast, offline-capable app on serverless
   infrastructure.
-
-## After launch
-
-- An AI triage agent that labels, deduplicates and routes new issues through the same mutations
-  people use (see [ecosystem.md](ecosystem.md#agents-are-members)). It runs in Gateweave Agents,
-  on the agent members and webhooks above.
-- Assigning an issue to an agent that works on it and proposes a pull request: Gateweave Agents'
-  "Work on Track issues", on an agent member's key and webhook.

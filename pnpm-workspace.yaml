@@ -20,6 +20,25 @@ allowBuilds:
   sharp: true
   workerd: true
 
+minimumReleaseAgeExclude:
+  # Trusted toolchain (AGT-341): these may track their latest release; everything else waits
+  # 14 days. Each tool's platform binaries and lockstep packages are released with it, so they
+  # are named too: without them the tool's own exemption cannot resolve. A bump is still its own
+  # PR with green CI.
+  - typescript
+  - "@typescript/typescript-*"
+  - wrangler
+  - "@cloudflare/workers-utils"
+  - miniflare
+  - workerd
+  - "@cloudflare/workerd-*"
+  - "@cloudflare/vitest-plugin"
+  - "@cloudflare/workers-types"
+  - vitest
+  - "@vitest/*"
+  - pnpm
+  - "@pnpm/exe.*"
+
 # undici below 7.30.1 has high advisories (GHSA-xjj6-f33q-929c, GHSA-4w7w-5xrc-9h26,
 # GHSA-2m5v-pch6-74hx and others). It only comes in through miniflare, for local dev and tests.
 overrides:

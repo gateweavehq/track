@@ -11,9 +11,9 @@ describe("signInRefusal", () => {
 		expect(signInRefusal("account_not_linked")).toContain("already has an account");
 	});
 
-	it("gives a closed server's words, the same for every address", () => {
+	it("offers the same way back to existing members without disclosing any account", () => {
 		expect(signInRefusal("SIGN_UP_CLOSED")).toBe(
-			"This server takes new accounts by invitation. Ask whoever runs it to invite you.",
+			"New accounts are by invitation only. Already a member? Use your usual Track sign-in method.",
 		);
 	});
 
