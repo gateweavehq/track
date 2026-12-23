@@ -21,6 +21,23 @@ allowBuilds:
   workerd: true
 
 minimumReleaseAgeExclude:
+  # Trusted toolchain (AGT-341): these may track their latest release; everything else waits
+  # 14 days. Each tool's platform binaries and lockstep packages are released with it, so they
+  # are named too: without them the tool's own exemption cannot resolve. A bump is still its own
+  # PR with green CI.
+  - typescript
+  - "@typescript/typescript-*"
+  - wrangler
+  - miniflare
+  - workerd
+  - "@cloudflare/workerd-*"
+  - "@cloudflare/vitest-plugin"
+  - "@cloudflare/workers-types"
+  - vitest
+  - "@vitest/*"
+  - pnpm
+  - "@pnpm/exe.*"
+  # Version-pinned exceptions for single releases.
   - "@better-auth/core@1.7.16"
   - "@better-auth/drizzle-adapter@1.7.16"
   - "@better-auth/kysely-adapter@1.7.16"
