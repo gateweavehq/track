@@ -8,6 +8,41 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.55.5] - 2026-12-24
+
+Members who already have an account are no longer told to ask for an invitation, pages send a
+Permissions-Policy header, and pnpm moves past a critical advisory. There is no sync protocol change
+(it stays at 38), and there are no migrations.
+
+### Fixed
+
+- **Members can sign in without being told they need an invitation.** On a server that takes new
+  accounts by invitation, the sign-in page told everyone, members too, to ask whoever runs it for an
+  invitation. It now says that members need no new invitation. A refused sign-in points to the
+  GitHub account linked to Track and to a Track password reset for the address you typed, kept out
+  of the address bar, and the forgot-password page names Track and can be tried again safely. Who
+  may register is unchanged. ([#554](https://github.com/gateweavehq/track/pull/554))
+
+### Security
+
+- **HTML pages and the request form send a Permissions-Policy header.** It turns off the camera,
+  the microphone, location, payments and USB, none of which Track uses, so a script that got into a
+  page cannot ask for them. ([#564](https://github.com/gateweavehq/track/pull/564),
+  [#565](https://github.com/gateweavehq/track/pull/565))
+- **pnpm 12.28.0.** pnpm 12.4.2 carries the critical advisory GHSA-jg5c-8mvg-5wph. `packageManager`
+  now names 12.28.0, so Corepack uses it when you build a self-hosted copy.
+  ([#560](https://github.com/gateweavehq/track/pull/560))
+
+### Changed
+
+- **Dependency versions must be at least 14 days old.** `pnpm-workspace.yaml` sets
+  `minimumReleaseAge` to 14 days, so a frozen install refuses a lockfile with a younger version. A
+  named set of trusted tools (TypeScript, wrangler, miniflare, workerd, the Vitest plugin,
+  workers-types, Vitest and pnpm) may follow their latest release.
+  ([#551](https://github.com/gateweavehq/track/pull/551),
+  [#562](https://github.com/gateweavehq/track/pull/562),
+  [#553](https://github.com/gateweavehq/track/pull/553))
+
 ## [0.55.4] - 2026-12-19
 
 The GitHub import reads its pages more carefully. There is no sync protocol change (it stays at 38), and there are no migrations.
