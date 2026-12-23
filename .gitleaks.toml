@@ -422,6 +422,14 @@ regexTarget = "secret"
 regexes = ['''^sk_live_abcdefghijk$''']
 
 [[allowlists]]
+description = "devin-desk unit test fixture: made-up queue keys in a synthetic job, not credentials"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^tools/devin\-desk/policy\.test\.cjs$''']
+regexTarget = "secret"
+regexes = ['''^desk\-1234567890abcdef$''']
+
+[[allowlists]]
 description = "Track portable-boundary test: synthetic protected feedback text"
 condition = "AND"
 targetRules = ["generic-api-key"]
