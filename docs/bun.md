@@ -58,8 +58,9 @@ always fails. So does a high one: Bun's report leaves out the paths that an exce
 ## Copies made with the Deploy button
 
 A copy made before this change installs with pnpm. When it takes this change, `pnpm-lock.yaml` is
-gone, so a build or deploy command that starts with `pnpm` must change to Bun (`bun install`,
-`bun run deploy`) under Settings › Build.
+gone, and a build command that starts with `pnpm` stops with `Unsupported package manager
+specification (bun@1.5.0)`. So set `npm run build` and `npm run deploy` under Settings › Build
+before the update. See [Updating](self-hosting.md#updating).
 
 ## Reverting the move
 
