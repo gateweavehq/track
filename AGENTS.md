@@ -135,6 +135,8 @@ These are load-bearing. Breaking one breaks users' data or security, usually sil
   `pnpm test:perf` fails when a median goes over its budget in `perf/budgets.ts`, and writes the
   numbers to the job summary. In CI the local server keeps its state in memory (`TRACK_E2E_STATE_DIR`), since the
   runner's disk stalls and production's storage is not that disk. CI runs it as the `perf` job; it is not part of `pnpm verify`.
+  Each open is also split by the app's marks into server checks, reading the local copy and
+  drawing the list (`server+load+render`), so a slow run names the part that stalled.
   Never loosen a budget to pass; find what got slower. `perf/machine-probe.mjs` runs beside the
   browsers and notes when the machine itself stalled, and each number says so, which tells a busy
   machine from a slower app.

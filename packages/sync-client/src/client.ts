@@ -63,6 +63,13 @@ export interface SyncClientOptions {
 	 * client then retries right away instead of waiting out its backoff.
 	 */
 	wake?: (retry: () => void) => () => void;
+	/**
+	 * Called once, when the copy kept in `persistence` has been read into the state, before this
+	 * tab asks to lead. If storage fails, the empty copy in memory that replaces it counts. Not
+	 * called when stored changes are unreadable, or when the client closes first. The app marks
+	 * the moment for its performance budgets.
+	 */
+	onStoredLoaded?: () => void;
 	retry?: { minDelay?: number; maxDelay?: number };
 	keepalive?: { interval?: number; timeout?: number };
 }
@@ -299,6 +306,7 @@ export class SyncClient {
 		this.#clientId = stored.clientId;
 		for (const { id } of stored.pending) this.#restored.add(id);
 		this.#load(stored);
+		this.#options.onStoredLoaded?.();
 		this.#role = "follower";
 		this.#releaseHeld();
 		this.#unwake = this.#options.wake?.(this.retryNow);
