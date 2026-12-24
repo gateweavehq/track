@@ -236,6 +236,20 @@ describe("deciding a request", () => {
 		expect(yes?.decision?.closedBy).toMatchObject({ id: "a2", authorId: alice.id });
 	});
 
+	it("keeps the first closer's decision after it is deleted, across issues", async () => {
+		const { w, send } = await setup();
+		await send(owner, add("q1", { type: "decision", waiting_on: [alice.id] }));
+		await send(owner, add("q2", { type: "decision", waiting_on: [bob.id] }));
+		await send(alice, add("a1", { type: "ack", ack_of: "q1", outcome: "blocked" }, "two"));
+		await send(alice, { name: "comment.delete", args: { id: "a1" } });
+		const rows = await w.comments("one");
+		expect(rows.find((c) => c.id === "q1")?.decision).toMatchObject({
+			state: "blocked",
+			closedBy: { id: "a1" },
+		});
+		expect(rows.find((c) => c.id === "q2")?.decision).toEqual({ state: "asked" });
+	});
+
 	it("never lets an outcome from outside the recipients decide", async () => {
 		const { w, send } = await setup();
 		await send(owner, add("q", { type: "decision", waiting_on: [alice.id] }));

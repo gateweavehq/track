@@ -90,8 +90,10 @@ request it is refused. An outcome from a non-recipient decides nothing, as its `
 `get_issue` gives each request that asks for a reply a `state`: `asked` while open, `answered`
 for a plain answer, `superseded`, or the outcome of the answer that closed it. A decided request
 also carries a `receipt`: both comment IDs with the SHA-256 of their text as it is now, the
-member account that answered and when, and `request_edited_after` when the request's text changed
-after the answer. The receipt names an account, not a person: an agent that writes under
+member account that answered and when, `request_edited_after` when the request's text changed
+after the answer (or in its millisecond: writes are stamped by the clock, so the flag may warn
+without need but never misses an edit), and `answer_edited_after` when the answer's text changed
+since it was written. An edited answer keeps its outcome. The receipt names an account, not a person: an agent that writes under
 someone's account answers as them.
 
 Routed comments expose `body_hash` (SHA-256 of stored UTF-8 text). The change feed carries

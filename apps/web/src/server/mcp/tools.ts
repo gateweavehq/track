@@ -259,8 +259,11 @@ const receiptOutput = z
 		request_edited_after: z
 			.boolean()
 			.describe(
-				"True when the request's text changed after the answer, so the hash is not what was answered.",
+				"True when the request's text changed after the answer, or in the same millisecond, so the hash may not be what was answered.",
 			),
+		answer_edited_after: z
+			.boolean()
+			.describe("True when the answer's text changed after it was written; its outcome stands."),
 	})
 	.describe("What was decided, by which account and when.");
 const commentOutput = z.looseObject({
@@ -2362,11 +2365,19 @@ type RoutedComment = Comment & {
 	routing?: CommentRouting;
 	decision?: {
 		state: "asked" | "answered" | "superseded" | RequestOutcome;
-		closedBy?: { id: string; authorId: string; createdAt: number; body: string };
+		closedBy?: { id: string; authorId: string; createdAt: number; updatedAt: number; body: string };
 	};
 };
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/**
+ * Whether a comment may have been edited at or after `at`. Writes carry the clock's millisecond,
+ * not their order, so an edit in the answer's own millisecond counts as after it: the receipt may
+ * warn without need, but never hides an edit. An unedited request is never flagged.
+ */
+const editedSince = (comment: { createdAt: number; updatedAt: number }, at: number) =>
+	comment.updatedAt > comment.createdAt && comment.updatedAt >= at;
 
 function commentView(directory: Directory, comment: RoutedComment): CommentOutput {
 	const routing = comment.routing;
@@ -2385,7 +2396,8 @@ function commentView(directory: Directory, comment: RoutedComment): CommentOutpu
 				answer_hash: sha256(decided.body),
 				decided_by: actorOf(directory, decided.authorId),
 				decided_at: new Date(decided.createdAt).toISOString(),
-				request_edited_after: comment.updatedAt > decided.createdAt,
+				request_edited_after: editedSince(comment, decided.createdAt),
+				answer_edited_after: decided.updatedAt > decided.createdAt,
 			},
 		}),
 		...(routing && {

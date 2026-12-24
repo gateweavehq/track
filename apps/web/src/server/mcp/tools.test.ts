@@ -715,7 +715,13 @@ describe("Track MCP tools", () => {
 	it("shows a decided request's state and receipt, and an open one's state alone", async () => {
 		await created({ title: "Decide" });
 		const issueId = workspace.issues_[0]?.id ?? "";
-		const answer = { id: "a", authorId: me.id, createdAt: 2_000, body: "Approved, go." };
+		const answer = {
+			id: "a",
+			authorId: me.id,
+			createdAt: 2_000,
+			updatedAt: 2_000,
+			body: "Approved, go.",
+		};
 		workspace.comments_.push(
 			{
 				id: "q",
@@ -752,10 +758,57 @@ describe("Track MCP tools", () => {
 				decided_by: me.email,
 				decided_at: new Date(2_000).toISOString(),
 				request_edited_after: false,
+				answer_edited_after: false,
 			},
 		});
 		expect(open).toMatchObject({ state: "asked" });
 		expect(open).not.toHaveProperty("receipt");
+	});
+
+	it("flags a request edited in the answer's millisecond, but not one never edited", async () => {
+		await created({ title: "Same millisecond" });
+		const issueId = workspace.issues_[0]?.id ?? "";
+		const decided = (
+			id: string,
+			createdAt: number,
+			updatedAt: number,
+			answerUpdatedAt = 2_000,
+		) => ({
+			id,
+			issueId,
+			body: "Ship it?",
+			authorId: me.id,
+			createdAt,
+			updatedAt,
+			routing: { type: "decision" as const, waiting_on: [me.id], requires_reply: true },
+			decision: {
+				state: "approved" as const,
+				closedBy: {
+					id: `${id}-answer`,
+					authorId: me.id,
+					createdAt: 2_000,
+					updatedAt: answerUpdatedAt,
+					body: "Yes.",
+				},
+			},
+		});
+		workspace.comments_.push(
+			decided("same-ms-edit", 1_000, 2_000),
+			decided("same-ms-unedited", 2_000, 2_000),
+			decided("edited-before", 1_000, 1_500),
+			decided("answer-edited", 1_000, 1_000, 2_500),
+		);
+		const issue = (
+			await call("get_issue", { workspace: "acme", key: "ENG-1", comments: { last: 5 } })
+		).structuredContent as { comments: { id: string; receipt: Record<string, unknown> }[] };
+		const receipt = (id: string) => issue.comments.find((c) => c.id === id)?.receipt;
+		expect(receipt("same-ms-edit")).toMatchObject({ request_edited_after: true });
+		expect(receipt("same-ms-unedited")).toMatchObject({ request_edited_after: false });
+		expect(receipt("edited-before")).toMatchObject({ request_edited_after: false });
+		expect(receipt("answer-edited")).toMatchObject({
+			request_edited_after: false,
+			answer_edited_after: true,
+		});
 	});
 
 	it("recovers an exact comment retry after the first write's reply is lost", async () => {

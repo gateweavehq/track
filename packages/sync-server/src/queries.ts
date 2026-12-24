@@ -58,7 +58,7 @@ import {
 	toTeam,
 	toTemplate,
 } from "./state";
-import { type RequestDecision, requestDecision } from "./waiting";
+import { type RequestDecision, requestDecisions } from "./waiting";
 
 // Reads for server-side clients, which ask for a slice of the workspace instead of a replica.
 
@@ -355,17 +355,24 @@ export type CommentWithRouting = Comment & {
 
 export function findComments(db: Db, issueId: string): CommentWithRouting[] {
 	if (!findIssueById(db, issueId)) return [];
-	return db
+	const rows = db
 		.select()
 		.from(schema.comments)
 		.where(and(eq(schema.comments.issueId, issueId), isNull(schema.comments.deletedAt)))
 		.orderBy(asc(schema.comments.createdAt), asc(schema.comments.id))
-		.all()
-		.map((row) => ({
+		.all();
+	const decisions = requestDecisions(
+		db,
+		rows.filter((row) => row.routing?.requires_reply).map((row) => row.id),
+	);
+	return rows.map((row) => {
+		const decision = decisions.get(row.id);
+		return {
 			...toComment(row),
 			...(row.routing && { routing: row.routing }),
-			...(row.routing?.requires_reply && { decision: requestDecision(db, row.id) }),
-		}));
+			...(row.routing?.requires_reply && decision && { decision }),
+		};
+	});
 }
 
 /** A live project's updates, the latest first. */
