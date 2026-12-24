@@ -13,7 +13,7 @@
 			"packages/*"
 		],
 		"catalog": {
-			"@cloudflare/vitest-plugin": "1.10.3",
+			"@cloudflare/vitest-plugin": "1.11.3",
 			"@testing-library/react": "16.3.3",
 			"drizzle-kit": "0.31.11",
 			"drizzle-orm": "0.45.4",
@@ -21,7 +21,7 @@
 			"happy-dom": "21.0.4",
 			"typescript": "7.0.2",
 			"vitest": "5.1.2",
-			"wrangler": "4.171.0",
+			"wrangler": "4.173.1",
 			"zod": "4.6.7"
 		}
 	},
@@ -35,8 +35,9 @@
 		"deploy": "bun run --cwd apps/web deploy",
 		"wrangler": "bun run --cwd apps/web wrangler --cwd ../..",
 		"typecheck": "bun run --workspaces --if-present typecheck",
+		"repair:lock": "node scripts/repair-lock.mjs",
 		"audit:dependencies": "node scripts/check-dependency-audit.mjs",
-		"test": "bun run --workspaces --if-present test && node --test scripts/update-copy.test.mjs scripts/claim.test.mjs scripts/smoke-signal.test.mjs scripts/doctor.test.mjs scripts/external-grant-cleanup.test.mjs scripts/check-dependency-audit.test.mjs scripts/dependabot-policy.test.mjs scripts/install-policy.test.mjs scripts/test-files.test.mjs",
+		"test": "bun run --workspaces --if-present test && node --test scripts/update-copy.test.mjs scripts/claim.test.mjs scripts/smoke-signal.test.mjs scripts/doctor.test.mjs scripts/external-grant-cleanup.test.mjs scripts/check-dependency-audit.test.mjs scripts/dependabot-policy.test.mjs scripts/install-policy.test.mjs scripts/repair-lock.test.mjs scripts/test-files.test.mjs",
 		"docs:mcp": "bun run --cwd apps/web docs:mcp",
 		"test:e2e": "bun run --cwd apps/web test:e2e",
 		"test:perf": "bun run --cwd apps/web test:perf",
