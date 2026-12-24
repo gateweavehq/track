@@ -457,6 +457,7 @@ describe("taking an assistant's access back", () => {
 			.bind(email)
 			.first<{ id: string }>();
 		if (!person) throw new Error("The test person was not stored");
+		const personId = person.id;
 
 		async function organization(name: string, slug: string) {
 			const created = await authApi("/organization/create", cookie, { name, slug });
@@ -499,7 +500,7 @@ describe("taking an assistant's access back", () => {
 				.prepare(
 					"INSERT INTO oauth_consent(id,client_id,user_id,reference_id,scopes,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
 				)
-				.bind(id, clientId, person.id, referenceId, JSON.stringify(scopes), now, now)
+				.bind(id, clientId, personId, referenceId, JSON.stringify(scopes), now, now)
 				.run();
 		}
 
