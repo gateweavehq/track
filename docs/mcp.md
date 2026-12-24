@@ -93,7 +93,8 @@ also carries a `receipt`: both comment IDs with the SHA-256 of their text as it 
 member account that answered and when, `request_edited_after` when the request's text changed
 after the answer (or in its millisecond: writes are stamped by the clock, so the flag may warn
 without need but never misses an edit), and `answer_edited_after` when the answer's text changed
-since it was written. An edited answer keeps its outcome. The receipt names an account, not a person: an agent that writes under
+since it was written. An edited answer keeps its outcome. Both read the issue's edit history, so a
+comment imported with its original date, or an answer that was deleted, is not taken for edited. The receipt names an account, not a person: an agent that writes under
 someone's account answers as them.
 
 Routed comments expose `body_hash` (SHA-256 of stored UTF-8 text). The change feed carries
