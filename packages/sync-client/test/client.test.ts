@@ -102,6 +102,31 @@ describe("connecting", () => {
 		expect(client.getState().members.get("alice")?.name).toBe("Alice");
 	});
 
+	it("reports once that the stored copy is in the state, before going live", async () => {
+		const ws = setup();
+		const persistence = new MemoryPersistence();
+		const first = await ws.live("alice", { persistence });
+		const { args: team } = make.team();
+		await first.mutate({ name: "team.create", args: team });
+		await first.close();
+
+		const seen: { teams: number; connection: string }[] = [];
+		const offline = ws.network("alice");
+		offline.offline();
+		const again = ws.client("alice", {
+			persistence,
+			network: offline,
+			onStoredLoaded: () =>
+				seen.push({
+					teams: again.getState().teams.size,
+					connection: again.getStatus().connection,
+				}),
+		});
+		await waitFor(() => seen.length > 0);
+		// Read from the stored copy alone: this client has no connection to load from.
+		expect(seen).toEqual([{ teams: 1, connection: "connecting" }]);
+	});
+
 	it("catches up on changes made while it was away", async () => {
 		const ws = setup();
 		const persistence = new MemoryPersistence();
