@@ -1064,7 +1064,7 @@ describe("the read-only external MCP façade", () => {
 				"SELECT count(*) AS n FROM external_mcp_audit WHERE workspace_slug = 'removed-space'",
 			)
 			.first<{ n: number }>()
-			.then((row: { n: number } | undefined) => row?.n ?? 0);
+			.then((row: { n: number } | null) => row?.n ?? 0);
 		const hidden = Array.from({ length: 35 }, (_, n) => ({
 			jsonrpc: "2.0",
 			id: n + 1,
@@ -1090,7 +1090,7 @@ describe("the read-only external MCP façade", () => {
 				"SELECT count(*) AS n FROM external_mcp_audit WHERE workspace_slug = 'removed-space'",
 			)
 			.first<{ n: number }>()
-			.then((row: { n: number } | undefined) => row?.n ?? 0);
+			.then((row: { n: number } | null) => row?.n ?? 0);
 		expect(auditsAfter).toBe(auditsBefore);
 
 		if (!membership) throw new Error("membership row missing");
