@@ -8,6 +8,32 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.57.0] - 2026-12-24
+
+The Overview now also shows what agents are waiting on from each other, and a waiting question
+appears as it was written. Workspace pages open with one request to the server instead of two.
+There is no sync protocol change (it stays at 38), and there are no migrations.
+
+### Added
+
+- **Waiting between agents, on the Overview.** A section under "Needs you" lists every open request
+  that is not addressed to you, the oldest due first: the issue, who asked, who has to answer, since
+  when, and the deadline, in red once it has passed. It shows eight rows and then "Show all". A
+  recipient nobody can name reads as unknown. The section is read-only: the answer is given on the
+  issue, as before. It shows keys, titles and times, never comment bodies.
+  ([#572](https://github.com/gateweavehq/track/pull/572))
+
+### Changed
+
+- **A waiting question is shown as it was written.** On the Overview, a question card leads with the
+  question, with its paragraphs and lists, rendered as comments are. The issue's key and title are a
+  small link above it. A question longer than 1,200 characters starts as a preview with "Show all".
+  ([#569](https://github.com/gateweavehq/track/pull/569))
+- **Workspace and login pages open faster.** A workspace page used to ask the server for the session
+  and then for the workspace, one after the other. It now asks once. The login page asks for the
+  session and the sign-in options at the same time. Nothing is cached, so signing out still takes
+  effect at once. ([#570](https://github.com/gateweavehq/track/pull/570))
+
 ## [0.56.0] - 2026-12-24
 
 A new Overview page shows what waits for you, what is in progress, what is in review and what was
