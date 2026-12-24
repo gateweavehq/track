@@ -333,7 +333,7 @@ const pullRequestPayload = z.object({
 		state: z.enum(["open", "closed"]),
 		draft: z.boolean().optional(),
 		merged_at: z.string().nullable().optional(),
-		head: z.object({ ref: z.string() }),
+		head: z.object({ ref: z.string(), sha: z.string().optional() }),
 		user: z.object({ login: z.string() }).nullable(),
 		created_at: z.string(),
 	}),
@@ -437,6 +437,9 @@ class GitHubEvents {
 			url: pr.html_url,
 			state,
 			branch: cleanText(pr.head.ref),
+			// A new commit reports itself with its own SHA; a delivery that carries none keeps
+			// what an earlier one stored rather than forgetting it.
+			revision: pr.head.sha ?? existing?.revision ?? null,
 			author: pr.user ? cleanText(pr.user.login) : null,
 			issueIds: [...references.keys()],
 			closingIssueIds: [...references].filter(([, ref]) => ref.closing).map(([key]) => key),
@@ -636,6 +639,7 @@ function samePullRequest(a: schema.PullRequestRow, b: schema.PullRequestRow): bo
 		a.title === b.title &&
 		a.state === b.state &&
 		a.branch === b.branch &&
+		a.revision === b.revision &&
 		a.repository === b.repository &&
 		a.url === b.url &&
 		a.author === b.author &&

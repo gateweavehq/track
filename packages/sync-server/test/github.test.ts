@@ -100,11 +100,12 @@ interface PullRequestFields {
 	draft?: boolean;
 	merged_at?: string | null;
 	branch?: string;
+	sha?: string;
 	user?: { login: string } | null;
 }
 
 function pullRequest(action: string, fields: PullRequestFields = {}) {
-	const { branch = "eng-1-fix-login", ...rest } = fields;
+	const { branch = "eng-1-fix-login", sha = "0".repeat(40), ...rest } = fields;
 	return {
 		action,
 		repository: { full_name: "acme/app" },
@@ -117,7 +118,7 @@ function pullRequest(action: string, fields: PullRequestFields = {}) {
 			state: "open",
 			draft: false,
 			merged_at: null,
-			head: { ref: branch },
+			head: { ref: branch, sha },
 			user: { login: "octocat" },
 			created_at: "2026-10-30T12:00:00Z",
 			...rest,
@@ -550,6 +551,19 @@ describe("pull requests", () => {
 			"issue-3": "in_review",
 		});
 		expect((await pullRequests(workspace))[0]?.state).toBe("closed");
+	});
+
+	it("store the head revision and update it on a synchronize, without moving issues again", async () => {
+		const { workspace, as, deliver } = await setup();
+		const shaA = "a".repeat(40);
+		const shaB = "b".repeat(40);
+		await deliver("pull_request", pullRequest("opened", { sha: shaA }));
+		expect((await pullRequests(workspace))[0]?.revision).toBe(shaA);
+		// Someone moves the issue on purpose; a new commit must update the revision alone.
+		await setStatus(workspace, as, "issue-1", "in_progress");
+		await deliver("pull_request", pullRequest("synchronize", { sha: shaB }));
+		expect((await pullRequests(workspace))[0]?.revision).toBe(shaB);
+		expect((await statuses(workspace))["issue-1"]).toBe("in_progress");
 	});
 
 	it("are not kept when they mention no issue of the workspace", async () => {

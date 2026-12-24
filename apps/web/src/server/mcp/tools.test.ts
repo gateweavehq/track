@@ -1739,6 +1739,7 @@ describe("Track MCP tools", () => {
 			url: "https://github.com/acme/app/pull/7",
 			state: "open",
 			branch: "eng-1-fix-login",
+			revision: "0".repeat(40),
 			author: "octocat",
 			issueIds: [issueId],
 			closingIssueIds: [issueId],

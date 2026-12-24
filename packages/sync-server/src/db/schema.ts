@@ -564,6 +564,8 @@ export const pullRequests = sqliteTable("pull_requests", {
 	url: text("url").notNull(),
 	state: text("state", { enum: PULL_REQUEST_STATES }).notNull(),
 	branch: text("branch").notNull(),
+	/** The head commit's SHA, so a review can name the exact revision it judged. Null on rows written before this column. */
+	revision: text("revision"),
 	author: text("author"),
 	issueIds: text("issue_ids", { mode: "json" }).$type<string[]>().notNull(),
 	closingIssueIds: text("closing_issue_ids", { mode: "json" }).$type<string[]>().notNull(),
