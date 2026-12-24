@@ -5,7 +5,10 @@ import type { getWorkspace } from "./workspace";
 // server for: ids, names, roles and the deployment's legal links. The issues themselves live in
 // each workspace's replica.
 
-export type KnownWorkspace = NonNullable<Awaited<ReturnType<typeof getWorkspace>>>;
+export type KnownWorkspace = Exclude<
+	NonNullable<Awaited<ReturnType<typeof getWorkspace>>>,
+	{ signedOut: true }
+>;
 
 interface Memory {
 	userId: string;
