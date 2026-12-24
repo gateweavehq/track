@@ -31,8 +31,11 @@ A command for one package names its folder: `bun run --cwd packages/sync-server 
   no longer listed: 0.35.5 has no install script and takes its binary from an optional package.
 - `scripts/install-policy.test.mjs` checks these rules against a loopback registry, that the
   toolchain's locked binaries are all exempt, and that `bun.lock` keeps the fields that choose the
-  right Linux binary. If that test fails after an automatic update, start from `main`, apply the
-  change to `package.json` alone and run `bun install --lockfile-only`.
+  right Linux binary. Dependabot's updates drop those fields. When that test fails on one, start a
+  branch from the latest `main` and run `bun run repair:lock <number>` with the pull request's
+  number. It takes over the changes to `package.json` files, makes the lock again from `main`'s, and
+  stops at a version or hash that neither the pull request nor `main` has. Open the result as a pull
+  request of its own and close Dependabot's.
 - `scripts/test-files.test.mjs` fails when a test file falls outside its runner's pattern or a
   `node:test` file is not named in a `test` script, instead of letting it drop out of every run.
 
@@ -54,8 +57,9 @@ always fails. So does a high one: Bun's report leaves out the paths that an exce
 ## Copies made with the Deploy button
 
 A copy made before this change installs with pnpm. When it takes this change, `pnpm-lock.yaml` is
-gone, so a build or deploy command that starts with `pnpm` must change to Bun (`bun install`,
-`bun run deploy`) under Settings › Build.
+gone, and a build command that starts with `pnpm` stops with `Unsupported package manager
+specification (bun@1.5.0)`. So set `npm run build` and `npm run deploy` under Settings › Build
+before the update. See [Updating](self-hosting.md#updating).
 
 ## Reverting the move
 
