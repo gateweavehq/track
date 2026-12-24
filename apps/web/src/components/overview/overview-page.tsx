@@ -4,6 +4,7 @@ import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { Link } from "@tanstack/react-router";
 import { ExternalLink } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Markdown } from "#/components/markdown";
 import { MemberAvatar } from "#/components/members/member-avatar";
 import { Button } from "#/components/ui/button";
 import { Textarea } from "#/components/ui/textarea";
@@ -37,6 +38,8 @@ import { getWaitingRequests, type WaitingRequest, type WaitingRequests } from "#
 
 /** Rows a section shows before "Show all". */
 const FIRST_ROWS = 8;
+/** A question up to this length shows whole; a longer one starts as a preview. */
+const SHOWN_WHOLE = 1_200;
 /** Comments arrive in bursts: ask again once they have settled. */
 const ASK_AGAIN_MS = 1_500;
 /** While they keep coming, ask at least this often. */
@@ -413,19 +416,37 @@ function NeedsYouCard({
 	now: number;
 	onAnswer: (item: NeedsYou, body: string) => Promise<void>;
 }) {
+	const long = item.body.length > SHOWN_WHOLE;
+	const [whole, setWhole] = useState(false);
 	return (
-		<li className="rounded-lg border">
-			<Link
-				to="/$workspace/issue/$issueKey"
-				params={{ workspace, issueKey: item.key }}
-				className="block space-y-1.5 rounded-t-lg p-3 outline-none hover:bg-accent/40 focus-visible:ring-1 focus-visible:ring-ring"
-			>
-				<span className="block text-sm font-medium">{item.title}</span>
-				<span className="line-clamp-4 block text-sm wrap-anywhere text-muted-foreground">
-					{commentPreview(item.body, 400)}
-				</span>
-				<span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-					<span className="font-mono">{item.key}</span>
+		<li className="min-w-0 rounded-lg border">
+			<div className="space-y-2 p-3">
+				<Link
+					to="/$workspace/issue/$issueKey"
+					params={{ workspace, issueKey: item.key }}
+					className="flex min-w-0 items-baseline gap-2 rounded text-xs text-muted-foreground outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
+				>
+					<span className="shrink-0 font-mono">{item.key}</span>
+					<span className="truncate">{item.title}</span>
+				</Link>
+				{long && !whole ? (
+					<p className="text-sm wrap-anywhere">{commentPreview(item.body, 400)}</p>
+				) : (
+					<Markdown source={item.body} className="wrap-anywhere" />
+				)}
+				{long && (
+					<Button
+						variant="link"
+						size="sm"
+						className="h-auto p-0"
+						aria-expanded={whole}
+						aria-label={`${whole ? "Show less" : "Show all"} of the question on ${item.key}`}
+						onClick={() => setWhole(!whole)}
+					>
+						{whole ? "Show less" : "Show all"}
+					</Button>
+				)}
+				<p className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
 					<span>
 						{author}, {formatRelative(item.askedAt, now)}
 					</span>
@@ -434,8 +455,8 @@ function NeedsYouCard({
 							{item.overdue ? "Was due" : "Due"} {formatDateTime(item.dueAt)}
 						</span>
 					)}
-				</span>
-			</Link>
+				</p>
+			</div>
 			<AnswerForm item={item} onAnswer={onAnswer} />
 		</li>
 	);
