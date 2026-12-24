@@ -419,7 +419,7 @@ function NeedsYouCard({
 	const long = item.body.length > SHOWN_WHOLE;
 	const [whole, setWhole] = useState(false);
 	return (
-		<li className="rounded-lg border">
+		<li className="min-w-0 rounded-lg border">
 			<div className="space-y-2 p-3">
 				<Link
 					to="/$workspace/issue/$issueKey"
