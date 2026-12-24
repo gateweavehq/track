@@ -8,6 +8,29 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.58.0] - 2026-12-24
+
+An answer to a request can now say how it was decided, and an agent reading the issue gets a receipt
+for it. There is no sync protocol change (it stays at 38), and there are no migrations.
+
+### Added
+
+- **Approved, declined or blocked.** A recipient who answers a question, decision or review request
+  with `add_comment` can add `outcome` beside `ack_of`. `get_issue` gives each request a `state`
+  (`asked`, `answered`, `superseded`, or the outcome), and a decided request a `receipt`: both
+  comments with a SHA-256 of their text, the member account that answered and when, and whether
+  either text changed after the answer. An outcome from someone the request was not addressed to
+  decides nothing, and an outcome on a status note is refused. The receipt names an account, not a
+  person: an agent writing under someone's account answers as them.
+  ([#581](https://github.com/gateweavehq/track/pull/581))
+
+### Changed
+
+- **A slow open says which part was slow.** The app now marks when a workspace page's server checks
+  finish and when the device's copy is loaded, and the performance job reports each open as server
+  checks, loading and drawing next to its total. How a workspace opens is unchanged.
+  ([#557](https://github.com/gateweavehq/track/pull/557))
+
 ## [0.57.1] - 2026-12-24
 
 A security fix: password reset links are stored so that someone who can read the database, a backup
