@@ -400,9 +400,16 @@ export function createAuth(config: AuthConfig) {
 		secret: config.secret,
 		baseURL: config.baseURL,
 		database: drizzleAdapter(config.db, { provider: "sqlite", schema }),
-		// Track prunes ordinary verifications daily. An unfiltered bulk delete on lookup
-		// would also erase a connection whose cleanup is waiting for the next sweep.
-		verification: { disableCleanup: true },
+		verification: {
+			// Track prunes ordinary verifications daily. An unfiltered bulk delete on lookup
+			// would also erase a connection whose cleanup is waiting for the next sweep.
+			disableCleanup: true,
+			// Whoever holds a reset token holds the account, so a copy of the database or a backup
+			// must not hold one. "hashed" keeps no prefix on purpose: Better Auth also looks a
+			// token up under its plain identifier, and a hash stored under the prefix could be
+			// sent back as a token. Migration 0022 ended the links stored before this.
+			storeIdentifier: { default: "plain", overrides: { "reset-password:": "hashed" } },
+		},
 		telemetry: { enabled: false },
 		// Where a return from GitHub or the provider goes when it fails with nothing to say where it
 		// set out from: a state used already or never issued, or no state at all. Better Auth's own
