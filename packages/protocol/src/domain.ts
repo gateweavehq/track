@@ -493,6 +493,11 @@ export interface PullRequest {
 	url: string;
 	state: PullRequestState;
 	branch: string;
+	/**
+	 * The head commit's SHA as the last delivery reported it. A review verdict can name the exact
+	 * revision it judged; null only on rows written before the field existed.
+	 */
+	revision: string | null;
 	/** The GitHub login of whoever opened it. */
 	author: string | null;
 	issueIds: string[];
