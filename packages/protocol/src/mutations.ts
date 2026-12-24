@@ -54,6 +54,11 @@ export const calendarDate = z
 /** Points. Teams pick their own scale; 0 is a valid size, for work too small to count. */
 export const estimate = z.number().int().min(0).max(1000);
 export const MAX_COMMENT_BODY_LENGTH = 100_000;
+/** How a named recipient decided a request. A plain ack answers without deciding. */
+export const REQUEST_OUTCOMES = ["approved", "declined", "blocked"] as const;
+export type RequestOutcome = (typeof REQUEST_OUTCOMES)[number];
+/** The request types an outcome may answer; a status or design note has nothing to decide. */
+export const DECIDABLE_REQUEST_TYPES = ["question", "decision", "review-request"] as const;
 export const commentRoutingFields = z.strictObject({
 	type: z.enum(["question", "decision", "ack", "status", "design", "review-request"]).optional(),
 	waiting_on: z.array(id).max(100).optional(),
@@ -61,6 +66,12 @@ export const commentRoutingFields = z.strictObject({
 	due_at: z.iso.datetime({ offset: true }).optional(),
 	supersedes: id.optional(),
 	ack_of: id.optional(),
+	outcome: z
+		.enum(REQUEST_OUTCOMES)
+		.optional()
+		.describe(
+			"With ack_of: your answer to a question, decision or review request: approved, declined or blocked.",
+		),
 });
 
 export const commentRouting = commentRoutingFields
@@ -73,6 +84,7 @@ export const commentRouting = commentRoutingFields
 			...(input.due_at && { due_at: new Date(input.due_at).toISOString() }),
 			...(input.supersedes && { supersedes: input.supersedes }),
 			...(input.ack_of && { ack_of: input.ack_of }),
+			...(input.outcome && { outcome: input.outcome }),
 		};
 	})
 	.refine(
@@ -81,7 +93,11 @@ export const commentRouting = commentRoutingFields
 			(!value.requires_reply && value.type !== "question" && value.type !== "review-request"),
 		"A request must name at least one recipient.",
 	)
-	.refine((value) => !value.ack_of || !value.supersedes, "Use only one of ack_of and supersedes.");
+	.refine((value) => !value.ack_of || !value.supersedes, "Use only one of ack_of and supersedes.")
+	.refine(
+		(value) => !value.outcome || value.ack_of,
+		"An outcome answers a request: name it with ack_of.",
+	);
 /** Explicit defaults are equivalent to an ordinary comment, including on retries. */
 export function effectiveCommentRouting(value: z.infer<typeof commentRouting> | undefined) {
 	if (
