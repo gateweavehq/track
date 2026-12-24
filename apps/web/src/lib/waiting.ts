@@ -40,3 +40,46 @@ export const getWaitingRequests = createServerFn({ method: "GET" })
 			more: page.nextCursor !== null,
 		};
 	});
+
+/** A request that waits between other members — everything the overview shows of it. */
+export interface BetweenAgentsRequest {
+	commentId: string;
+	key: string;
+	title: string;
+	authorId: string;
+	/** Member ids that owe the answer; names resolve in the member's own replica. */
+	recipientIds: string[];
+	dueAt: string | null;
+	askedAt: number;
+}
+
+export interface BetweenAgentsRequests {
+	requests: BetweenAgentsRequest[];
+	more: boolean;
+}
+
+/**
+ * The open requests not addressed to the signed-in member, oldest due first. Null for
+ * non-members. Ids and times only: nothing here is beyond what the member's own replica holds.
+ */
+export const getWaitingBetweenAgents = createServerFn({ method: "GET" })
+	.validator(z.object({ workspace: z.string().min(1) }))
+	.handler(async ({ data }): Promise<BetweenAgentsRequests | null> => {
+		const { webhookAccess } = await import("#/server/webhooks");
+		const found = await webhookAccess(data.workspace, getRequest());
+		if (!found) return null;
+		const page = await found.stub.waitingWorkspace(found.member.id, LIMIT);
+		if (!page) return null;
+		return {
+			requests: page.items.map((item) => ({
+				commentId: item.commentId,
+				key: item.key,
+				title: item.title,
+				authorId: item.authorId,
+				recipientIds: item.recipients,
+				dueAt: item.due_at,
+				askedAt: item.created_at,
+			})),
+			more: page.nextCursor !== null,
+		};
+	});

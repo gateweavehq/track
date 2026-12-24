@@ -95,3 +95,87 @@ export async function waitingPage(
 	);
 	return { items, nextCursor: rows.length > limit ? (items.at(-1)?.commentId ?? null) : null };
 }
+
+export interface WorkspaceWaitingPage {
+	items: Array<{
+		key: string;
+		title: string;
+		commentId: string;
+		authorId: string;
+		/** Who owes the answer, as member ids; the page resolves their names in its own replica. */
+		recipients: string[];
+		type: CommentRouting["type"];
+		due_at: string | null;
+		created_at: number;
+	}>;
+	nextCursor: string | null;
+}
+
+/**
+ * Every open request in the workspace that is not addressed to the viewer, oldest due first, so
+ * the overview can show what agents wait on from each other. Track has no per-issue read scope:
+ * any member's replica holds every issue and comment, so membership at the gateway is the whole
+ * read boundary and nothing here names more than ids. No bodies are read at all.
+ */
+export function workspaceWaitingPage(
+	db: Db,
+	viewer: string,
+	limit: number,
+	after?: string,
+): WorkspaceWaitingPage | null {
+	if (!activeMember(db, viewer)) return null;
+	const due = sql<string>`coalesce(json_extract(${comments.routing}, '$.due_at'), 'Z')`;
+	const visible = and(
+		isNotNull(comments.routing),
+		isNull(comments.deletedAt),
+		isNull(issues.deletedAt),
+		sql`json_extract(${comments.routing}, '$.requires_reply') = 1`,
+		sql`not exists (select 1 from json_each(${comments.routing}, '$.waiting_on') as recipient where recipient.value = ${viewer})`,
+		unresolved,
+	);
+	const position =
+		after === undefined
+			? undefined
+			: db
+					.select({ due, at: comments.createdAt })
+					.from(comments)
+					.innerJoin(issues, eq(issues.id, comments.issueId))
+					.where(and(visible, eq(comments.id, after)))
+					.get();
+	if (after !== undefined && !position) return null;
+	const rows = db
+		.select({
+			id: comments.id,
+			authorId: comments.authorId,
+			routing: comments.routing,
+			createdAt: comments.createdAt,
+			title: issues.title,
+			team: teams.key,
+			number: issues.number,
+		})
+		.from(comments)
+		.innerJoin(issues, eq(issues.id, comments.issueId))
+		.innerJoin(teams, eq(teams.id, issues.teamId))
+		.where(
+			and(
+				visible,
+				position
+					? sql`(${due},${comments.createdAt},${comments.id}) > (${position.due},${position.at},${after})`
+					: undefined,
+			),
+		)
+		.orderBy(asc(due), asc(comments.createdAt), asc(comments.id))
+		.limit(limit + 1)
+		.all();
+	const items = rows.slice(0, limit).map((row) => ({
+		key: `${row.team}-${row.number}`,
+		title: row.title,
+		commentId: row.id,
+		authorId: row.authorId,
+		recipients: row.routing?.waiting_on ?? [],
+		type: row.routing?.type ?? ("status" as const),
+		due_at: row.routing?.due_at ?? null,
+		created_at: row.createdAt,
+	}));
+	return { items, nextCursor: rows.length > limit ? (items.at(-1)?.commentId ?? null) : null };
+}

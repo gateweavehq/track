@@ -13,6 +13,7 @@ import { actorName } from "#/lib/actors";
 import { formatDateTime, formatRelative } from "#/lib/dates";
 import { commentPreview } from "#/lib/inbox";
 import {
+	type BetweenAgents,
 	type Finished,
 	finished,
 	type InProgress,
@@ -22,6 +23,7 @@ import {
 	type OpenPullRequest,
 	type OverviewIssue,
 	openPullRequests,
+	waitingBetweenAgents,
 } from "#/lib/overview";
 import {
 	useActivitiesById,
@@ -34,7 +36,13 @@ import {
 	useTeamsById,
 } from "#/lib/queries";
 import { cn } from "#/lib/utils";
-import { getWaitingRequests, type WaitingRequest, type WaitingRequests } from "#/lib/waiting";
+import {
+	type BetweenAgentsRequests,
+	getWaitingBetweenAgents,
+	getWaitingRequests,
+	type WaitingRequest,
+	type WaitingRequests,
+} from "#/lib/waiting";
 
 /** Rows a section shows before "Show all". */
 const FIRST_ROWS = 8;
@@ -45,21 +53,25 @@ const ASK_AGAIN_MS = 1_500;
 /** While they keep coming, ask at least this often. */
 const ASK_AT_LEAST_MS = 10_000;
 
-export type WaitingState =
+export type WaitingState<Answer extends { more: boolean } = WaitingRequests> =
 	| { status: "loading" }
 	/** `answer`: the last good one. It is still worth answering, and may be incomplete. */
-	| { status: "failed"; answer: WaitingRequests | null }
+	| { status: "failed"; answer: Answer | null }
 	/** `checking`: something changed since the answer, and the server has not been asked again yet. */
-	| { status: "ready"; answer: WaitingRequests; checking: boolean };
+	| { status: "ready"; answer: Answer; checking: boolean };
 
 /**
  * What waits for the member's answer. The server decides it, so it is asked again when comments
  * change and when the person comes back to the tab. After a failed attempt the last good answer
  * stays, so a half-written reply does too, under a warning that something may be missing.
  */
-function useWaiting(workspace: string, comments: ReadonlyMap<string, Comment>) {
+function useWaiting<Answer extends { more: boolean }>(
+	workspace: string,
+	comments: ReadonlyMap<string, Comment>,
+	ask: (workspace: string) => Promise<Answer | null>,
+) {
 	const [last, setLast] = useState<{
-		answer: WaitingRequests | null;
+		answer: Answer | null;
 		failed: boolean;
 		workspace: string;
 		comments: ReadonlyMap<string, Comment>;
@@ -89,7 +101,7 @@ function useWaiting(workspace: string, comments: ReadonlyMap<string, Comment>) {
 		const timer = setTimeout(
 			async () => {
 				changedAt.current = null;
-				const answer = await getWaitingRequests({ data: { workspace } }).catch(() => null);
+				const answer = await ask(workspace).catch(() => null);
 				if (!current) return;
 				setLast((before) => ({
 					answer: answer ?? (before?.workspace === workspace ? before.answer : null),
@@ -104,9 +116,9 @@ function useWaiting(workspace: string, comments: ReadonlyMap<string, Comment>) {
 			current = false;
 			clearTimeout(timer);
 		};
-	}, [workspace, comments, tries]);
+	}, [workspace, comments, tries, ask]);
 
-	const state = useMemo<WaitingState>(() => {
+	const state = useMemo<WaitingState<Answer>>(() => {
 		if (!last || last.workspace !== workspace) return { status: "loading" };
 		if (last.failed || !last.answer) return { status: "failed", answer: last.answer };
 		return { status: "ready", answer: last.answer, checking: last.comments !== comments };
@@ -142,7 +154,20 @@ export function OverviewPage() {
 	const pullRequests = usePullRequestsById();
 	const proposals = useProposalCount();
 	const now = useMinuteClock(issues);
-	const { state, askAgain } = useWaiting(slug, comments);
+	const askWaiting = useCallback(
+		(workspace: string) => getWaitingRequests({ data: { workspace } }),
+		[],
+	);
+	const askBetween = useCallback(
+		(workspace: string) => getWaitingBetweenAgents({ data: { workspace } }),
+		[],
+	);
+	const { state, askAgain } = useWaiting(slug, comments, askWaiting);
+	const between = useWaiting(slug, comments, askBetween);
+	const askAgainBoth = useCallback(() => {
+		askAgain();
+		between.askAgain();
+	}, [askAgain, between.askAgain]);
 	const client = useSyncClient();
 	// The reference to the question is what takes it off the list, here and for agents.
 	const answer = useCallback(
@@ -166,6 +191,14 @@ export function OverviewPage() {
 		() => needsYou(requests ?? [], comments, issues, teams, now),
 		[requests, comments, issues, teams, now],
 	);
+	const betweenRows = useMemo(
+		() =>
+			waitingBetweenAgents(
+				between.state.status === "loading" ? [] : (between.state.answer?.requests ?? []),
+				now,
+			),
+		[between.state, now],
+	);
 	const working = useMemo(
 		() => inProgress(issues, comments, statuses, teams, now),
 		[issues, comments, statuses, teams, now],
@@ -188,13 +221,15 @@ export function OverviewPage() {
 				workspace={slug}
 				state={state}
 				waiting={waiting}
+				betweenState={between.state}
+				betweenRows={betweenRows}
 				proposals={proposals}
 				working={working}
 				reviews={reviews}
 				done={done}
 				members={members}
 				now={now}
-				onAskAgain={askAgain}
+				onAskAgain={askAgainBoth}
 				onAnswer={answer}
 			/>
 		</div>
@@ -206,6 +241,8 @@ export function OverviewSections({
 	workspace,
 	state,
 	waiting,
+	betweenState,
+	betweenRows,
 	proposals,
 	working,
 	reviews,
@@ -218,6 +255,8 @@ export function OverviewSections({
 	workspace: string;
 	state: WaitingState;
 	waiting: { items: NeedsYou[]; missing: WaitingRequest[] };
+	betweenState: WaitingState<BetweenAgentsRequests>;
+	betweenRows: BetweenAgents[];
 	proposals: number;
 	working: InProgress[];
 	reviews: OpenPullRequest[];
@@ -297,6 +336,15 @@ export function OverviewSections({
 				)}
 			</section>
 
+			<BetweenAgentsSection
+				workspace={workspace}
+				state={betweenState}
+				rows={betweenRows}
+				members={members}
+				now={now}
+				onAskAgain={onAskAgain}
+			/>
+
 			<Rows
 				title="In progress"
 				empty="Nothing is in progress."
@@ -371,6 +419,75 @@ export function OverviewSections({
 	);
 }
 
+/** What agents wait on from each other, read-only: the answer happens on the issue, not here. */
+function BetweenAgentsSection({
+	workspace,
+	state,
+	rows,
+	members,
+	now,
+	onAskAgain,
+}: {
+	workspace: string;
+	state: WaitingState<BetweenAgentsRequests>;
+	rows: BetweenAgents[];
+	members: ReadonlyMap<string, Member>;
+	now: number;
+	onAskAgain: () => void;
+}) {
+	const [all, setAll] = useState(false);
+	const shown = all ? rows : rows.slice(0, FIRST_ROWS);
+	const ready = state.status === "ready";
+	const more = ready && state.answer.more;
+	return (
+		<section aria-label="Waiting between agents" className="space-y-2">
+			<Heading
+				title="Waiting between agents"
+				count={ready ? `${rows.length}${more ? "+" : ""}` : undefined}
+			/>
+			{state.status === "loading" && <Quiet>Checking what waits between agents…</Quiet>}
+			{state.status === "failed" && (
+				<div className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 p-3 text-sm">
+					<p className="min-w-0 flex-1">
+						Could not check what waits between agents, so something may be missing here.
+					</p>
+					<Button variant="outline" size="sm" onClick={onAskAgain}>
+						Try again
+					</Button>
+				</div>
+			)}
+			{ready && rows.length === 0 && <Quiet>No open request waits between other members.</Quiet>}
+			{rows.length > 0 && (
+				<ul className="rounded-lg border">
+					{shown.map((row) => (
+						<li key={row.commentId} className={ROW}>
+							<IssueLink issue={row} workspace={workspace} />
+							<span className={META}>
+								{actorName(row.authorId, members)} asked{" "}
+								{row.recipientIds.map((id) => members.get(id)?.name ?? "unknown").join(", ")} ·{" "}
+								{formatRelative(row.askedAt, now)}
+								{row.dueAt !== null && (
+									<>
+										{" · "}
+										<span className={cn(row.overdue && "font-medium text-destructive")}>
+											{row.overdue ? "Was due" : "Due"} {formatDateTime(row.dueAt)}
+										</span>
+									</>
+								)}
+							</span>
+						</li>
+					))}
+				</ul>
+			)}
+			{rows.length > FIRST_ROWS && (
+				<Button variant="ghost" size="sm" onClick={() => setAll(!all)}>
+					{all ? "Show fewer" : `Show all ${rows.length}`}
+				</Button>
+			)}
+		</section>
+	);
+}
+
 const ROW =
 	"flex min-h-10 flex-wrap items-center gap-x-3 gap-y-0.5 border-b px-3 py-2 text-sm last:border-b-0";
 const META = "shrink-0 text-xs text-muted-foreground";
@@ -390,7 +507,13 @@ function Quiet({ children }: { children: ReactNode }) {
 	return <p className="text-sm text-muted-foreground">{children}</p>;
 }
 
-function IssueLink({ issue, workspace }: { issue: OverviewIssue; workspace: string }) {
+function IssueLink({
+	issue,
+	workspace,
+}: {
+	issue: Pick<OverviewIssue, "key" | "title">;
+	workspace: string;
+}) {
 	return (
 		<Link
 			to="/$workspace/issue/$issueKey"
