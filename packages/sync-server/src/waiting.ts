@@ -1,5 +1,5 @@
-import type { CommentRouting } from "@gateweave/track-protocol";
-import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import type { CommentRouting, RequestOutcome } from "@gateweave/track-protocol";
+import { and, asc, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { commentBodyHash } from "./comment-hash";
 import { comments, issues, teams } from "./db/schema";
 import { activeMember, type Db } from "./state";
@@ -11,6 +11,47 @@ const unresolved = sql`${comments.id} NOT IN (
  UNION ALL
  SELECT json_extract(routing, '$.supersedes') FROM comments WHERE routing IS NOT NULL AND json_extract(routing, '$.supersedes') IS NOT NULL
 )`;
+
+/** Where a request stands, derived from the comment that closed it; never stored. */
+export type RequestState = "asked" | "answered" | "superseded" | RequestOutcome;
+
+export interface RequestDecision {
+	state: RequestState;
+	/** The comment that closed the request: an answer, or its author's replacement. */
+	closedBy?: { id: string; authorId: string; createdAt: number; body: string };
+}
+
+/**
+ * The first comment that answered or replaced a request decides its state. Only answers the
+ * server accepted carry `ack_of`, so an attempt from someone outside `waiting_on` never counts.
+ * A deleted answer still closed the request, as in `unresolved`, so it still decides it.
+ */
+export function requestDecision(db: Db, id: string): RequestDecision {
+	const closer = db
+		.select({
+			id: comments.id,
+			authorId: comments.authorId,
+			createdAt: comments.createdAt,
+			body: comments.body,
+			routing: comments.routing,
+		})
+		.from(comments)
+		.where(
+			and(
+				isNotNull(comments.routing),
+				or(
+					sql`json_extract(${comments.routing}, '$.ack_of') = ${id}`,
+					sql`json_extract(${comments.routing}, '$.supersedes') = ${id}`,
+				),
+			),
+		)
+		.orderBy(asc(comments.createdAt), asc(comments.id))
+		.get();
+	if (!closer?.routing) return { state: "asked" };
+	const { routing, ...closedBy } = closer;
+	const state = routing.supersedes ? "superseded" : (routing.outcome ?? "answered");
+	return { state, closedBy };
+}
 
 export function isOpenRequest(db: Db, id: string) {
 	return !!db

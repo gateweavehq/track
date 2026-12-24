@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type {
 	Activity,
 	Comment,
@@ -82,7 +83,7 @@ class FakeWorkspace implements WorkspaceAccess {
 	issues_: Issue[] = [];
 	labels: Label[] = [];
 	templates: IssueTemplate[] = [];
-	comments_: Comment[] = [];
+	comments_: Awaited<ReturnType<WorkspaceAccess["comments"]>> = [];
 	commentFingerprints = new Map<string, string>();
 	activities_: Activity[] = [];
 	mutations: Mutation[] = [];
@@ -709,6 +710,52 @@ describe("Track MCP tools", () => {
 		}
 		spy.mockRestore();
 		expect(workspace.comments_).toHaveLength(1);
+	});
+
+	it("shows a decided request's state and receipt, and an open one's state alone", async () => {
+		await created({ title: "Decide" });
+		const issueId = workspace.issues_[0]?.id ?? "";
+		const answer = { id: "a", authorId: me.id, createdAt: 2_000, body: "Approved, go." };
+		workspace.comments_.push(
+			{
+				id: "q",
+				issueId,
+				body: "Ship it?",
+				authorId: me.id,
+				createdAt: 1_000,
+				updatedAt: 1_000,
+				routing: { type: "decision", waiting_on: [me.id], requires_reply: true },
+				decision: { state: "approved", closedBy: answer },
+			},
+			{
+				id: "open",
+				issueId,
+				body: "And this?",
+				authorId: me.id,
+				createdAt: 1_500,
+				updatedAt: 3_000,
+				routing: { type: "question", waiting_on: [me.id], requires_reply: true },
+				decision: { state: "asked" },
+			},
+		);
+		const issue = (
+			await call("get_issue", { workspace: "acme", key: "ENG-1", comments: { last: 5 } })
+		).structuredContent as { comments: Record<string, unknown>[] };
+		const [q, open] = issue.comments;
+		expect(q).toMatchObject({
+			state: "approved",
+			receipt: {
+				request: "q",
+				request_hash: createHash("sha256").update("Ship it?").digest("hex"),
+				answer: "a",
+				answer_hash: createHash("sha256").update("Approved, go.").digest("hex"),
+				decided_by: me.email,
+				decided_at: new Date(2_000).toISOString(),
+				request_edited_after: false,
+			},
+		});
+		expect(open).toMatchObject({ state: "asked" });
+		expect(open).not.toHaveProperty("receipt");
 	});
 
 	it("recovers an exact comment retry after the first write's reply is lost", async () => {

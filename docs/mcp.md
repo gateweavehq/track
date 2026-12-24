@@ -83,6 +83,17 @@ The original author can replace an open request with `supersedes`. Give the new 
 its own recipients. Editing text keeps the original routing. Removing an answer or
 replacement leaves the previous request closed. Removing a request takes it out of the list.
 
+To decide rather than only answer, add `outcome`: `approved`, `declined` or `blocked`, beside
+`ack_of`. It answers only a `question`, `decision` or `review-request`; on a `status` or other
+request it is refused. An outcome from a non-recipient decides nothing, as its `ack_of` does not.
+
+`get_issue` gives each request that asks for a reply a `state`: `asked` while open, `answered`
+for a plain answer, `superseded`, or the outcome of the answer that closed it. A decided request
+also carries a `receipt`: both comment IDs with the SHA-256 of their text as it is now, the
+member account that answered and when, and `request_edited_after` when the request's text changed
+after the answer. The receipt names an account, not a person: an agent that writes under
+someone's account answers as them.
+
 Routed comments expose `body_hash` (SHA-256 of stored UTF-8 text). The change feed carries
 the same digest as `bodyHash`, plus `routing` and `headerConflict` for routed comments.
 The server treats the fields as authoritative. Keep the addressed first line for existing

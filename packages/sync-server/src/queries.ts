@@ -58,6 +58,7 @@ import {
 	toTeam,
 	toTemplate,
 } from "./state";
+import { type RequestDecision, requestDecision } from "./waiting";
 
 // Reads for server-side clients, which ask for a slice of the workspace instead of a replica.
 
@@ -346,7 +347,13 @@ export function findInsightSource(
 }
 
 /** A live issue's comments, oldest first. Empty for a deleted or unknown issue. */
-export function findComments(db: Db, issueId: string): (Comment & { routing?: CommentRouting })[] {
+export type CommentWithRouting = Comment & {
+	routing?: CommentRouting;
+	/** For a request that asks for a reply: where it stands and what closed it. */
+	decision?: RequestDecision;
+};
+
+export function findComments(db: Db, issueId: string): CommentWithRouting[] {
 	if (!findIssueById(db, issueId)) return [];
 	return db
 		.select()
@@ -354,7 +361,11 @@ export function findComments(db: Db, issueId: string): (Comment & { routing?: Co
 		.where(and(eq(schema.comments.issueId, issueId), isNull(schema.comments.deletedAt)))
 		.orderBy(asc(schema.comments.createdAt), asc(schema.comments.id))
 		.all()
-		.map((row) => ({ ...toComment(row), ...(row.routing && { routing: row.routing }) }));
+		.map((row) => ({
+			...toComment(row),
+			...(row.routing && { routing: row.routing }),
+			...(row.routing?.requires_reply && { decision: requestDecision(db, row.id) }),
+		}));
 }
 
 /** A live project's updates, the latest first. */

@@ -193,6 +193,68 @@ describe("waiting for an answer", () => {
 	});
 });
 
+describe("deciding a request", () => {
+	it("accepts an outcome only with an answer to a decidable request", () => {
+		expect(commentRouting.safeParse({ type: "ack", outcome: "approved" }).success).toBe(false);
+		expect(commentRouting.safeParse({ outcome: "maybe", ack_of: "q" }).success).toBe(false);
+		expect(commentRouting.parse({ type: "ack", ack_of: "q", outcome: "blocked" })).toEqual({
+			type: "ack",
+			waiting_on: [],
+			requires_reply: false,
+			ack_of: "q",
+			outcome: "blocked",
+		});
+	});
+
+	it("reports each request's state from the answer that closed it", async () => {
+		const { w, send } = await setup();
+		await send(owner, add("open", request));
+		await send(owner, add("plain", request));
+		await send(owner, add("yes", { type: "decision", waiting_on: [alice.id] }));
+		await send(owner, add("no", { type: "review-request", waiting_on: [bob.id] }));
+		await send(owner, add("stop", request));
+		await send(owner, add("old", request));
+		await send(owner, add("new", { ...request, supersedes: "old" }));
+		await send(alice, add("a1", { type: "ack", ack_of: "plain" }));
+		await send(alice, add("a2", { type: "ack", ack_of: "yes", outcome: "approved" }, "two"));
+		await send(bob, add("a3", { type: "ack", ack_of: "no", outcome: "declined" }));
+		await send(bob, add("a4", { type: "ack", ack_of: "stop", outcome: "blocked" }));
+		const states = Object.fromEntries(
+			(await w.comments("one")).map((c) => [c.id, c.decision?.state]),
+		);
+		expect(states).toMatchObject({
+			open: "asked",
+			plain: "answered",
+			yes: "approved",
+			no: "declined",
+			stop: "blocked",
+			old: "superseded",
+			new: "asked",
+			a1: undefined,
+		});
+		const yes = (await w.comments("one")).find((c) => c.id === "yes");
+		expect(yes?.decision?.closedBy).toMatchObject({ id: "a2", authorId: alice.id });
+	});
+
+	it("never lets an outcome from outside the recipients decide", async () => {
+		const { w, send } = await setup();
+		await send(owner, add("q", { type: "decision", waiting_on: [alice.id] }));
+		await send(bob, add("forged", { type: "ack", ack_of: "q", outcome: "approved" }));
+		const q = (await w.comments("one")).find((c) => c.id === "q");
+		expect(q?.decision).toEqual({ state: "asked" });
+		expect((await w.waiting(alice.id))?.items.map((r) => r.commentId)).toEqual(["q"]);
+	});
+
+	it("refuses an outcome on a request with nothing to decide", async () => {
+		const { send } = await setup();
+		await send(owner, add("note", { type: "status", waiting_on: [alice.id] }));
+		await expect(
+			send(alice, add("a", { type: "ack", ack_of: "note", outcome: "approved" })),
+		).rejects.toThrow("outcome");
+		await send(alice, add("b", { type: "ack", ack_of: "note" }));
+	});
+});
+
 describe("waiting between agents, workspace-wide", () => {
 	it("lists what is not addressed to the viewer, with who asked and who owes", async () => {
 		const { w, send } = await setup();
