@@ -824,3 +824,10 @@ export function useSubscription(issueId: string, userId: string): Subscription |
 		),
 	);
 }
+
+const selectPullRequests = (state: SyncState) => state.pullRequests;
+
+/** Every pull request linked to an issue of the workspace. */
+export function usePullRequestsById(): ReadonlyMap<string, PullRequest> {
+	return useQuery(selectPullRequests);
+}

@@ -12,6 +12,7 @@ import {
 	IterationCcw,
 	Keyboard,
 	Layers,
+	LayoutDashboard,
 	Lock,
 	LogOut,
 	Menu,
@@ -165,6 +166,15 @@ function Sidebar() {
 					New issue
 					<Kbd className="ml-auto">C</Kbd>
 				</button>
+				<Link
+					to="/$workspace/overview"
+					params={{ workspace: slug }}
+					className={navLink}
+					activeProps={{ className: activeNavLink }}
+				>
+					<LayoutDashboard className="size-4" />
+					Overview
+				</Link>
 				<Link
 					to="/$workspace/inbox"
 					params={{ workspace: slug }}

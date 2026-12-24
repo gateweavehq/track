@@ -8,6 +8,25 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.56.0] - 2026-12-24
+
+A new Overview page shows what waits for you, what is in progress, what is in review and what was
+finished in the last day, and you answer a waiting question right there. There is no sync protocol
+change (it stays at 38), and there are no migrations.
+
+### Added
+
+- **An Overview page.** It is first in the sidebar and in the command palette. "Needs you" lists the
+  comments that ask you for an answer nobody has given yet, with the ones due first at the top. Below
+  it are the issues in progress with their last activity, the open pull requests without drafts, and
+  the issues finished in the last 24 hours. An issue without a change or comment for three days is
+  marked as quiet. If the list of questions cannot be checked, the page says so and does not claim
+  that nothing waits. ([#567](https://github.com/gateweavehq/track/pull/567))
+- **Answer a waiting question from the Overview.** The answer is an ordinary comment on the issue that
+  also names the question, so the request closes for everyone and the agent that asked sees it. A
+  comment written in the issue's own box still does not close a request.
+  ([#567](https://github.com/gateweavehq/track/pull/567))
+
 ## [0.55.5] - 2026-12-24
 
 Members who already have an account are no longer told to ask for an invitation, pages send a

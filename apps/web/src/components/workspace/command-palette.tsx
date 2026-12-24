@@ -15,6 +15,7 @@ import {
 	IterationCcw,
 	Keyboard,
 	Layers,
+	LayoutDashboard,
 	type LucideIcon,
 	Settings,
 	SquarePen,
@@ -150,6 +151,13 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 					},
 				]
 			: []),
+		{
+			id: "overview",
+			label: "Go to Overview",
+			icon: LayoutDashboard,
+			keywords: ["status", "waiting", "progress", "finished"],
+			run: () => void navigate({ to: "/$workspace/overview", params: { workspace: slug } }),
+		},
 		{
 			id: "inbox",
 			label: "Go to Inbox",
