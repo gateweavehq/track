@@ -632,6 +632,15 @@ not travel. Source keys are deliberately stripped, and protected respondent feed
 From a version without attachments, the next deploy creates the R2 bucket, so R2 must be on in
 the account first (see the top of this page).
 
+**From a release that used pnpm:** releases up to 0.58.0 were installed with pnpm, and later ones
+are installed with Bun. On the command line, install [Bun](https://bun.com/docs/installation) 1.5
+first and keep Node.js. The first `bun install` replaces what pnpm put in `node_modules`. If
+Workers Builds deploys your copy, open the Worker's Settings › Build before you push the update,
+and set the build command to `npm run build` and the deploy command to `npm run deploy`. Both work
+before and after the update. A build command that starts with `pnpm` stops with `Unsupported
+package manager specification (bun@1.5.0)`, and nothing is deployed. Workers Builds takes the Bun
+version from `package.json`.
+
 **Button:** your copy does not follow this repository on its own, and shares no history with it,
 so `git pull` refuses. This takes the latest release into your copy instead, as one commit on top
 of it. A copy can skip releases, however old it is:
