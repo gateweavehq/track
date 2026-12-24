@@ -67,3 +67,43 @@ test("a project groups issues, and its progress shows on the projects page", asy
 	await page.goto(`/${slug}/issue/ENG-1`);
 	await expect(page.getByRole("button", { name: "No project" })).toBeVisible();
 });
+
+test("on a project's board the details scroll away and the columns get the page", async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 1315, height: 881 });
+	const { slug } = await startWorkspace(page);
+	await projectsLink(page).click();
+	await page.getByRole("button", { name: "New project" }).first().click();
+	const dialog = page.getByRole("dialog", { name: "New project" });
+	await dialog.getByLabel("Name").fill(unique("Launch"));
+	await dialog.getByRole("button", { name: "Create project" }).click();
+	await expect(page).toHaveURL(new RegExp(`/${slug}/project/[^/]+$`));
+	const titles = Array.from({ length: 12 }, (_, index) => unique(`Step ${index + 1}`));
+	for (const title of titles) {
+		await page.getByRole("button", { name: "New issue" }).first().click();
+		const issue = page.getByRole("dialog", { name: "New issue" });
+		await issue.getByLabel("Title").fill(title);
+		await issue.getByRole("button", { name: "Create issue" }).click();
+		await expect(issue).toBeHidden();
+	}
+	await page.getByRole("button", { name: "Board", exact: true }).click();
+	const column = page.getByRole("region", { name: "Backlog" });
+	await expect(column).toBeVisible();
+
+	// The wheel over the project's details moves the page, up to the toolbar.
+	const details = page.getByRole("heading", { level: 2, name: "Updates" });
+	await details.hover();
+	await page.mouse.wheel(0, 2000);
+	await expect(details).not.toBeInViewport();
+	await expect(page.getByLabel("Filter issues")).toBeInViewport();
+	const box = await column.boundingBox();
+	expect(box?.y).toBeGreaterThanOrEqual(48);
+	expect(box?.height).toBeGreaterThan(881 * 0.75);
+
+	// The column still scrolls on its own, down to its last card.
+	const last = column.getByRole("link").last();
+	await column.hover();
+	await page.mouse.wheel(0, 5000);
+	await expect(last).toBeInViewport({ ratio: 1 });
+});
