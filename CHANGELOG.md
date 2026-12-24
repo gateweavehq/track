@@ -8,6 +8,20 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.57.1] - 2026-12-24
+
+A security fix: password reset links are stored so that someone who can read the database, a backup
+or an export can no longer use one. There is no sync protocol change (it stays at 38). One migration,
+`0022_expire-plain-reset-links`, ends the reset links that are open when you upgrade, so the person
+asks for a new one.
+
+### Fixed
+
+- **A stored reset link can't be used.** The database kept a reset link's token as it was sent. It
+  now keeps only a hash of it. This holds for emailed links and for the link whoever runs a server
+  without email makes by hand: the statement for it in the self-hosting guide now writes the hash,
+  so use that one rather than a copy you kept. ([#577](https://github.com/gateweavehq/track/pull/577))
+
 ## [0.57.0] - 2026-12-24
 
 The Overview now also shows what agents are waiting on from each other, and a waiting question
