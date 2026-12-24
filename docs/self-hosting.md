@@ -44,7 +44,7 @@ is not set up, and it cannot reach your data. To make Previews work, create anot
 apply the migrations to it, name it, a bucket and the Durable Objects under `previews` in
 `wrangler.jsonc` as [Cloudflare's
 guide](https://developers.cloudflare.com/workers/previews/resources/) shows, and give them a secret
-of their own with `pnpm wrangler preview base-config secret put BETTER_AUTH_SECRET`. If you don't
+of their own with `bun run wrangler preview base-config secret put BETTER_AUTH_SECRET`. If you don't
 need them, untick **Enable Preview builds** on the form, or turn them off later under Settings ›
 Build › Branch control.
 
@@ -55,25 +55,25 @@ file unless you want them, and close what it opened.
 
 ## Deploy from the command line
 
-Requirements: Node.js 24 (22+ works) and pnpm 12.
+Requirements: Node.js 24 (22+ works) and [Bun](https://bun.com/docs/installation) 1.5.
 
 [Quickstart](quickstart.md) walks through this to a first issue, one step at a time.
 
 ```sh
 git clone https://github.com/gateweavehq/track.git
 cd track
-pnpm install
-pnpm wrangler login
-pnpm run deploy
+bun install
+bun run wrangler login
+bun run deploy
 ```
 
-`pnpm wrangler` runs the Wrangler version Track pins, from the repository root. The Worker and
+`bun run wrangler` runs the Wrangler version Track pins, from the repository root. The Worker and
 its database are named `gateweave-track`; to use other names, change `name` and `database_name`
 in `wrangler.jsonc` before the first deploy.
 
 The first deploy creates the D1 database, the R2 bucket and the Durable Object namespace, generates
 `BETTER_AUTH_SECRET` (it is never shown), then applies the migrations. Every later
-`pnpm run deploy` builds, applies new migrations, and only then deploys.
+`bun run deploy` builds, applies new migrations, and only then deploys.
 
 ## Where the database lives
 
@@ -87,7 +87,7 @@ To choose, make the database yourself before the first deploy, with a location h
 `weur`, `eeur`, `apac` or `oc`):
 
 ```sh
-pnpm wrangler d1 create gateweave-track --location apac
+bun run wrangler d1 create gateweave-track --location apac
 ```
 
 Then pick it instead of **Create new** on the button's form, or put its id in `wrangler.jsonc` as
@@ -98,9 +98,9 @@ Then pick it instead of **Create new** on the button's form, or put its id in `w
 Cloudflare can keep data inside the EU, the US or FedRAMP data centers. Each part of Track is set
 on its own:
 
-- **The database**: `pnpm wrangler d1 create gateweave-track --jurisdiction eu`, before the first
+- **The database**: `bun run wrangler d1 create gateweave-track --jurisdiction eu`, before the first
   deploy, then use it as above. A database's jurisdiction can't change once it exists.
-- **Attached files**: `pnpm wrangler r2 bucket create gateweave-track-files --jurisdiction eu`, and
+- **Attached files**: `bun run wrangler r2 bucket create gateweave-track-files --jurisdiction eu`, and
   `"jurisdiction": "eu"` on the `FILES` binding in `wrangler.jsonc`.
 - **Workspaces**: set `DURABLE_OBJECT_JURISDICTION` to `eu`. New workspaces are made there. Ones
   made before move there in the daily run at 03:23 UTC, three at a time, each paused for a few
@@ -111,7 +111,7 @@ on its own:
 
 If your team works far from the database, the Worker can run near it instead of near each
 visitor, so the queries a page makes one after another don't each cross an ocean. Find where the
-database answers with `pnpm wrangler d1 execute DB --remote --command "select 1" --json`, whose
+database answers with `bun run wrangler d1 execute DB --remote --command "select 1" --json`, whose
 `served_by_colo` is an airport code, then set `"placement": { "region": "…" }` in
 `wrangler.jsonc` to a cloud region near it. Gateweave Cloud's databases answer from Warsaw, so it
 uses `gcp:europe-central2`. Static files are still served from near each visitor. See
@@ -140,7 +140,7 @@ Everything except `BETTER_AUTH_SECRET` is optional. Set them in the Cloudflare d
 (Workers & Pages › your Worker › Settings › Variables and Secrets) or from the repository root:
 
 ```sh
-pnpm wrangler secret put BETTER_AUTH_URL
+bun run wrangler secret put BETTER_AUTH_URL
 ```
 
 Text variables and secrets both stay through a deploy, because `wrangler.jsonc` sets `keep_vars`. A
@@ -242,13 +242,13 @@ Copy the value into your secret store, then set it without writing it into the c
 
 ```sh
 read -s SECRETS_KEY
-printf '%s' "$SECRETS_KEY" | pnpm wrangler secret put SECRETS_KEY
+printf '%s' "$SECRETS_KEY" | bun run wrangler secret put SECRETS_KEY
 unset SECRETS_KEY
 ```
 
 The key seals the signing secrets of webhooks and GitHub connections, the keys of the addresses where requesters reply to decisions, and the keys inside each team's request form link and intake email address. With it set, a workspace database or one of its backups no longer carries them in plaintext: whoever reads one cannot sign as the workspace's webhooks, file events as its GitHub connections, answer a decision as a requester, or file requests through a team's form link or intake address. Without it, or until a workspace has finished sealing after it is set, those rows are plaintext. A workspace seals a page of rows each time it wakes and continues on later alarms, so a workspace with many teams can take more than one pass — so backups of the workspace databases still need the care their secrets do.
 
-Workspaces seal plaintext rows and rows of the previous key when they wake. Each `secret put` deploys on its own, so `SECRETS_KEY_PREVIOUS` must already hold the current key before `SECRETS_KEY` changes; otherwise workspaces cannot open rows sealed under it. To rotate the key, first put the old value in `SECRETS_KEY_PREVIOUS` and the new value in `SECRETS_KEY` — or set both in one `pnpm wrangler secret bulk` update — then wait at least 24 hours so every workspace can wake and seal its rows again. After that, remove `SECRETS_KEY_PREVIOUS` (`pnpm wrangler secret delete SECRETS_KEY_PREVIOUS`). If the key is lost, no stored secret can be opened: rotate every webhook's and GitHub connection's secret in the workspace settings. Reply keys fail closed too: replies to an address whose key nothing opens are refused, and a decision whose key cannot be opened waits — its notice pending, a fixed error in the logs — until the deployment opens it again. Request forms and intake addresses keep taking requests, because they are matched by a digest, but an admin can no longer read their link or address in the sharing dialog; turning each off and on again makes new ones. Keep the key recoverable.
+Workspaces seal plaintext rows and rows of the previous key when they wake. Each `secret put` deploys on its own, so `SECRETS_KEY_PREVIOUS` must already hold the current key before `SECRETS_KEY` changes; otherwise workspaces cannot open rows sealed under it. To rotate the key, first put the old value in `SECRETS_KEY_PREVIOUS` and the new value in `SECRETS_KEY` — or set both in one `bun run wrangler secret bulk` update — then wait at least 24 hours so every workspace can wake and seal its rows again. After that, remove `SECRETS_KEY_PREVIOUS` (`bun run wrangler secret delete SECRETS_KEY_PREVIOUS`). If the key is lost, no stored secret can be opened: rotate every webhook's and GitHub connection's secret in the workspace settings. Reply keys fail closed too: replies to an address whose key nothing opens are refused, and a decision whose key cannot be opened waits — its notice pending, a fixed error in the logs — until the deployment opens it again. Request forms and intake addresses keep taking requests, because they are matched by a digest, but an admin can no longer read their link or address in the sharing dialog; turning each off and on again makes new ones. Keep the key recoverable.
 
 Do not roll back to a release from before sealing after rows have been sealed. That release cannot open them: webhook and GitHub deliveries fail closed until each affected secret is rotated, replies are refused, and request form links and intake addresses stop filing requests.
 
@@ -288,7 +288,7 @@ your D1 database (the `sign_up_allow` table), and an entry outlives any account 
 Remove an entry on that page if someone asks to be forgotten. While sign-up is closed, the owner's
 account stays: it cannot be deleted until sign-up is open again. When it is deleted while open, the
 earliest remaining account takes over as owner. To hand the server to someone else on purpose,
-change `owner_id` in the `deployment` table. `pnpm dev:seed` signs its sample people up through the
+change `owner_id` in the `deployment` table. `bun run dev:seed` signs its sample people up through the
 API, so it needs sign-up open.
 
 ### Your own domain
@@ -407,8 +407,8 @@ never signs as the app and does not read the key, so you can delete the download
 
 Then set `GITHUB_APP_SLUG` to the app's name in its URL (`github.com/apps/<slug>`),
 `GITHUB_APP_CLIENT_ID` to its client ID, and the client secret and webhook secret as secrets:
-`pnpm wrangler secret put GITHUB_APP_CLIENT_SECRET` and
-`pnpm wrangler secret put GITHUB_APP_WEBHOOK_SECRET`. Settings, GitHub then offers "Install GitHub
+`bun run wrangler secret put GITHUB_APP_CLIENT_SECRET` and
+`bun run wrangler secret put GITHUB_APP_WEBHOOK_SECRET`. Settings, GitHub then offers "Install GitHub
 App" next to adding a webhook. Only an owner or admin of the workspace who is also an owner of
 the GitHub organization the app is installed on (or the GitHub user, for an installation on a
 personal account) can connect it; someone who can only read some of its repositories cannot. An
@@ -424,7 +424,7 @@ account file requests into the team's intake. Forms take requests only once
 
 1. In the Cloudflare dashboard, add a Turnstile widget for your hostname (Managed mode).
 2. Set `TURNSTILE_SITE_KEY` to its site key and `TURNSTILE_SECRET_KEY` to its secret key, the
-   second as a secret: `pnpm wrangler secret put TURNSTILE_SECRET_KEY`.
+   second as a secret: `bun run wrangler secret put TURNSTILE_SECRET_KEY`.
 
 Cloudflare's published test keys are accepted only when `GATEWEAVE_ENVIRONMENT` is explicitly
 `local` or `staging`. The deploy checks the variables from the selected Wrangler environment before
@@ -511,7 +511,7 @@ root. Find their `id` in this list. Don't paste an address someone sent you into
 it could run as part of it:
 
 ```sh
-pnpm wrangler d1 execute DB --remote --command "SELECT id, email FROM user ORDER BY email"
+bun run wrangler d1 execute DB --remote --command "SELECT id, email FROM user ORDER BY email"
 ```
 
 Then make a link for that `id`. It works once, for an hour, and using it signs them out
@@ -523,7 +523,7 @@ PERSON=the-id-from-that-list
 TOKEN=$(openssl rand -hex 32)
 HASH=$(printf %s "reset-password:$TOKEN" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
 ROW_ID=$(openssl rand -hex 16)
-pnpm wrangler d1 execute DB --remote --command \
+bun run wrangler d1 execute DB --remote --command \
   "INSERT INTO verification (id, identifier, value, expires_at) VALUES ('$ROW_ID', '$HASH', '$PERSON', (unixepoch() + 3600) * 1000)"
 echo "https://your-server/reset-password#$TOKEN"
 ```
@@ -531,7 +531,7 @@ echo "https://your-server/reset-password#$TOKEN"
 To turn email on:
 
 1. Onboard a domain to [Cloudflare Email Sending](https://developers.cloudflare.com/email-service/):
-   `pnpm wrangler email sending enable example.com`. Sending to any address needs the Workers Paid
+   `bun run wrangler email sending enable example.com`. Sending to any address needs the Workers Paid
    plan.
 2. Set `EMAIL_FROM` to a sender on that domain, such as `Gateweave Track <track@example.com>`.
 
@@ -547,7 +547,7 @@ What they get by email then also reaches that device as it happens. It needs one
 your server signs its pushes with. Make it and set it in one go, so it is never shown:
 
 ```sh
-node apps/web/scripts/push-key.mjs | pnpm wrangler secret put PUSH_VAPID_KEY
+node apps/web/scripts/push-key.mjs | bun run wrangler secret put PUSH_VAPID_KEY
 ```
 
 Keep the key: a new one makes everyone turn push on again on each device. Messages go through the
@@ -627,7 +627,7 @@ not travel. Source keys are deliberately stripped, and protected respondent feed
 
 ## Updating
 
-**Command line:** `git pull`, `pnpm install`, `pnpm run deploy`.
+**Command line:** `git pull`, `bun install`, `bun run deploy`.
 
 From a version without attachments, the next deploy creates the R2 bucket, so R2 must be on in
 the account first (see the top of this page).
@@ -673,8 +673,8 @@ without a session or a token. They sign in to nothing and change nothing, so the
 against your production after each update. They need a checkout and a browser:
 
 ```sh
-pnpm --filter @gateweave/track-web exec playwright install chromium   # once
-TRACK_SMOKE_URL=https://track.example.com pnpm test:smoke
+bun run --cwd apps/web playwright install chromium   # once
+TRACK_SMOKE_URL=https://track.example.com bun run test:smoke
 ```
 
 ### When a page shows a reference
@@ -682,6 +682,6 @@ TRACK_SMOKE_URL=https://track.example.com pnpm test:smoke
 A page that could not be loaded because the database did not answer says so, with a reference of
 eight characters such as `1a2b3c4d`. The page shows nothing else of the failure. Search the
 Worker's logs for the reference (Workers Logs in the dashboard, which `wrangler.jsonc` turns on, or
-`pnpm wrangler tail` while it happens): the line `d1: a query failed (…), reference 1a2b3c4d: …`
+`bun run wrangler tail` while it happens): the line `d1: a query failed (…), reference 1a2b3c4d: …`
 says what kind of failure it was and which statement, without the values it was given. See
 [the architecture notes](architecture.md#when-a-query-of-d1-fails).

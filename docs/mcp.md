@@ -212,7 +212,7 @@ it comes back under `proposed`, for a person to accept or dismiss. Track decides
 its own, so the other fields of the same call can still be applied.
 
 The table is generated from the server's own `tools/list`, not typed by hand. After changing a
-tool, rewrite it with `pnpm docs:mcp`; a test fails while it is out of date. What each tool needs
+tool, rewrite it with `bun run docs:mcp`; a test fails while it is out of date. What each tool needs
 comes from `TOOL_NEEDS` in `apps/web/src/server/mcp/reference.ts`.
 
 <!-- mcp-tools:start -->

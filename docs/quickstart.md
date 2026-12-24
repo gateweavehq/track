@@ -14,7 +14,7 @@ This is the shortest path: no custom domain, no sign-in provider and no email. T
   password sign-in; [self-hosting.md](self-hosting.md) has the numbers. R2 must be turned on once in
   the dashboard, under R2 Object Storage, because Track keeps attached files there.
 - [Git](https://git-scm.com/downloads).
-- [Node.js](https://nodejs.org) 24, the version in `.node-version`, and [pnpm](https://pnpm.io/installation) 12.
+- [Node.js](https://nodejs.org) 24, the version in `.node-version`, and [Bun](https://bun.com/docs/installation) 1.5. Bun installs the packages; Node runs Wrangler and Vite.
 - A browser, for signing in to Cloudflare and for Track itself.
 
 ## For AI agents
@@ -56,26 +56,22 @@ through [mcp.md](mcp.md).
 2. Install the dependencies.
 
    ```sh
-   pnpm install
+   bun install
    ```
 
    <details>
    <summary>Expected output</summary>
 
    ```text
-   Packages: +…
-   ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-   Progress: resolved …, reused …, downloaded …, added …, done
+   bun install v1.5.0 (…)
 
-   devDependencies:
-   + @biomejs/biome 2.6.10
-   + typescript 7.0.2
+   + @biomejs/biome@2.6.10
+   + typescript@7.0.2
 
-   Done in …s using pnpm v12.4.2
+   … packages installed […s]
    ```
 
-   Postinstall lines for esbuild and workerd may come before `devDependencies`. The numbers and the
-   time vary with the release and the network.
+   The numbers and the time vary with the release and the network.
 
    </details>
 
@@ -83,7 +79,7 @@ through [mcp.md](mcp.md).
    its request there.
 
    ```sh
-   pnpm wrangler login
+   bun run wrangler login
    ```
 
    <details>
@@ -100,11 +96,11 @@ through [mcp.md](mcp.md).
 4. Deploy.
 
    If your login can reach more than one Cloudflare account, the deploy can't ask which to use, and
-   fails. Run `pnpm wrangler whoami` to see your accounts with their ids, then
+   fails. Run `bun run wrangler whoami` to see your accounts with their ids, then
    `export CLOUDFLARE_ACCOUNT_ID=<id>` for the one to deploy to.
 
    ```sh
-   pnpm run deploy
+   bun run deploy
    ```
 
    Nothing else needs setting first. The deploy builds Track, creates the database, the file bucket and

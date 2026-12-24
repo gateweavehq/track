@@ -67,7 +67,7 @@ decides, and the client prediction that makes the UI instant. Work through the s
 ## 6. Verify
 
 ```sh
-pnpm --filter @gateweave/track-sync-server test
-pnpm --filter @gateweave/track-sync-client test
-pnpm verify
+bun run --cwd packages/sync-server test
+bun run --cwd packages/sync-client test
+bun run verify
 ```

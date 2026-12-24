@@ -1,4 +1,4 @@
-// Sample data for `pnpm dev:seed`. The data itself lives in src/server/demo, where the public
+// Sample data for `bun run dev:seed`. The data itself lives in src/server/demo, where the public
 // demo shares it; this keeps the script-side imports (the seed and the perf tests) in one place.
 export * from "../src/server/demo/sample";
 
