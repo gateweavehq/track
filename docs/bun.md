@@ -2,7 +2,8 @@
 
 Bun 1.5 installs Track's packages and runs its scripts. Node.js stays on PATH, because the scripts
 themselves run on it: Vite, Vitest, Wrangler, Playwright and the files in `scripts/`. The deployed
-Worker runs in workerd.
+Worker runs in workerd. Wrangler does not support Bun's runtime: under it, `wrangler dev` can't pass
+requests on to the Worker. So don't add `--bun` to a script.
 
 ```sh
 bun install --frozen-lockfile
