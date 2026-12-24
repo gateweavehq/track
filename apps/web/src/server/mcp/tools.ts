@@ -2365,19 +2365,27 @@ type RoutedComment = Comment & {
 	routing?: CommentRouting;
 	decision?: {
 		state: "asked" | "answered" | "superseded" | RequestOutcome;
-		closedBy?: { id: string; authorId: string; createdAt: number; updatedAt: number; body: string };
+		requestEditedAt: number | null;
+		closedBy?: {
+			id: string;
+			authorId: string;
+			createdAt: number;
+			updatedAt: number;
+			body: string;
+			editedAt: number | null;
+		};
 	};
 };
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /**
- * Whether a comment may have been edited at or after `at`. Writes carry the clock's millisecond,
- * not their order, so an edit in the answer's own millisecond counts as after it: the receipt may
- * warn without need, but never hides an edit. An unedited request is never flagged.
+ * Whether the request's text changed at or after the answer. Edit times come from issue history,
+ * so an imported request (historical `createdAt`, `updatedAt` the day it was written) is not
+ * taken for edited. Writes carry the clock's millisecond, not their order, so an edit in the
+ * answer's own millisecond counts as after it: the receipt may warn without need, never hide one.
  */
-const editedSince = (comment: { createdAt: number; updatedAt: number }, at: number) =>
-	comment.updatedAt > comment.createdAt && comment.updatedAt >= at;
+const editedSince = (editedAt: number | null, at: number) => editedAt !== null && editedAt >= at;
 
 function commentView(directory: Directory, comment: RoutedComment): CommentOutput {
 	const routing = comment.routing;
@@ -2396,8 +2404,8 @@ function commentView(directory: Directory, comment: RoutedComment): CommentOutpu
 				answer_hash: sha256(decided.body),
 				decided_by: actorOf(directory, decided.authorId),
 				decided_at: new Date(decided.createdAt).toISOString(),
-				request_edited_after: editedSince(comment, decided.createdAt),
-				answer_edited_after: decided.updatedAt > decided.createdAt,
+				request_edited_after: editedSince(decision?.requestEditedAt ?? null, decided.createdAt),
+				answer_edited_after: decided.editedAt !== null,
 			},
 		}),
 		...(routing && {

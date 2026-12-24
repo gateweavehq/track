@@ -721,6 +721,7 @@ describe("Track MCP tools", () => {
 			createdAt: 2_000,
 			updatedAt: 2_000,
 			body: "Approved, go.",
+			editedAt: null,
 		};
 		workspace.comments_.push(
 			{
@@ -731,7 +732,7 @@ describe("Track MCP tools", () => {
 				createdAt: 1_000,
 				updatedAt: 1_000,
 				routing: { type: "decision", waiting_on: [me.id], requires_reply: true },
-				decision: { state: "approved", closedBy: answer },
+				decision: { state: "approved", requestEditedAt: null, closedBy: answer },
 			},
 			{
 				id: "open",
@@ -741,7 +742,7 @@ describe("Track MCP tools", () => {
 				createdAt: 1_500,
 				updatedAt: 3_000,
 				routing: { type: "question", waiting_on: [me.id], requires_reply: true },
-				decision: { state: "asked" },
+				decision: { state: "asked", requestEditedAt: null },
 			},
 		);
 		const issue = (
@@ -765,45 +766,50 @@ describe("Track MCP tools", () => {
 		expect(open).not.toHaveProperty("receipt");
 	});
 
-	it("flags a request edited in the answer's millisecond, but not one never edited", async () => {
-		await created({ title: "Same millisecond" });
+	it("dates edits from the history: imported is not edited, the answer's millisecond is", async () => {
+		await created({ title: "Edits" });
 		const issueId = workspace.issues_[0]?.id ?? "";
 		const decided = (
 			id: string,
-			createdAt: number,
-			updatedAt: number,
-			answerUpdatedAt = 2_000,
+			requestEditedAt: number | null,
+			answerEditedAt: number | null = null,
 		) => ({
 			id,
 			issueId,
 			body: "Ship it?",
 			authorId: me.id,
-			createdAt,
-			updatedAt,
+			// An imported request: historical creation, written today.
+			createdAt: 1_000,
+			updatedAt: 9_000,
 			routing: { type: "decision" as const, waiting_on: [me.id], requires_reply: true },
 			decision: {
 				state: "approved" as const,
+				requestEditedAt,
 				closedBy: {
 					id: `${id}-answer`,
 					authorId: me.id,
 					createdAt: 2_000,
-					updatedAt: answerUpdatedAt,
+					updatedAt: 9_000,
 					body: "Yes.",
+					editedAt: answerEditedAt,
 				},
 			},
 		});
 		workspace.comments_.push(
-			decided("same-ms-edit", 1_000, 2_000),
-			decided("same-ms-unedited", 2_000, 2_000),
-			decided("edited-before", 1_000, 1_500),
-			decided("answer-edited", 1_000, 1_000, 2_500),
+			decided("imported", null),
+			decided("same-ms-edit", 2_000),
+			decided("edited-before", 1_500),
+			decided("answer-edited", null, 2_500),
 		);
 		const issue = (
 			await call("get_issue", { workspace: "acme", key: "ENG-1", comments: { last: 5 } })
 		).structuredContent as { comments: { id: string; receipt: Record<string, unknown> }[] };
 		const receipt = (id: string) => issue.comments.find((c) => c.id === id)?.receipt;
+		expect(receipt("imported")).toMatchObject({
+			request_edited_after: false,
+			answer_edited_after: false,
+		});
 		expect(receipt("same-ms-edit")).toMatchObject({ request_edited_after: true });
-		expect(receipt("same-ms-unedited")).toMatchObject({ request_edited_after: false });
 		expect(receipt("edited-before")).toMatchObject({ request_edited_after: false });
 		expect(receipt("answer-edited")).toMatchObject({
 			request_edited_after: false,

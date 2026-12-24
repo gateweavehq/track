@@ -247,7 +247,37 @@ describe("deciding a request", () => {
 			state: "blocked",
 			closedBy: { id: "a1" },
 		});
-		expect(rows.find((c) => c.id === "q2")?.decision).toEqual({ state: "asked" });
+		expect(rows.find((c) => c.id === "q2")?.decision).toEqual({
+			state: "asked",
+			requestEditedAt: null,
+		});
+	});
+
+	it("dates edits from the history, so an imported request and answer read as unedited", async () => {
+		const { w, send } = await setup();
+		const at = (day: number) => Date.parse(`2026-03-0${day}T10:00:00Z`);
+		const imported = (id: string, routing: Routing, createdAt: number, issueId = "one") => ({
+			name: "comment.create" as const,
+			args: { id, issueId, body: id, routing, createdAt },
+		});
+		await send(owner, imported("q", { type: "decision", waiting_on: [owner.id] }, at(1)));
+		await send(owner, imported("a", { type: "ack", ack_of: "q", outcome: "approved" }, at(2)));
+		await send(owner, add("live", { type: "decision", waiting_on: [alice.id] }));
+		await send(alice, add("yes", { type: "ack", ack_of: "live", outcome: "approved" }, "two"));
+		let rows = await w.comments("one");
+		expect(rows.find((c) => c.id === "q")?.decision).toMatchObject({
+			state: "approved",
+			requestEditedAt: null,
+			closedBy: { id: "a", createdAt: at(2), editedAt: null },
+		});
+		await send(owner, { name: "comment.update", args: { id: "live", body: "Changed" } });
+		await send(alice, { name: "comment.update", args: { id: "yes", body: "Yes, changed" } });
+		await send(owner, { name: "comment.delete", args: { id: "a" } });
+		rows = await w.comments("one");
+		const live = rows.find((c) => c.id === "live")?.decision;
+		expect(live?.requestEditedAt).toEqual(expect.any(Number));
+		expect(live?.closedBy?.editedAt).toEqual(expect.any(Number));
+		expect(rows.find((c) => c.id === "q")?.decision?.closedBy?.editedAt).toBeNull();
 	});
 
 	it("never lets an outcome from outside the recipients decide", async () => {
@@ -255,7 +285,7 @@ describe("deciding a request", () => {
 		await send(owner, add("q", { type: "decision", waiting_on: [alice.id] }));
 		await send(bob, add("forged", { type: "ack", ack_of: "q", outcome: "approved" }));
 		const q = (await w.comments("one")).find((c) => c.id === "q");
-		expect(q?.decision).toEqual({ state: "asked" });
+		expect(q?.decision).toEqual({ state: "asked", requestEditedAt: null });
 		expect((await w.waiting(alice.id))?.items.map((r) => r.commentId)).toEqual(["q"]);
 	});
 
