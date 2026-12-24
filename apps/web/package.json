@@ -64,7 +64,7 @@
 		"@axe-core/playwright": "4.14.1",
 		"@cloudflare/vite-plugin": "1.72.1",
 		"@modelcontextprotocol/client": "2.5.0",
-		"@playwright/test": "1.65.2",
+		"@playwright/test": "1.66.0",
 		"@tailwindcss/vite": "4.3.5",
 		"@tanstack/devtools-vite": "0.8.7",
 		"@tanstack/react-devtools": "0.10.15",
