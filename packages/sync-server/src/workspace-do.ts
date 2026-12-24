@@ -231,7 +231,12 @@ import {
 	reserveFileStorage,
 	type StorageReservation,
 } from "./storage";
-import { type WaitingPage, waitingPage } from "./waiting";
+import {
+	type WaitingPage,
+	type WorkspaceWaitingPage,
+	waitingPage,
+	workspaceWaitingPage,
+} from "./waiting";
 import {
 	isSealedSecret,
 	SecretsKeyError,
@@ -742,6 +747,15 @@ export class WorkspaceDO extends DurableObject {
 
 	waiting(memberId: string, limit = 25, after?: string): Promise<WaitingPage | null> {
 		return waitingPage(
+			this.#db,
+			shortId.parse(memberId),
+			z.number().int().min(1).max(50).parse(limit),
+			shortId.optional().parse(after),
+		);
+	}
+
+	waitingWorkspace(memberId: string, limit = 25, after?: string): WorkspaceWaitingPage | null {
+		return workspaceWaitingPage(
 			this.#db,
 			shortId.parse(memberId),
 			z.number().int().min(1).max(50).parse(limit),

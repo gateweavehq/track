@@ -146,6 +146,49 @@ export function openPullRequests(
 	return rows.sort((a, b) => b.pullRequest.updatedAt - a.pullRequest.updatedAt);
 }
 
+/** A request waiting between other members, ready for the overview's rows. */
+export interface BetweenAgents {
+	commentId: string;
+	key: string;
+	title: string;
+	authorId: string;
+	recipientIds: string[];
+	askedAt: number;
+	dueAt: number | null;
+	overdue: boolean;
+}
+
+/**
+ * The server's workspace-wide waiting list as rows: the order is the server's (oldest due
+ * first), this only parses the deadline and flags what is overdue.
+ */
+export function waitingBetweenAgents(
+	requests: readonly {
+		commentId: string;
+		key: string;
+		title: string;
+		authorId: string;
+		recipientIds: string[];
+		dueAt: string | null;
+		askedAt: number;
+	}[],
+	now: number,
+): BetweenAgents[] {
+	return requests.map((request) => {
+		const due = request.dueAt === null ? null : Date.parse(request.dueAt);
+		return {
+			commentId: request.commentId,
+			key: request.key,
+			title: request.title,
+			authorId: request.authorId,
+			recipientIds: request.recipientIds,
+			askedAt: request.askedAt,
+			dueAt: due,
+			overdue: due !== null && due < now,
+		};
+	});
+}
+
 /**
  * Issues completed within the last day and still completed, the latest first. An issue that was
  * completed twice counts once, at its last completion. A move between two completed statuses is

@@ -4,7 +4,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import type { NeedsYou } from "#/lib/overview";
+import type { BetweenAgents, NeedsYou } from "#/lib/overview";
+import type { BetweenAgentsRequests } from "#/lib/waiting";
 import type { WaitingState } from "./overview-page";
 
 // The links are TanStack's; these tests check what the page says, not navigation.
@@ -39,11 +40,19 @@ const question: NeedsYou = {
 };
 
 const nobody = async () => {};
+const nobodyWaits: WaitingState<BetweenAgentsRequests> = {
+	status: "ready",
+	answer: { requests: [], more: false },
+	checking: false,
+};
+
 function sections(
 	state: WaitingState,
 	items: NeedsYou[] = [],
 	missing: string[] = [],
 	onAnswer: (item: NeedsYou, body: string) => Promise<void> = nobody,
+	betweenState: WaitingState<BetweenAgentsRequests> = nobodyWaits,
+	betweenRows: BetweenAgents[] = [],
 ) {
 	return (
 		<OverviewSections
@@ -53,6 +62,8 @@ function sections(
 				items,
 				missing: missing.map((key) => ({ commentId: key, key, dueAt: null })),
 			}}
+			betweenState={betweenState}
+			betweenRows={betweenRows}
 			proposals={0}
 			working={[]}
 			reviews={[]}
@@ -163,6 +174,67 @@ it("sends an answer from the card, and keeps the text when the server refuses it
 	expect(onAnswer).toHaveBeenCalledTimes(2);
 	expect(container.textContent).toContain("Answer sent.");
 	expect(text()).toBeNull();
+	await act(async () => root.unmount());
+	container.remove();
+	vi.unstubAllGlobals();
+});
+
+const betweenRow: BetweenAgents = {
+	commentId: "cb",
+	key: "ENG-3",
+	title: "Ship the release?",
+	authorId: "a",
+	recipientIds: ["missing-member"],
+	askedAt: NOW - 3_600_000,
+	dueAt: NOW - 1,
+	overdue: true,
+};
+
+it("shows what waits between agents: who asked, who owes, since when, overdue in red", () => {
+	const html = render(ready(), [], [], nobody, nobodyWaits, [betweenRow]);
+	expect(html).toContain("Waiting between agents");
+	expect(html).toContain("Ship the release?");
+	expect(html).toContain("Ada asked");
+	// A recipient nobody can name is unknown, never guessed.
+	expect(html).toContain("unknown");
+	expect(html).toContain("Was due");
+	expect(html).toMatch(/Was due[^<]*/);
+	// Overdue reads in red: the destructive class marks the deadline.
+	expect(html).toMatch(/text-destructive[^"]*">\s*Was due/);
+});
+
+it("keeps the section quiet while it checks and when nothing waits", () => {
+	expect(render(ready(), [], [], nobody, { status: "loading" })).toContain(
+		"Checking what waits between agents",
+	);
+	expect(render(ready(), [], [], nobody, nobodyWaits)).toContain(
+		"No open request waits between other members.",
+	);
+	const failed = render(ready(), [], [], nobody, { status: "failed", answer: null });
+	expect(failed).toContain("Could not check what waits between agents");
+});
+
+it("cuts the list at eight rows and shows the rest on demand", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const rows = Array.from({ length: 9 }, (_, n) => ({
+		...betweenRow,
+		commentId: `cb-${n}`,
+		key: `ENG-${n + 1}`,
+		title: `Question ${n + 1}`,
+		dueAt: null,
+		overdue: false,
+	}));
+	const container = document.body.appendChild(document.createElement("div"));
+	const root = createRoot(container);
+	await act(async () => root.render(sections(ready(), [], [], nobody, nobodyWaits, rows)));
+	expect(container.textContent).toContain("Question 8");
+	expect(container.textContent).not.toContain("Question 9");
+	const toggle = [...container.querySelectorAll("button")].find((b) =>
+		b.textContent?.startsWith("Show all"),
+	);
+	expect(toggle?.textContent).toBe("Show all 9");
+	await act(async () => toggle?.click());
+	expect(container.textContent).toContain("Question 9");
 	await act(async () => root.unmount());
 	container.remove();
 	vi.unstubAllGlobals();
