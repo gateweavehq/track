@@ -123,14 +123,14 @@ Cloudflare Workers, Durable Objects and D1 · TypeScript 7 · Vitest · Biome
 
 ## Getting started
 
-Requirements: Node.js 24 (22+ works) and pnpm 12.
+Requirements: Node.js 24 (22+ works) and [Bun](https://bun.com/docs/installation) 1.5.
 
 ```sh
-pnpm install
-pnpm doctor      # checks your toolchain and setup, and explains how to fix anything missing
-pnpm dev:setup   # creates .dev.vars with a random secret, migrates the local database
-pnpm dev         # http://localhost:4710
-pnpm dev:seed    # in a second terminal: a sample workspace with people, teams and issues
+bun install
+bun run doctor      # checks your toolchain and setup, and explains how to fix anything missing
+bun run dev:setup   # creates .dev.vars with a random secret, migrates the local database
+bun run dev         # http://localhost:4710
+bun run dev:seed    # in a second terminal: a sample workspace with people, teams and issues
 ```
 
 The seed prints the sample accounts to sign in with. You can also sign up with any email and
@@ -182,17 +182,17 @@ an issue assigned, answered 26 seconds later, and a pull request open after 3 mi
 
 ## Scripts
 
-| Command          | What it does                                             |
-| ---------------- | -------------------------------------------------------- |
-| `pnpm dev`       | Run the app locally with Workers, D1 and Durable Objects |
-| `pnpm dev:seed`  | Fill the running app with a sample workspace             |
-| `pnpm doctor`    | Check the local toolchain and setup                      |
-| `pnpm check`     | Lint and format check (Biome)                            |
-| `pnpm format`    | Apply formatting and safe lint fixes                     |
-| `pnpm typecheck` | Type-check every package                                 |
-| `pnpm test`      | Run the test suites                                      |
-| `pnpm build`     | Production build                                         |
-| `pnpm verify`    | Everything CI runs: check, typecheck, test and build     |
+| Command             | What it does                                             |
+| ------------------- | -------------------------------------------------------- |
+| `bun run dev`       | Run the app locally with Workers, D1 and Durable Objects |
+| `bun run dev:seed`  | Fill the running app with a sample workspace             |
+| `bun run doctor`    | Check the local toolchain and setup                      |
+| `bun run check`     | Lint and format check (Biome)                            |
+| `bun run format`    | Apply formatting and safe lint fixes                     |
+| `bun run typecheck` | Type-check every package                                 |
+| `bun run test`      | Run the test suites                                      |
+| `bun run build`     | Production build                                         |
+| `bun run verify`    | Everything CI runs: check, typecheck, test and build     |
 
 ## Deploying
 
@@ -202,8 +202,8 @@ The button copies Track to your GitHub or GitLab account, creates the database, 
 to your Cloudflare account; every push to your copy deploys again. From the command line:
 
 ```sh
-pnpm wrangler login
-pnpm run deploy    # builds, applies D1 migrations, deploys
+bun run wrangler login
+bun run deploy    # builds, applies D1 migrations, deploys
 ```
 
 Use the Workers Paid plan, because a password sign-in takes more CPU than the Free plan gives a
@@ -212,7 +212,7 @@ your own Cloudflare account. [docs/self-hosting.md](docs/self-hosting.md) covers
 GitHub sign-in, email and updating.
 
 Gateweave Cloud deploys itself from GitHub Actions (`.github/workflows/deploy.yml`): every green
-build of `main` goes to staging (`pnpm deploy:staging`, the `staging` environment in
+build of `main` goes to staging (`bun run deploy:staging`, the `staging` environment in
 `wrangler.jsonc`), and publishing a release deploys that tag to production. Forks skip those
 jobs.
 

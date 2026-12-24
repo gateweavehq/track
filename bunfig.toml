@@ -1,0 +1,47 @@
+[install]
+# A dependency version may enter only 14 days (1209600 seconds) after it was published. Bun checks
+# this when it resolves a version, not when it installs what bun.lock already holds: docs/bun.md.
+minimumReleaseAge = 1209600
+# Trusted toolchain (AGT-341): these may track their latest release; everything else waits 14 days.
+# Bun matches exact package names only, so each tool's platform binaries and lockstep packages are
+# listed one by one. A new package of these tools waits 14 days until it is added here. A bump is
+# still its own pull request with green CI.
+minimumReleaseAgeExcludes = [
+	"typescript",
+	"@typescript/typescript-aix-ppc64",
+	"@typescript/typescript-darwin-arm64",
+	"@typescript/typescript-darwin-x64",
+	"@typescript/typescript-freebsd-arm64",
+	"@typescript/typescript-freebsd-x64",
+	"@typescript/typescript-linux-arm",
+	"@typescript/typescript-linux-arm64",
+	"@typescript/typescript-linux-loong64",
+	"@typescript/typescript-linux-mips64el",
+	"@typescript/typescript-linux-ppc64",
+	"@typescript/typescript-linux-riscv64",
+	"@typescript/typescript-linux-s390x",
+	"@typescript/typescript-linux-x64",
+	"@typescript/typescript-netbsd-arm64",
+	"@typescript/typescript-netbsd-x64",
+	"@typescript/typescript-openbsd-arm64",
+	"@typescript/typescript-openbsd-x64",
+	"@typescript/typescript-sunos-x64",
+	"@typescript/typescript-win32-arm64",
+	"@typescript/typescript-win32-x64",
+	"wrangler",
+	"@cloudflare/workers-utils",
+	"miniflare",
+	"workerd",
+	"@cloudflare/workerd-darwin-64",
+	"@cloudflare/workerd-darwin-arm64",
+	"@cloudflare/workerd-linux-64",
+	"@cloudflare/workerd-linux-arm64",
+	"@cloudflare/workerd-windows-64",
+	"@cloudflare/vitest-plugin",
+	"@cloudflare/workers-types",
+	"vitest",
+	"@vitest/mocker",
+	"@vitest/spy",
+]
+# Each package reaches only what it declares, as it did under pnpm.
+linker = "isolated"

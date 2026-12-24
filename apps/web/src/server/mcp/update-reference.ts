@@ -1,4 +1,4 @@
-// Rewrites the tools table in docs/mcp.md from the server's own tools/list: `pnpm docs:mcp`.
+// Rewrites the tools table in docs/mcp.md from the server's own tools/list: `bun run docs:mcp`.
 import { readFileSync, writeFileSync } from "node:fs";
 import { listServerTools, renderToolsTable, replaceToolsBlock } from "./reference";
 

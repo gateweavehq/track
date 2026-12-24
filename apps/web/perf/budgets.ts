@@ -1,5 +1,5 @@
 // The performance budgets. Each is the most the median of several runs may take, in
-// milliseconds; `pnpm test:perf` fails when a median goes over.
+// milliseconds; `bun run test:perf` fails when a median goes over.
 //
 // How they were chosen: on GitHub's runners the medians were 536 ms to open and 14 ms to
 // propagate (a development laptop: about 650 ms and 15 ms). Opening gets a budget near 3x that,
