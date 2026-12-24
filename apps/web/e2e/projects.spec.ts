@@ -107,3 +107,12 @@ test("on a project's board the details scroll away and the columns get the page"
 	await page.mouse.wheel(0, 5000);
 	await expect(last).toBeInViewport({ ratio: 1 });
 });
+
+test("on a phone, the button that shows only a plus still says New issue", async ({ page }) => {
+	await startWorkspace(page);
+	await page.setViewportSize({ width: 390, height: 844 });
+	const button = page.locator("main header").first().getByRole("button").last();
+	await expect(button).toHaveAccessibleName("New issue");
+	await button.click();
+	await expect(page.getByRole("dialog", { name: "New issue" })).toBeVisible();
+});

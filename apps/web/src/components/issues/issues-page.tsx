@@ -225,7 +225,11 @@ export function IssuesPage({
 							<DisplayMenu display={display} onChange={onDisplayChange} layout={view} />
 						)}
 						<ViewSwitch view={view} onChange={onViewChange} />
-						<Button size="sm" onClick={() => actions.createIssue(issueDefaults)}>
+						<Button
+							size="sm"
+							aria-label="New issue"
+							onClick={() => actions.createIssue(issueDefaults)}
+						>
 							<Plus />
 							<span className="hidden sm:inline">New issue</span>
 						</Button>
