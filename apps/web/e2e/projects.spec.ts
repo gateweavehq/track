@@ -116,3 +116,24 @@ test("on a phone, the button that shows only a plus still says New issue", async
 	await button.click();
 	await expect(page.getByRole("dialog", { name: "New issue" })).toBeVisible();
 });
+
+test("on a narrow screen the title stays readable and no control leaves the header", async ({
+	page,
+}) => {
+	const { slug } = await startWorkspace(page);
+	await projectsLink(page).click();
+	await page.getByRole("button", { name: "New project" }).first().click();
+	const dialog = page.getByRole("dialog", { name: "New project" });
+	await dialog.getByLabel("Name").fill("Launch the new website");
+	await dialog.getByRole("button", { name: "Create project" }).click();
+	await expect(page).toHaveURL(new RegExp(`/${slug}/project/[^/]+$`));
+
+	const header = page.locator("main header").first();
+	const title = header.getByRole("heading", { name: "Launch the new website" });
+	for (const width of [320, 360, 390, 640, 1024, 1280]) {
+		await page.setViewportSize({ width, height: 760 });
+		await expect(header.getByRole("button", { name: "New issue" })).toBeInViewport({ ratio: 1 });
+		expect(await header.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+		expect((await title.boundingBox())?.width).toBeGreaterThan(100);
+	}
+});

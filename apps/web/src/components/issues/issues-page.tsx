@@ -192,15 +192,21 @@ export function IssuesPage({
 	return (
 		<div ref={pageRef} className="flex h-full flex-col overflow-y-auto">
 			<div ref={toolbarRef} className="sticky top-0 z-30 shrink-0 bg-background">
-				<header className="flex h-12 items-center gap-2 border-b px-3 sm:px-4">
-					<h1 className="truncate text-sm font-medium">{title}</h1>
-					{badge}
-					<span
-						className="text-sm text-muted-foreground tabular-nums"
-						title={text || filtering ? `${filtered.length} of ${issues.length} issues` : undefined}
-					>
-						{text || filtering ? `${filtered.length}/${issues.length}` : issues.length}
-					</span>
+				{/* On a narrow screen the controls take a row of their own when they do not fit beside
+				    the title, which would otherwise shrink to nothing. */}
+				<header className="flex min-h-12 flex-wrap items-center gap-2 border-b px-3 py-1.5 sm:px-4 xl:flex-nowrap">
+					<div className="flex min-w-0 items-center gap-2">
+						<h1 className="truncate text-sm font-medium">{title}</h1>
+						{badge}
+						<span
+							className="text-sm text-muted-foreground tabular-nums"
+							title={
+								text || filtering ? `${filtered.length} of ${issues.length} issues` : undefined
+							}
+						>
+							{text || filtering ? `${filtered.length}/${issues.length}` : issues.length}
+						</span>
+					</div>
 					<div className="ml-auto flex items-center gap-1.5 sm:gap-2">
 						<div className="relative">
 							<Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
