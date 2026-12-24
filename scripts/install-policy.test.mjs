@@ -67,7 +67,7 @@ function install(cwd, registry, args = []) {
 /** A loopback registry that serves `name` with the given versions and their ages in days. */
 async function registryWith(name, ages) {
 	const server = createServer((request, response) => {
-		if (request.url !== `/${name.replace("/", "%2f")}` && request.url !== `/${name}`)
+		if (request.url !== `/${name.replaceAll("/", "%2f")}` && request.url !== `/${name}`)
 			return response.writeHead(404).end();
 		const versions = {};
 		const time = {};
