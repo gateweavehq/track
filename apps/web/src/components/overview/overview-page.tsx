@@ -1,9 +1,12 @@
 import type { Comment, Member } from "@gateweave/track-protocol";
+import { uuidv7 } from "@gateweave/track-sync-client";
+import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { Link } from "@tanstack/react-router";
 import { ExternalLink } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { MemberAvatar } from "#/components/members/member-avatar";
 import { Button } from "#/components/ui/button";
+import { Textarea } from "#/components/ui/textarea";
 import { useWorkspace } from "#/components/workspace/context";
 import { actorName } from "#/lib/actors";
 import { formatDateTime, formatRelative } from "#/lib/dates";
@@ -30,25 +33,35 @@ import {
 	useTeamsById,
 } from "#/lib/queries";
 import { cn } from "#/lib/utils";
-import { getWaitingRequests, type WaitingRequests } from "#/lib/waiting";
+import { getWaitingRequests, type WaitingRequest, type WaitingRequests } from "#/lib/waiting";
 
 /** Rows a section shows before "Show all". */
 const FIRST_ROWS = 8;
 /** Comments arrive in bursts: ask again once they have settled. */
 const ASK_AGAIN_MS = 1_500;
+/** While they keep coming, ask at least this often. */
+const ASK_AT_LEAST_MS = 10_000;
 
 export type WaitingState =
 	| { status: "loading" }
-	| { status: "failed" }
-	| { status: "ready"; answer: WaitingRequests };
+	/** `answer`: the last good one. It is still worth answering, and may be incomplete. */
+	| { status: "failed"; answer: WaitingRequests | null }
+	/** `checking`: something changed since the answer, and the server has not been asked again yet. */
+	| { status: "ready"; answer: WaitingRequests; checking: boolean };
 
 /**
  * What waits for the member's answer. The server decides it, so it is asked again when comments
- * change and when the person comes back to the tab. A failed attempt after a good one keeps
- * nothing: an old list could hide a new question.
+ * change and when the person comes back to the tab. After a failed attempt the last good answer
+ * stays, so a half-written reply does too, under a warning that something may be missing.
  */
 function useWaiting(workspace: string, comments: ReadonlyMap<string, Comment>) {
-	const [state, setState] = useState<WaitingState>({ status: "loading" });
+	const [last, setLast] = useState<{
+		answer: WaitingRequests | null;
+		failed: boolean;
+		workspace: string;
+		comments: ReadonlyMap<string, Comment>;
+	}>();
+	const changedAt = useRef<number>(null);
 	const [tries, setTries] = useState(0);
 	const askAgain = useCallback(() => setTries((n) => n + 1), []);
 
@@ -64,25 +77,37 @@ function useWaiting(workspace: string, comments: ReadonlyMap<string, Comment>) {
 		};
 	}, [askAgain]);
 
+	const asked = last?.workspace === workspace;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: asked again whenever comments change or a retry is due.
 	useEffect(() => {
 		let current = true;
+		changedAt.current ??= Date.now();
+		const left = changedAt.current + ASK_AT_LEAST_MS - Date.now();
 		const timer = setTimeout(
 			async () => {
-				try {
-					const answer = await getWaitingRequests({ data: { workspace } });
-					if (current) setState(answer ? { status: "ready", answer } : { status: "failed" });
-				} catch {
-					if (current) setState({ status: "failed" });
-				}
+				changedAt.current = null;
+				const answer = await getWaitingRequests({ data: { workspace } }).catch(() => null);
+				if (!current) return;
+				setLast((before) => ({
+					answer: answer ?? (before?.workspace === workspace ? before.answer : null),
+					failed: !answer,
+					workspace,
+					comments,
+				}));
 			},
-			tries === 0 && state.status === "loading" ? 0 : ASK_AGAIN_MS,
+			asked ? Math.max(0, Math.min(ASK_AGAIN_MS, left)) : 0,
 		);
 		return () => {
 			current = false;
 			clearTimeout(timer);
 		};
 	}, [workspace, comments, tries]);
+
+	const state = useMemo<WaitingState>(() => {
+		if (!last || last.workspace !== workspace) return { status: "loading" };
+		if (last.failed || !last.answer) return { status: "failed", answer: last.answer };
+		return { status: "ready", answer: last.answer, checking: last.comments !== comments };
+	}, [last, workspace, comments]);
 
 	return { state, askAgain };
 }
@@ -100,7 +125,8 @@ function useMinuteClock(changed: unknown): number {
 
 /**
  * The state of the workspace on one page, for a person with a minute: what needs their answer,
- * what is being worked on, what is in review and what was finished today. Read-only.
+ * what is being worked on, what is in review and what was finished today. The only thing to do here
+ * is to answer.
  */
 export function OverviewPage() {
 	const { slug } = useWorkspace();
@@ -114,13 +140,28 @@ export function OverviewPage() {
 	const proposals = useProposalCount();
 	const now = useMinuteClock(issues);
 	const { state, askAgain } = useWaiting(slug, comments);
+	const client = useSyncClient();
+	// The reference to the question is what takes it off the list, here and for agents.
+	const answer = useCallback(
+		async (item: NeedsYou, body: string) => {
+			await client.mutate({
+				name: "comment.create",
+				args: {
+					id: uuidv7(),
+					issueId: item.id,
+					body,
+					routing: { type: "ack", ack_of: item.commentId },
+				},
+			});
+			askAgain();
+		},
+		[client, askAgain],
+	);
 
+	const requests = state.status === "loading" ? undefined : state.answer?.requests;
 	const waiting = useMemo(
-		() =>
-			state.status === "ready"
-				? needsYou(state.answer.requests, comments, issues, teams, now)
-				: { items: [], missing: 0 },
-		[state, comments, issues, teams, now],
+		() => needsYou(requests ?? [], comments, issues, teams, now),
+		[requests, comments, issues, teams, now],
 	);
 	const working = useMemo(
 		() => inProgress(issues, comments, statuses, teams, now),
@@ -151,6 +192,7 @@ export function OverviewPage() {
 				members={members}
 				now={now}
 				onAskAgain={askAgain}
+				onAnswer={answer}
 			/>
 		</div>
 	);
@@ -168,10 +210,11 @@ export function OverviewSections({
 	members,
 	now,
 	onAskAgain,
+	onAnswer,
 }: {
 	workspace: string;
 	state: WaitingState;
-	waiting: { items: NeedsYou[]; missing: number };
+	waiting: { items: NeedsYou[]; missing: WaitingRequest[] };
 	proposals: number;
 	working: InProgress[];
 	reviews: OpenPullRequest[];
@@ -179,16 +222,26 @@ export function OverviewSections({
 	members: ReadonlyMap<string, Member>;
 	now: number;
 	onAskAgain: () => void;
+	/** Settles once the server has the answer, and rejects if it refuses it. */
+	onAnswer: (item: NeedsYou, body: string) => Promise<void>;
 }) {
 	const more = state.status === "ready" && state.answer.more;
+	const some = waiting.items.length + waiting.missing.length > 0;
+	const nothing = state.status === "ready" && !some;
 	return (
 		<div className="mx-auto w-full max-w-4xl space-y-8 p-3 pb-10 sm:p-6">
 			<section aria-label="Needs you" className="space-y-2">
 				<Heading
 					title="Needs you"
-					count={state.status === "ready" ? `${waiting.items.length}${more ? "+" : ""}` : undefined}
+					count={
+						state.status === "ready"
+							? `${waiting.items.length + waiting.missing.length}${more ? "+" : ""}`
+							: undefined
+					}
 				/>
-				{state.status === "loading" && <Quiet>Checking what waits for you…</Quiet>}
+				{(state.status === "loading" || (nothing && state.checking)) && (
+					<Quiet>Checking what waits for you…</Quiet>
+				)}
 				{state.status === "failed" && (
 					<div className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 p-3 text-sm">
 						<p className="min-w-0 flex-1">
@@ -199,10 +252,8 @@ export function OverviewSections({
 						</Button>
 					</div>
 				)}
-				{state.status === "ready" && waiting.items.length === 0 && waiting.missing === 0 && (
-					<Quiet>No question waits for your answer.</Quiet>
-				)}
-				{waiting.items.length > 0 && (
+				{nothing && !state.checking && <Quiet>No question waits for your answer.</Quiet>}
+				{some && (
 					<ul className="grid gap-2">
 						{waiting.items.map((item) => (
 							<NeedsYouCard
@@ -211,15 +262,23 @@ export function OverviewSections({
 								author={actorName(item.authorId, members)}
 								workspace={workspace}
 								now={now}
+								onAnswer={onAnswer}
 							/>
 						))}
+						{waiting.missing.map(({ commentId, key }) => (
+							<li key={commentId} className="rounded-lg border p-3 text-sm text-muted-foreground">
+								A question on{" "}
+								<Link
+									to="/$workspace/issue/$issueKey"
+									params={{ workspace, issueKey: key }}
+									className="rounded font-mono text-foreground underline underline-offset-4 outline-none focus-visible:ring-1 focus-visible:ring-ring"
+								>
+									{key}
+								</Link>
+								. Its text is not here: it is still loading, or the issue is archived.
+							</li>
+						))}
 					</ul>
-				)}
-				{waiting.missing > 0 && (
-					<Quiet>
-						{waiting.missing === 1 ? "1 more question is" : `${waiting.missing} more questions are`}{" "}
-						still loading.
-					</Quiet>
 				)}
 				{more && <Quiet>More questions wait. Answer these first to see them.</Quiet>}
 				{proposals > 0 && (
@@ -346,18 +405,20 @@ function NeedsYouCard({
 	author,
 	workspace,
 	now,
+	onAnswer,
 }: {
 	item: NeedsYou;
 	author: string;
 	workspace: string;
 	now: number;
+	onAnswer: (item: NeedsYou, body: string) => Promise<void>;
 }) {
 	return (
-		<li>
+		<li className="rounded-lg border">
 			<Link
 				to="/$workspace/issue/$issueKey"
 				params={{ workspace, issueKey: item.key }}
-				className="block space-y-1.5 rounded-lg border p-3 outline-none hover:bg-accent/40 focus-visible:ring-1 focus-visible:ring-ring"
+				className="block space-y-1.5 rounded-t-lg p-3 outline-none hover:bg-accent/40 focus-visible:ring-1 focus-visible:ring-ring"
 			>
 				<span className="block text-sm font-medium">{item.title}</span>
 				<span className="line-clamp-4 block text-sm wrap-anywhere text-muted-foreground">
@@ -375,7 +436,99 @@ function NeedsYouCard({
 					)}
 				</span>
 			</Link>
+			<AnswerForm item={item} onAnswer={onAnswer} />
 		</li>
+	);
+}
+
+/** Answers a question where it is asked. The text stays until the server has it. */
+function AnswerForm({
+	item,
+	onAnswer,
+}: {
+	item: NeedsYou;
+	onAnswer: (item: NeedsYou, body: string) => Promise<void>;
+}) {
+	const [open, setOpen] = useState(false);
+	const [body, setBody] = useState("");
+	const [state, setState] = useState<"writing" | "sending" | "sent" | "refused">("writing");
+	const status = useId();
+
+	async function submit() {
+		const text = body.trim();
+		if (!text || state === "sending") return;
+		setState("sending");
+		try {
+			await onAnswer(item, text);
+			setState("sent");
+		} catch {
+			setState("refused");
+		}
+	}
+
+	if (state === "sent")
+		return (
+			<p role="status" className="px-3 pb-3 text-sm text-muted-foreground">
+				Answer sent.
+			</p>
+		);
+	if (!open)
+		return (
+			<div className="px-3 pb-3">
+				<Button
+					variant="outline"
+					size="sm"
+					aria-label={`Answer ${item.key}: ${item.title}`}
+					onClick={() => setOpen(true)}
+				>
+					Answer
+				</Button>
+			</div>
+		);
+	return (
+		<form
+			className="space-y-2 px-3 pb-3"
+			onSubmit={(event) => {
+				event.preventDefault();
+				void submit();
+			}}
+		>
+			<Textarea
+				autoFocus
+				aria-label={`Your answer to ${item.key}`}
+				aria-describedby={status}
+				value={body}
+				readOnly={state === "sending"}
+				onChange={(event) => {
+					setBody(event.target.value);
+					setState("writing");
+				}}
+				onKeyDown={(event) => {
+					if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+						event.preventDefault();
+						void submit();
+					}
+				}}
+			/>
+			<div className="flex flex-wrap items-center gap-2">
+				<Button type="submit" size="sm" disabled={!body.trim() || state === "sending"}>
+					Send answer
+				</Button>
+				<Button
+					type="button"
+					variant="ghost"
+					size="sm"
+					disabled={state === "sending"}
+					onClick={() => setOpen(false)}
+				>
+					Cancel
+				</Button>
+				<p id={status} role="status" className="text-xs text-muted-foreground">
+					{state === "sending" && "Sending. Offline, it goes out when you are back."}
+					{state === "refused" && "Not sent. Someone may have answered already: open the issue."}
+				</p>
+			</div>
+		</form>
 	);
 }
 

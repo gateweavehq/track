@@ -36,8 +36,8 @@ describe("needsYou", () => {
 	it("keeps the server's order and marks what is overdue", () => {
 		const { items, missing } = needsYou(
 			[
-				{ commentId: "late", dueAt: new Date(NOW - 1).toISOString() },
-				{ commentId: "open", dueAt: null },
+				{ commentId: "late", key: "ENG-1", dueAt: new Date(NOW - 1).toISOString() },
+				{ commentId: "open", key: "ENG-1", dueAt: null },
 			],
 			byId(comment("open", "i"), comment("late", "i")),
 			issues,
@@ -48,14 +48,14 @@ describe("needsYou", () => {
 			["late", "ENG-1", true],
 			["open", "ENG-1", false],
 		]);
-		expect(missing).toBe(0);
+		expect(missing).toEqual([]);
 	});
 
-	it("counts a request whose comment or issue is not here yet instead of hiding it", () => {
+	it("names a request whose comment or issue is not in this copy instead of hiding it", () => {
 		const { items, missing } = needsYou(
 			[
-				{ commentId: "nowhere", dueAt: null },
-				{ commentId: "orphan", dueAt: null },
+				{ commentId: "nowhere", key: "ENG-8", dueAt: null },
+				{ commentId: "orphan", key: "ENG-9", dueAt: null },
 			],
 			byId(comment("orphan", "gone")),
 			issues,
@@ -63,12 +63,12 @@ describe("needsYou", () => {
 			NOW,
 		);
 		expect(items).toEqual([]);
-		expect(missing).toBe(2);
+		expect(missing.map((request) => request.key)).toEqual(["ENG-8", "ENG-9"]);
 	});
 });
 
 describe("inProgress", () => {
-	it("lists started issues by last activity, where a comment counts", () => {
+	it("lists started issues by last activity, where a comment and an edit of one count", () => {
 		const old = NOW - QUIET_AFTER;
 		const rows = inProgress(
 			byId(
@@ -79,7 +79,7 @@ describe("inProgress", () => {
 				issue("request", 5, "in_progress", { intake: true }),
 				issue("archived", 6, "in_progress", { archivedAt: NOW }),
 			),
-			byId(comment("c", "talked", NOW - 1)),
+			byId({ ...comment("c", "talked", old), updatedAt: NOW - 1 }),
 			statuses,
 			teams,
 			NOW,
@@ -113,11 +113,11 @@ describe("openPullRequests", () => {
 });
 
 describe("finished", () => {
-	const moved = (id: string, issueId: string, to: string, at: number) =>
+	const moved = (id: string, issueId: string, to: string, at: number, from = "todo") =>
 		({
 			id,
 			issueId,
-			change: { type: "status", from: "todo", to },
+			change: { type: "status", from, to },
 			createdAt: at,
 			updatedAt: at,
 		}) as Activity;
@@ -130,6 +130,7 @@ describe("finished", () => {
 				moved("3", "reopened", "done", NOW - 50),
 				moved("4", "yesterday", "done", NOW - FINISHED_WITHIN - 1),
 				moved("5", "canceled", "canceled", NOW - 10),
+				moved("6", "twice", "done", NOW - 5, "done"),
 			],
 			byId(
 				issue("twice", 1, "done"),

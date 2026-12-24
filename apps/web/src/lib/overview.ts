@@ -40,7 +40,7 @@ export interface NeedsYou extends OverviewIssue {
 export interface InProgress extends OverviewIssue {
 	assigneeId: string | null;
 	statusName: string;
-	/** The last change to the issue or comment on it. */
+	/** The last change to the issue, or to a comment on it. */
 	lastActivityAt: number;
 	quiet: boolean;
 }
@@ -61,8 +61,9 @@ function linkTo(issue: SyncedIssue, teams: Teams): OverviewIssue | null {
 }
 
 /**
- * The requests that wait for the member, in the server's order. One whose comment has not reached
- * this copy yet is left out and counted, so the page can say that something is missing.
+ * The requests that wait for the member, in the server's order. One whose comment is not in this
+ * copy, because it has not arrived yet or its issue is archived, is named apart, so the page can
+ * still lead to it.
  */
 export function needsYou(
 	requests: readonly WaitingRequest[],
@@ -70,13 +71,18 @@ export function needsYou(
 	issues: Issues,
 	teams: Teams,
 	now: number,
-): { items: NeedsYou[]; missing: number } {
+): { items: NeedsYou[]; missing: WaitingRequest[] } {
 	const items: NeedsYou[] = [];
-	for (const { commentId, dueAt } of requests) {
+	const missing: WaitingRequest[] = [];
+	for (const request of requests) {
+		const { commentId, dueAt } = request;
 		const comment = comments.get(commentId);
 		const issue = comment && issues.get(comment.issueId);
 		const link = issue && linkTo(issue, teams);
-		if (!comment || !link) continue;
+		if (!comment || !link) {
+			missing.push(request);
+			continue;
+		}
 		const due = dueAt === null ? null : Date.parse(dueAt);
 		items.push({
 			...link,
@@ -88,13 +94,13 @@ export function needsYou(
 			overdue: due !== null && due < now,
 		});
 	}
-	return { items, missing: requests.length - items.length };
+	return { items, missing };
 }
 
 /** Issues in a started status, the most recently active first. */
 export function inProgress(
 	issues: Issues,
-	comments: ReadonlyMap<string, Pick<Comment, "issueId" | "createdAt">>,
+	comments: ReadonlyMap<string, Pick<Comment, "issueId" | "updatedAt">>,
 	statuses: StatusMap,
 	teams: Teams,
 	now: number,
@@ -105,9 +111,9 @@ export function inProgress(
 		if (statusOf(statuses, issue).category === "started") started.set(issue.id, issue);
 	}
 	const commentedAt = new Map<string, number>();
-	for (const { issueId, createdAt } of comments.values()) {
-		if (started.has(issueId) && createdAt > (commentedAt.get(issueId) ?? 0))
-			commentedAt.set(issueId, createdAt);
+	for (const { issueId, updatedAt } of comments.values()) {
+		if (started.has(issueId) && updatedAt > (commentedAt.get(issueId) ?? 0))
+			commentedAt.set(issueId, updatedAt);
 	}
 	const rows: InProgress[] = [];
 	for (const issue of started.values()) {
@@ -142,7 +148,8 @@ export function openPullRequests(
 
 /**
  * Issues completed within the last day and still completed, the latest first. An issue that was
- * completed twice counts once, at its last completion.
+ * completed twice counts once, at its last completion. A move between two completed statuses is
+ * not a completion.
  */
 export function finished(
 	activities: Iterable<Activity>,
@@ -156,9 +163,10 @@ export function finished(
 		if (change.type !== "status" || updatedAt < now - FINISHED_WITHIN) continue;
 		const issue = issues.get(issueId);
 		if (!issue || statusOf(statuses, issue).category !== "completed") continue;
-		const to = statusOf(statuses, { teamId: issue.teamId, status: change.to });
-		if (to.category === "completed" && updatedAt > (at.get(issueId) ?? 0))
-			at.set(issueId, updatedAt);
+		const category = (status: string) =>
+			statusOf(statuses, { teamId: issue.teamId, status }).category;
+		if (category(change.from) === "completed" || category(change.to) !== "completed") continue;
+		if (updatedAt > (at.get(issueId) ?? 0)) at.set(issueId, updatedAt);
 	}
 	const rows: Finished[] = [];
 	for (const [issueId, time] of at) {
