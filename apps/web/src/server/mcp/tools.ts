@@ -27,6 +27,8 @@ import {
 	type PullRequest,
 	RELATION_KINDS,
 	REPEAT_UNITS,
+	REQUEST_OUTCOMES,
+	type RequestOutcome,
 	relationFrom,
 	relationOf,
 	statusId,
@@ -87,7 +89,7 @@ export interface WorkspaceAccess {
 	issue(id: string): Promise<Issue | null>;
 	issueByKey(teamKey: string, number: number): Promise<Issue | null>;
 	/** A live issue's comments, oldest first. */
-	comments(issueId: string): Promise<(Comment & { routing?: CommentRouting })[]>;
+	comments(issueId: string): Promise<RoutedComment[]>;
 	/** A live project's updates, the latest first. */
 	projectUpdates(projectId: string): Promise<ProjectUpdate[]>;
 	/** A team's or a project's live issues, archived ones too, and their status changes. */
@@ -243,9 +245,37 @@ const relationOutput = z.looseObject({
 	statusName: z.string(),
 	url: z.string(),
 });
+const receiptOutput = z
+	.looseObject({
+		request: z.string().describe("The request's comment id."),
+		request_hash: z.string().describe("SHA-256 of the request's text as it is now."),
+		answer: z.string().describe("The answering comment's id."),
+		answer_hash: z.string().describe("SHA-256 of the answer's text as it is now."),
+		decided_by: z
+			.string()
+			.nullable()
+			.describe("The member account that answered. Agents may write under a person's account."),
+		decided_at: z.string(),
+		request_edited_after: z
+			.boolean()
+			.describe(
+				"True when the request's text changed after the answer, or in the same millisecond, so the hash may not be what was answered.",
+			),
+		answer_edited_after: z
+			.boolean()
+			.describe("True when the answer's text changed after it was written; its outcome stands."),
+	})
+	.describe("What was decided, by which account and when.");
 const commentOutput = z.looseObject({
 	...commentRoutingFields.shape,
 	rejected_ack_of: z.string().optional(),
+	state: z
+		.enum(["asked", "answered", "superseded", ...REQUEST_OUTCOMES])
+		.optional()
+		.describe(
+			"For a request: asked while open, answered by a plain ack, superseded, or the answer's outcome.",
+		),
+	receipt: receiptOutput.optional(),
 	body_hash: z.string().optional(),
 	warning: z.string().optional(),
 	id: z.string(),
@@ -2331,15 +2361,56 @@ function proposalView(directory: Directory, { change }: Proposal): ProposalOutpu
 	}
 }
 
-function commentView(
-	directory: Directory,
-	comment: Comment & { routing?: CommentRouting },
-): CommentOutput {
+type RoutedComment = Comment & {
+	routing?: CommentRouting;
+	decision?: {
+		state: "asked" | "answered" | "superseded" | RequestOutcome;
+		requestEditedAt: number | null;
+		closedBy?: {
+			id: string;
+			authorId: string;
+			createdAt: number;
+			updatedAt: number;
+			body: string;
+			editedAt: number | null;
+		};
+	};
+};
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/**
+ * Whether the request's text changed at or after the answer. Edit times come from issue history,
+ * so an imported request (historical `createdAt`, `updatedAt` the day it was written) is not
+ * taken for edited. Writes carry the clock's millisecond, not their order, so an edit in the
+ * answer's own millisecond counts as after it: the receipt may warn without need, never hide one.
+ */
+const editedSince = (editedAt: number | null, at: number) => editedAt !== null && editedAt >= at;
+
+function commentView(directory: Directory, comment: RoutedComment): CommentOutput {
 	const routing = comment.routing;
+	const decision = comment.decision;
+	const decided =
+		decision?.closedBy && (REQUEST_OUTCOMES as readonly string[]).includes(decision.state)
+			? decision.closedBy
+			: undefined;
 	return {
+		...(decision && { state: decision.state }),
+		...(decided && {
+			receipt: {
+				request: comment.id,
+				request_hash: sha256(comment.body),
+				answer: decided.id,
+				answer_hash: sha256(decided.body),
+				decided_by: actorOf(directory, decided.authorId),
+				decided_at: new Date(decided.createdAt).toISOString(),
+				request_edited_after: editedSince(decision?.requestEditedAt ?? null, decided.createdAt),
+				answer_edited_after: decided.editedAt !== null,
+			},
+		}),
 		...(routing && {
 			...routing,
-			body_hash: createHash("sha256").update(comment.body).digest("hex"),
+			body_hash: sha256(comment.body),
 			...(routing.due_at &&
 				Date.parse(routing.due_at) < Date.now() && { warning: "Due date is in the past." }),
 			...(routing.rejected_ack_of && {

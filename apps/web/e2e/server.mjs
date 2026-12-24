@@ -16,7 +16,7 @@ const turnstileTestKeys = JSON.parse(
 	readFileSync(resolve(root, "src/lib/turnstile-test-keys.json"), "utf8"),
 );
 
-// Kept apart from `pnpm dev` data, and wiped on every start so each run begins empty.
+// Kept apart from `bun run dev` data, and wiped on every start so each run begins empty.
 // TRACK_E2E_STATE_DIR puts it elsewhere: CI's perf job keeps it in memory (see ci.yml).
 const state = process.env.TRACK_E2E_STATE_DIR
 	? resolve(process.env.TRACK_E2E_STATE_DIR)

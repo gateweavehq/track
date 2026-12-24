@@ -1,5 +1,5 @@
 // Checks the local toolchain and setup, and says how to fix anything missing. Changes nothing.
-// Run with `pnpm doctor`, or `node scripts/doctor.mjs` if pnpm itself is the problem.
+// Run with `bun run doctor`, or `node scripts/doctor.mjs` if Bun itself is the problem.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -38,30 +38,30 @@ if (nodeMajor < 22) {
 	pass(`Node.js ${process.versions.node}`);
 }
 
-// Package scripts call pnpm through the system shell, so check it the same way.
-const wantedPnpm = JSON.parse(
-	readFileSync(join(root, "package.json"), "utf8"),
-).packageManager.split("@")[1];
-const pnpm = spawnSync("pnpm --version", { shell: true, encoding: "utf8" });
-const pnpmVersion = pnpm.status === 0 ? pnpm.stdout.trim() : null;
-if (!pnpmVersion) {
+// Package scripts call Bun through the system shell, so check it the same way.
+const wantedBun = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).packageManager.split(
+	"@",
+)[1];
+const bun = spawnSync("bun --version", { shell: true, encoding: "utf8" });
+const bunVersion = bun.status === 0 ? bun.stdout.trim() : null;
+if (!bunVersion) {
 	fail(
-		"pnpm cannot be run from a shell, which package scripts need",
-		`Install pnpm ${wantedPnpm}: https://pnpm.io/installation`,
+		"Bun cannot be run from a shell, which package scripts need",
+		`Install Bun ${wantedBun}: https://bun.com/docs/installation`,
 	);
-} else if (pnpmVersion !== wantedPnpm) {
+} else if (bunVersion !== wantedBun) {
 	fail(
-		`pnpm ${pnpmVersion}`,
-		`This repository uses pnpm ${wantedPnpm}: pnpm self-update ${wantedPnpm}`,
+		`Bun ${bunVersion}`,
+		`This repository uses Bun ${wantedBun}: https://bun.com/docs/installation`,
 	);
 } else {
-	pass(`pnpm ${pnpmVersion}`);
+	pass(`Bun ${bunVersion}`);
 }
 
 console.log("\nProject");
 
-if (existsSync(join(root, "node_modules", ".pnpm"))) pass("Dependencies installed");
-else fail("Dependencies are not installed", "Run: pnpm install");
+if (existsSync(join(root, "node_modules", ".bun"))) pass("Dependencies installed");
+else fail("Dependencies are not installed", "Run: bun install --frozen-lockfile");
 
 // Some older Node versions lack parseEnv, but doctor still needs to report the upgrade advice.
 if (nodeMajor >= 22) {
@@ -77,9 +77,9 @@ if (nodeMajor >= 22) {
 	else if (existsSync(join(web, ".dev.vars"))) {
 		fail(
 			".dev.vars is still in apps/web; it now lives at the repository root",
-			"Run: pnpm dev:setup",
+			"Run: bun run dev:setup",
 		);
-	} else fail(".dev.vars is missing or has no BETTER_AUTH_SECRET", "Run: pnpm dev:setup");
+	} else fail(".dev.vars is missing or has no BETTER_AUTH_SECRET", "Run: bun run dev:setup");
 
 	const turnstileSite = devValue("TURNSTILE_SITE_KEY");
 	const turnstileSecret = devValue("TURNSTILE_SECRET_KEY");
@@ -118,7 +118,7 @@ const migrated =
 	existsSync(d1) &&
 	readdirSync(d1, { recursive: true }).some((file) => String(file).endsWith(".sqlite"));
 if (migrated) pass("Local D1 database exists");
-else fail("Local D1 database has not been created", "Run: pnpm dev:setup");
+else fail("Local D1 database has not been created", "Run: bun run dev:setup");
 
 // Gateweave products use the 47xx range locally (site 4700, Track 4710, Agents 4720), away from
 // the 3000s and 5173 that most other projects default to.
@@ -133,16 +133,16 @@ const portFree = await new Promise((resolve) => {
 		})
 		.once("error", () => resolve(true));
 });
-if (portFree) pass(`Port ${PORT} is free for pnpm dev`);
+if (portFree) pass(`Port ${PORT} is free for bun run dev`);
 else
 	warn(
 		`Port ${PORT} is in use`,
-		`If it is not a Track dev server, run on another port: pnpm --filter @gateweave/track-web exec vite dev --port ${PORT + 1}`,
+		`If it is not a Track dev server, run on another port: bun run --cwd apps/web vite dev --port ${PORT + 1}`,
 	);
 
 if (failures.length > 0) {
 	console.log(`\n${failures.length} problem(s) found.`);
 	process.exitCode = 1;
 } else {
-	console.log("\nAll set. Start the app with: pnpm dev");
+	console.log("\nAll set. Start the app with: bun run dev");
 }

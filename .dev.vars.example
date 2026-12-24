@@ -1,4 +1,4 @@
-# Copied to .dev.vars by `pnpm dev:setup`, which also fills in a random secret.
+# Copied to .dev.vars by `bun run dev:setup`, which also fills in a random secret.
 # The "Deploy to Cloudflare" button asks for every key set here, so the optional ones stay
 # commented out. Uncomment one to use it.
 

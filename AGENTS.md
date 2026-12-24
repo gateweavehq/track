@@ -19,23 +19,23 @@ Read the [repository map](docs/agent-workflows.md#repository-map) when locating 
 
 Wrangler commands that use the build output (`deploy`, `versions upload`, `preview`) must run
 from the repository root, where the build leaves its pointer next to `wrangler.jsonc`. Use
-`pnpm wrangler …`, which does that.
+`bun run wrangler …`, which does that.
 
 ## Commands
 
-Requirements: Node.js 24 (see `.node-version`; 22+ works) and pnpm 12. Run from the repository
+Requirements: Node.js 24 (see `.node-version`; 22+ works) and Bun 1.5 ([docs/bun.md](docs/bun.md)). Run from the repository
 root unless noted.
 
 Use the [commands reference](docs/agent-workflows.md#commands) for setup and repository checks.
 
-Gateweave's public demo is the `demo` environment in `wrangler.jsonc`: `pnpm --filter
-@gateweave/track-web deploy:demo` and `db:migrate:demo` mirror the staging scripts, and a
+Gateweave's public demo is the `demo` environment in `wrangler.jsonc`: `bun run --cwd
+apps/web deploy:demo` and `db:migrate:demo` mirror the staging scripts, and a
 release runs them after production. Its code
 (`apps/web/src/server/demo/`) must stay inert unless `TRACK_DEMO` is `"1"`; see
-`docs/architecture.md`. The sample data for `pnpm dev:seed` and the demo lives there too.
+`docs/architecture.md`. The sample data for `bun run dev:seed` and the demo lives there too.
 
-Scope a command to one package with `pnpm --filter <name> <script>`, for example
-`pnpm --filter @gateweave/track-sync-client test`. Run `pnpm verify` before you consider a change
+Scope a command to one package with `bun run --cwd <folder> <script>`, for example
+`bun run --cwd packages/sync-client test`. Run `bun run verify` before you consider a change
 done.
 
 ## Invariants
@@ -88,17 +88,17 @@ These are load-bearing. Breaking one breaks users' data or security, usually sil
 ## Code style
 
 - TypeScript is strict, with `noUncheckedIndexedAccess`. Avoid `any` and non-null assertions.
-- Biome formats: tabs, 100 columns, double quotes. Don't hand-format; run `pnpm format`.
+- Biome formats: tabs, 100 columns, double quotes. Don't hand-format; run `bun run format`.
 - Validate untrusted input at the boundary with zod. Inside, trust the types.
 - Prefer `#private` fields, named exports and small modules. Default exports only where a
   framework requires them.
 - Comments explain why, not what. Match the tone and density of the file you are editing.
 - Generated files are not edited by hand: `routeTree.gen.ts`, `worker-configuration.d.ts`,
-  `apps/web/src/server/db/auth-schema.ts` (`pnpm --filter @gateweave/track-web auth:schema`), and
+  `apps/web/src/server/db/auth-schema.ts` (`bun run --cwd apps/web auth:schema`), and
   everything under `drizzle/` and `migrations/` except the hand-written `migrations.d.ts` and
   custom migrations (`drizzle-kit generate --custom`, such as `0003_issue_search.sql`).
-- Dependencies are pinned to exact versions. Shared ones go in the `catalog:` of
-  `pnpm-workspace.yaml`. `drizzle-orm` stays on 0.45 while 1.0 is a release candidate.
+- Dependencies are pinned to exact versions. Shared ones go in the `catalog:` under
+  `workspaces` in the root `package.json`. `drizzle-orm` stays on 0.45 while 1.0 is a release candidate.
   Moving later is its own change: Wrangler reads 1.0's folder per migration through
   `migrations_pattern`, but the names each D1 has recorded and the tests' migration loader would
   have to follow.
@@ -121,10 +121,10 @@ These are load-bearing. Breaking one breaks users' data or security, usually sil
 - `apps/web/e2e` has browser tests: Playwright drives Chromium against the production build
   (`vite preview`, port 4711, its own empty local database), because the service worker exists
   only there. They cover what the other suites cannot: sign-up, realtime across tabs and people,
-  and working offline. `pnpm test:e2e` builds (`e2e/build.mjs`, which pins `BETTER_AUTH_URL` so
+  and working offline. `bun run test:e2e` builds (`e2e/build.mjs`, which pins `BETTER_AUTH_URL` so
   `/mcp` is on for tests that play an agent) and runs them; the first time, run
-  `pnpm --filter @gateweave/track-web exec playwright install chromium`. They are not part of
-  `pnpm verify`; CI runs them as the `e2e` job. Every test signs up its own user and workspace.
+  `bun run --cwd apps/web playwright install chromium`. They are not part of
+  `bun run verify`; CI runs them as the `e2e` job. Every test signs up its own user and workspace.
   Go offline with `network.goOffline()` (`e2e/network.ts`), which also closes open sockets.
   `e2e/provider.mjs` stands in for an OpenID Connect provider, on the app's port plus 40.
   To run them in two checkouts at once, give each its own port with `TRACK_E2E_PORT` (4712 to
@@ -132,16 +132,16 @@ These are load-bearing. Breaking one breaks users' data or security, usually sil
 - `apps/web/perf` holds the performance budgets. Playwright (its own config, the same server on
   port 4711) fills a workspace with 2,000 issues, then times a reload from the local copy (the
   app's `track:issue-list-shown` mark) and an edit reaching a second browser, five runs each.
-  `pnpm test:perf` fails when a median goes over its budget in `perf/budgets.ts`, and writes the
+  `bun run test:perf` fails when a median goes over its budget in `perf/budgets.ts`, and writes the
   numbers to the job summary. In CI the local server keeps its state in memory (`TRACK_E2E_STATE_DIR`), since the
-  runner's disk stalls and production's storage is not that disk. CI runs it as the `perf` job; it is not part of `pnpm verify`.
+  runner's disk stalls and production's storage is not that disk. CI runs it as the `perf` job; it is not part of `bun run verify`.
   Each open is also split by the app's marks into server checks, reading the local copy and
   drawing the list (`server+load+render`), so a slow run names the part that stalled.
   Never loosen a budget to pass; find what got slower. `perf/machine-probe.mjs` runs beside the
   browsers and notes when the machine itself stalled, and each number says so, which tells a busy
   machine from a slower app.
 - `apps/web/smoke` holds the smoke tests, for a live deployment rather than a local build:
-  `TRACK_SMOKE_URL=https://track.example.com pnpm test:smoke`. They load the sign-in page and
+  `TRACK_SMOKE_URL=https://track.example.com bun run test:smoke`. They load the sign-in page and
   install the service worker, and check that accounts are looked up and that the sync gateway and
   `/mcp` turn away strangers. On the demo, they also open a sandbox and edit it live in two tabs.
   They sign in to nothing and change nothing outside the demo. Gateweave Cloud's deploys run them

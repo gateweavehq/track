@@ -2,6 +2,7 @@ import {
 	type ActivityChange,
 	AGENT_CHANGE_KINDS,
 	cutText,
+	DECIDABLE_REQUEST_TYPES,
 	displayToStore,
 	GITHUB_ACTOR_ID,
 	ISSUE_UNDO_FIELDS,
@@ -1562,6 +1563,15 @@ function createComment(
 			const target = findLiveComment(db, targetId);
 			if (!target?.routing?.requires_reply || !isOpenRequest(db, targetId)) {
 				throw new MutationRejected("invalid", "An open request in this workspace is required");
+			}
+			if (
+				routing.outcome &&
+				!(DECIDABLE_REQUEST_TYPES as readonly string[]).includes(target.routing.type)
+			) {
+				throw new MutationRejected(
+					"invalid",
+					"An outcome answers a question, decision or review request",
+				);
 			}
 			if (routing.ack_of && !target.routing.waiting_on.includes(actor.member.userId)) {
 				// Keep the comment, but never emit a valid answer reference for this attempt.
