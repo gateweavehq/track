@@ -17,6 +17,12 @@ vi.mock("@tanstack/react-router", async (original) => ({
 	),
 }));
 
+// The real one reads members from the replica and loads its renderer later; its safety has its own tests.
+vi.mock("#/components/markdown", async () => {
+	const { MarkdownView } = await import("#/components/markdown-view");
+	return { Markdown: MarkdownView };
+});
+
 const { OverviewSections } = await import("./overview-page");
 
 const NOW = 1_800_000_000_000;
@@ -101,6 +107,31 @@ it("shows who asks, what, and that it is overdue, with the text as text", () => 
 	expect(html).toContain("Was due");
 	expect(html).not.toContain("<script>");
 	expect(html).not.toContain("**");
+});
+
+it("shows a question as it was written, and starts a very long one as a preview", async () => {
+	const short = { ...question, body: "**Open it?**\n\n- **Yes:** today\n- **No:** never" };
+	const html = render(ready(), [short]);
+	expect(html).toMatch(/<strong[^>]*>Open it\?</);
+	expect(html).toMatch(/<li[^>]*><strong[^>]*>No:/);
+	expect(html).not.toContain("Show all");
+
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const container = document.body.appendChild(document.createElement("div"));
+	const root = createRoot(container);
+	const long = { ...question, body: `${"word ".repeat(300)}THE END` };
+	await act(async () => root.render(sections(ready(), [long])));
+	const toggle = [...container.querySelectorAll("button")].find(
+		(b) => b.textContent === "Show all",
+	);
+	expect(container.textContent).not.toContain("THE END");
+	expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+	await act(async () => toggle?.click());
+	expect(container.textContent).toContain("THE END");
+	expect(toggle?.textContent).toBe("Show less");
+	await act(async () => root.unmount());
+	container.remove();
+	vi.unstubAllGlobals();
 });
 
 it("sends an answer from the card, and keeps the text when the server refuses it", async () => {

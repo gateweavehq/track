@@ -3,7 +3,16 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { z } from "zod";
 
-/** The signed-in user's membership in the workspace with this slug, or null. */
+/**
+ * The signed-in user's membership in the workspace with this slug. `null` means signed in but
+ * not a member (or no such workspace); the `signedOut` sentinel means no session at all, which
+ * the route turns into the sign-in redirect. Opening a workspace page used to ask the server
+ * twice - once for the session alone, once here, where the session is resolved again - and the
+ * two round trips were serial, because a route's loader only starts when its beforeLoad has
+ * finished. The sentinel lets one call answer both, with the session resolved once. Nothing is
+ * cached anywhere: the answer is fresh for this one page open, and a signed-out visitor can
+ * never read a workspace out of it.
+ */
 export const getWorkspace = createServerFn({ method: "GET" })
 	.validator(z.string().min(1))
 	.handler(async ({ data: slug }) => {
@@ -13,7 +22,7 @@ export const getWorkspace = createServerFn({ method: "GET" })
 		const { demoEnabled } = await import("#/server/demo/mode");
 		const { legalLinks } = await import("#/server/legal");
 		const session = await auth.api.getSession({ headers: getRequestHeaders() });
-		if (!session) return null;
+		if (!session) return { signedOut: true as const };
 		const membership = await findMembership(db, slug, session.user.id);
 		if (!membership) return null;
 		const legal = legalLinks();
