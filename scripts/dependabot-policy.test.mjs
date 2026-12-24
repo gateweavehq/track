@@ -12,6 +12,14 @@ test("Dependabot updates at least one ecosystem", () => {
 	assert.ok(entries.length > 0, ".github/dependabot.yml must list an ecosystem");
 });
 
+// With npm, Dependabot looks for a package-lock.json, finds none and proposes nothing, while every
+// test stays green. Packages are installed from bun.lock, so the entry must be bun.
+test("Dependabot updates the packages through bun.lock", () => {
+	const ecosystems = entries.map((entry) => entry.split("\n")[0]?.trim());
+	assert.ok(ecosystems.includes("bun"), "the package entry must use package-ecosystem: bun");
+	assert.ok(!ecosystems.includes("npm"), "npm finds no package-lock.json here");
+});
+
 for (const entry of entries) {
 	const ecosystem = entry.split("\n")[0]?.trim();
 

@@ -24,17 +24,17 @@ If you have something else in mind, open an issue first for anything large.
 ## Setup
 
 ```sh
-pnpm install
-pnpm dev:setup
-pnpm run doctor # runs this repository's checks for Node, pnpm and the local setup
-pnpm dev
-pnpm dev:seed    # in a second terminal: sample people, teams and issues to work with
+bun install
+bun run dev:setup
+bun run doctor # runs this repository's checks for Node, Bun and the local setup
+bun run dev
+bun run dev:seed    # in a second terminal: sample people, teams and issues to work with
 ```
 
 The app runs on http://localhost:4710.
 
-The browser tests (`pnpm test:e2e`) are not part of `pnpm verify`; the first time, run
-`pnpm --filter @gateweave/track-web exec playwright install chromium`.
+The browser tests (`bun run test:e2e`) are not part of `bun run verify`; the first time, run
+`bun run --cwd apps/web playwright install chromium`.
 
 See the [README](README.md) for details and [docs/architecture.md](docs/architecture.md) for how
 the system fits together. Read the architecture doc before changing anything in
@@ -52,11 +52,11 @@ A bot asks you to sign on your first pull request. To sign, reply with the sente
 ## Before you open a pull request
 
 ```sh
-pnpm verify      # Biome check, typecheck, tests and a production build: what CI runs
+bun run verify      # Biome check, typecheck, tests and a production build: what CI runs
 ```
 
-`pnpm format` fixes most Biome findings. While iterating, scope a command to one package, for
-example `pnpm --filter @gateweave/track-sync-client test`.
+`bun run format` fixes most Biome findings. While iterating, scope a command to one package, for
+example `bun run --cwd packages/sync-client test`.
 
 Fill in the pull request template: it asks how you tested the change and whether it needs a
 protocol bump or a migration. You don't need to edit `CHANGELOG.md`; it is written when a
@@ -69,16 +69,16 @@ command from the repository root to check the file in isolation.
 
 - The oversized GitHub delivery from [issue #384](https://github.com/gateweavehq/track/issues/384)
   runs in memory. To check the size limit, run
-  `pnpm --filter @gateweave/track-web exec vitest run src/server/github.test.ts`.
+  `bun run --cwd apps/web vitest run src/server/github.test.ts`.
 - For `ECONNRESET` in either MCP Worker test, run
-  `pnpm --filter @gateweave/track-web exec vitest run --project worker test/mcp-external.test.ts test/mcp-machine-clients.test.ts`.
+  `bun run --cwd apps/web vitest run --project worker test/mcp-external.test.ts test/mcp-machine-clients.test.ts`.
   Their oversized requests now enter the compiled Worker through a test-only workerd binding.
-- If an auth or database unit test times out during `pnpm verify`, wait for the full run to stop,
+- If an auth or database unit test times out during `bun run verify`, wait for the full run to stop,
   then rerun the failing file on its own. For example, run
-  `pnpm --filter @gateweave/track-web exec vitest run --project unit src/server/auth/config.test.ts`.
+  `bun run --cwd apps/web vitest run --project unit src/server/auth/config.test.ts`.
   This uses the same timeout budget as the full run.
 - If the inbox or rules browser specs fail in a full run, try
-  `pnpm test:e2e inbox.spec.ts --workers=1` or `pnpm test:e2e rules.spec.ts --workers=1`.
+  `bun run test:e2e inbox.spec.ts --workers=1` or `bun run test:e2e rules.spec.ts --workers=1`.
   [PR #414](https://github.com/gateweavehq/track/pull/414)
 
 If a failure persists or could come from your change, try the same command on a clean checkout of
@@ -99,7 +99,7 @@ original failure worth reporting.
   `packages/sync-server/src/mutations.ts`.
 - **Protocol changes are breaking changes.** If you change a message or entity shape in
   `packages/protocol`, bump `PROTOCOL_VERSION` and describe the migration in the pull request.
-- **Schema changes need migrations.** Edit the Drizzle schema, then run `pnpm db:generate` in the
+- **Schema changes need migrations.** Edit the Drizzle schema, then run `bun run db:generate` in the
   package that owns it (`apps/web` for D1, `packages/sync-server` for Durable Objects). Commit
   the generated migration. Never edit a migration that has already been merged.
 - **Match the surrounding code.** Biome enforces formatting. For everything else, follow the
@@ -128,7 +128,7 @@ work with:
 [AGENTS.md](AGENTS.md) gives agents the project's commands,
 invariants and conventions, and `.claude/skills/` holds step-by-step playbooks for recurring
 tasks such as adding a mutation or changing a schema. You remain responsible for the change:
-review it, run `pnpm verify`, and make sure you can explain it in review.
+review it, run `bun run verify`, and make sure you can explain it in review.
 
 ## Reporting bugs
 

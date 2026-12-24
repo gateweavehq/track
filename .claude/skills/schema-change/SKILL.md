@@ -22,7 +22,7 @@ one that moves the schema forward.
 2. Generate the migration:
 
    ```sh
-   pnpm --filter @gateweave/track-sync-server db:generate
+   bun run --cwd packages/sync-server db:generate
    ```
 
    This writes `drizzle/NNNN_*.sql`, updates `drizzle/meta/` and regenerates
@@ -34,13 +34,13 @@ one that moves the schema forward.
 5. If the change is visible to clients (a new entity field), update `packages/protocol` too and
    bump `PROTOCOL_VERSION` (see the `add-mutation` skill).
 6. For what Drizzle cannot express, such as an FTS5 table, write the SQL yourself in a custom
-   migration: `pnpm --filter @gateweave/track-sync-server db:generate --custom --name <name>`
+   migration: `bun run --cwd packages/sync-server db:generate --custom --name <name>`
    makes the empty file and its journal entry. Keep such tables out of `schema.ts`, so Drizzle
    Kit never tries to manage them, and declare them next to the code that queries them (see
    `src/search.ts`). Separate statements with `--> statement-breakpoint`, fill in existing
    data in the same migration, and add a test that undoes it and runs it again over a
    workspace with data.
-7. Run `pnpm --filter @gateweave/track-sync-server test`.
+7. Run `bun run --cwd packages/sync-server test`.
 
 ### When another branch's migration lands first
 
@@ -65,8 +65,8 @@ migration moved by hand can silently never run. Regenerate it instead:
 
    If this branch's snapshot has a number main lacks, `git rm` it too.
 4. Regenerate this branch's migration after main's:
-   `pnpm --filter @gateweave/track-sync-server db:generate --name <name>` (or `--custom`, and paste
-   the SQL back). Read the new SQL: it must hold only this branch's change. Run `pnpm format`.
+   `bun run --cwd packages/sync-server db:generate --name <name>` (or `--custom`, and paste
+   the SQL back). Read the new SQL: it must hold only this branch's change. Run `bun run format`.
 5. Add drop lines for both tables or columns to the migration rewind tests (`inbox.test.ts`,
    `statuses.test.ts` and the search test in `sync.test.ts`), dropping a table before any table
    it references.
@@ -74,10 +74,10 @@ migration moved by hand can silently never run. Regenerate it instead:
 
    ```sh
    node scripts/check-migrations.mjs --base origin/main
-   pnpm --filter @gateweave/track-sync-server test
+   bun run --cwd packages/sync-server test
    ```
 
-`pnpm check` runs the same check without a base: the journal's numbering and `when` order, the
+`bun run check` runs the same check without a base: the journal's numbering and `when` order, the
 snapshot chain and `migrations.js`. CI's `migrations` job runs it against the pull request's base.
 
 ## D1 (Better Auth)
@@ -89,13 +89,13 @@ The D1 schema is generated from the Better Auth configuration
 2. Regenerate the Drizzle schema, then the migration:
 
    ```sh
-   pnpm --filter @gateweave/track-web auth:schema
-   pnpm --filter @gateweave/track-web db:generate
+   bun run --cwd apps/web auth:schema
+   bun run --cwd apps/web db:generate
    ```
 3. Read the SQL in `apps/web/migrations/`, then apply it locally and run the app:
 
    ```sh
-   pnpm --filter @gateweave/track-web db:migrate:local
+   bun run --cwd apps/web db:migrate:local
    ```
 4. Deploys apply D1 migrations before the new code goes live (`apps/web/scripts/deploy.mjs`), for
    Gateweave Cloud and self-hosters alike. Old code still runs against the new schema until the
@@ -104,5 +104,5 @@ The D1 schema is generated from the Better Auth configuration
 ## Verify
 
 ```sh
-pnpm verify
+bun run verify
 ```

@@ -5,11 +5,11 @@ import { createTrackServer } from "./tools";
 /**
  * The tools table of `docs/mcp.md`, rendered from what the server itself lists. The page between
  * these two markers is never typed by hand: `reference.test.ts` fails when it differs, and
- * `pnpm docs:mcp` rewrites it.
+ * `bun run docs:mcp` rewrites it.
  */
 export const TOOLS_START = "<!-- mcp-tools:start -->";
 export const TOOLS_END = "<!-- mcp-tools:end -->";
-export const REWRITE_COMMAND = "pnpm docs:mcp";
+export const REWRITE_COMMAND = "bun run docs:mcp";
 
 /**
  * What each tool needs of the caller, by tool name. The server enforces these; the descriptions
@@ -124,8 +124,8 @@ export function renderToolsTable(tools: ListedTool[]): string {
 }
 
 /**
- * A Markdown table with its columns padded, the way Biome formats one, so that `pnpm check` and
- * `pnpm docs:mcp` agree on every character of it.
+ * A Markdown table with its columns padded, the way Biome formats one, so that `bun run check` and
+ * `bun run docs:mcp` agree on every character of it.
  */
 function aligned(rows: string[][]): string {
 	const widths = (rows[0] ?? []).map((_, column) =>

@@ -16,7 +16,7 @@
 	"pages": [
 		{
 			"title": "Overview",
-			"purpose": "What Track is, what runs where (one Worker, D1, a Durable Object per workspace, IndexedDB replicas), and how to run it locally (pnpm dev, dev:seed) and self-host it (docs/self-hosting.md)."
+			"purpose": "What Track is, what runs where (one Worker, D1, a Durable Object per workspace, IndexedDB replicas), and how to run it locally (bun run dev, dev:seed) and self-host it (docs/self-hosting.md)."
 		},
 		{
 			"title": "Repository Layout",

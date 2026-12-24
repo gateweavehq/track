@@ -637,7 +637,7 @@ describe("on a demo whose database already has the sample people", () => {
 	});
 
 	it("uses them as they are", async () => {
-		// As `pnpm dev:seed` leaves a local database: the same people, under ids of its own.
+		// As `bun run dev:seed` leaves a local database: the same people, under ids of its own.
 		const now = Date.now();
 		for (const [key, person] of Object.entries(PEOPLE)) {
 			await track.db

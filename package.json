@@ -3,29 +3,57 @@
 	"private": true,
 	"license": "AGPL-3.0-only",
 	"type": "module",
-	"packageManager": "pnpm@12.28.0",
+	"packageManager": "bun@1.5.0",
 	"engines": {
 		"node": ">=22"
 	},
+	"workspaces": {
+		"packages": [
+			"apps/*",
+			"packages/*"
+		],
+		"catalog": {
+			"@cloudflare/vitest-plugin": "1.10.3",
+			"@testing-library/react": "16.3.3",
+			"drizzle-kit": "0.31.11",
+			"drizzle-orm": "0.45.4",
+			"fractional-indexing": "4.0.0",
+			"happy-dom": "21.0.4",
+			"typescript": "7.0.2",
+			"vitest": "5.1.2",
+			"wrangler": "4.171.0",
+			"zod": "4.6.7"
+		}
+	},
 	"scripts": {
 		"prepare": "node scripts/secret-scan/install-hook.mjs",
-		"dev": "pnpm --filter @gateweave/track-web dev",
-		"dev:setup": "pnpm --filter @gateweave/track-web dev:setup",
-		"dev:seed": "pnpm --filter @gateweave/track-web dev:seed",
+		"dev": "bun run --cwd apps/web dev",
+		"dev:setup": "bun run --cwd apps/web dev:setup",
+		"dev:seed": "bun run --cwd apps/web dev:seed",
 		"doctor": "node scripts/doctor.mjs",
-		"build": "pnpm -r build",
-		"deploy": "pnpm --filter @gateweave/track-web run deploy",
-		"wrangler": "pnpm --filter @gateweave/track-web exec wrangler --cwd ../..",
-		"typecheck": "pnpm -r typecheck",
+		"build": "bun run --workspaces --if-present build",
+		"deploy": "bun run --cwd apps/web deploy",
+		"wrangler": "bun run --cwd apps/web wrangler --cwd ../..",
+		"typecheck": "bun run --workspaces --if-present typecheck",
 		"audit:dependencies": "node scripts/check-dependency-audit.mjs",
-		"test": "pnpm -r test && node --test scripts/update-copy.test.mjs scripts/claim.test.mjs scripts/smoke-signal.test.mjs scripts/doctor.test.mjs scripts/external-grant-cleanup.test.mjs scripts/check-dependency-audit.test.mjs scripts/dependabot-policy.test.mjs",
-		"docs:mcp": "pnpm --filter @gateweave/track-web docs:mcp",
-		"test:e2e": "pnpm --filter @gateweave/track-web test:e2e",
-		"test:perf": "pnpm --filter @gateweave/track-web test:perf",
-		"test:smoke": "pnpm --filter @gateweave/track-web test:smoke",
+		"test": "bun run --workspaces --if-present test && node --test scripts/update-copy.test.mjs scripts/claim.test.mjs scripts/smoke-signal.test.mjs scripts/doctor.test.mjs scripts/external-grant-cleanup.test.mjs scripts/check-dependency-audit.test.mjs scripts/dependabot-policy.test.mjs scripts/install-policy.test.mjs scripts/test-files.test.mjs",
+		"docs:mcp": "bun run --cwd apps/web docs:mcp",
+		"test:e2e": "bun run --cwd apps/web test:e2e",
+		"test:perf": "bun run --cwd apps/web test:perf",
+		"test:smoke": "bun run --cwd apps/web test:smoke",
 		"check": "biome check && node scripts/check-migrations.mjs",
 		"format": "biome check --write",
-		"verify": "pnpm check && pnpm typecheck && pnpm test && pnpm build"
+		"verify": "bun run check && bun run typecheck && bun run test && bun run build"
+	},
+	"trustedDependencies": [
+		"esbuild",
+		"workerd"
+	],
+	"overrides": {
+		"undici@>=7.0.0 <7.30.1": "7.30.1",
+		"esbuild@<0.25.0": "0.25.12",
+		"cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
+		"ws@>=8.0.0 <8.23.0": "8.23.0"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.10",
