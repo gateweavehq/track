@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { EMAIL_FROM, type SentEmail, startTrack } from "./track-worker";
 
@@ -94,6 +95,21 @@ describe("password reset", () => {
 		expect(page.pathname).toBe("/reset-password");
 		const token = page.hash.slice(1);
 		if (!token) throw new Error(`No token in ${page.href}`);
+
+		// The database keeps only a hash of the token, so whoever reads it or a backup cannot use
+		// the link. Nor can they send that hash back as a token.
+		const hash = createHash("sha256").update(`reset-password:${token}`).digest("base64url");
+		const { results } = await track.db
+			.prepare("SELECT id, identifier, value FROM verification")
+			.all();
+		const rows = results as { id: string; identifier: string; value: string }[];
+		expect(JSON.stringify(rows)).not.toContain(token);
+		expect(rows.map((row) => row.identifier)).toContain(hash);
+		const withHash = await authApi("/reset-password", {
+			client,
+			body: { token: hash, newPassword: "a-password-from-a-backup" },
+		});
+		expect(withHash.status).toBe(400);
 
 		const reset = await authApi("/reset-password", {
 			client,

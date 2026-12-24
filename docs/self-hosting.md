@@ -515,13 +515,16 @@ pnpm wrangler d1 execute DB --remote --command "SELECT id, email FROM user ORDER
 ```
 
 Then make a link for that `id`. It works once, for an hour, and using it signs them out
-everywhere. Whoever opens it can choose the password, so send it only to them:
+everywhere. Whoever opens it can choose the password, so send it only to them. The database
+keeps only a hash of the token, so the link is in the printed line alone:
 
 ```sh
 PERSON=the-id-from-that-list
 TOKEN=$(openssl rand -hex 32)
+HASH=$(printf %s "reset-password:$TOKEN" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+ROW_ID=$(openssl rand -hex 16)
 pnpm wrangler d1 execute DB --remote --command \
-  "INSERT INTO verification (id, identifier, value, expires_at) VALUES ('$TOKEN', 'reset-password:$TOKEN', '$PERSON', (unixepoch() + 3600) * 1000)"
+  "INSERT INTO verification (id, identifier, value, expires_at) VALUES ('$ROW_ID', '$HASH', '$PERSON', (unixepoch() + 3600) * 1000)"
 echo "https://your-server/reset-password#$TOKEN"
 ```
 

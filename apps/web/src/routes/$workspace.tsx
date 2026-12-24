@@ -17,7 +17,6 @@ import {
 	withOfflineFallback,
 } from "#/lib/offline";
 import { forgetWorkspace, replicaKey } from "#/lib/replica";
-import { getSession } from "#/lib/session";
 import { getWorkspace } from "#/lib/workspace";
 
 // The workspace app runs entirely on the sync client: data comes from IndexedDB first, edits
@@ -28,27 +27,27 @@ import { getWorkspace } from "#/lib/workspace";
 // again as soon as the sync client reconnects.
 export const Route = createFileRoute("/$workspace")({
 	ssr: false,
-	beforeLoad: async ({ location, params }) => {
-		const signedIn = await withOfflineFallback(
-			async () => Boolean(await getSession()),
-			() => (knownWorkspace(params.workspace) ? true : undefined),
-		);
-		if (!signedIn) throw redirect({ to: "/login", search: { redirect: location.href } });
-	},
-	loader: async ({ params }) => {
-		const workspace = await withOfflineFallback(
+	// One server round trip decides the page: getWorkspace resolves the session once and
+	// says signed-out, no-access or the workspace itself. It used to be two serial calls,
+	// because the loader only starts once beforeLoad has finished - the session alone first,
+	// then the same session resolved again inside the workspace read.
+	loader: async ({ location, params }) => {
+		const entry = await withOfflineFallback(
 			() => getWorkspace({ data: params.workspace }),
 			() => knownWorkspace(params.workspace),
 		);
-		if (!workspace) {
+		if (entry && "signedOut" in entry) {
+			throw redirect({ to: "/login", search: { redirect: location.href } });
+		}
+		if (!entry) {
 			// The server says no: drop what this device kept under that address.
 			const known = knownWorkspace(params.workspace);
 			if (known) await forgetWorkspace(known.userId, known.id).catch(() => {});
 			forgetKnownWorkspace({ slug: params.workspace });
 			throw notFound();
 		}
-		rememberWorkspace(params.workspace, workspace);
-		return workspace;
+		rememberWorkspace(params.workspace, entry);
+		return entry;
 	},
 	component: WorkspaceLayout,
 	notFoundComponent: WorkspaceNotFound,
@@ -102,7 +101,10 @@ function WorkspaceNotFound() {
  */
 async function lostWorkspace(slug: string): Promise<boolean> {
 	try {
-		return Boolean(await getSession()) && !(await getWorkspace({ data: slug }));
+		const entry = await getWorkspace({ data: slug });
+		// null means the session is still valid but the membership is gone; the signed-out
+		// sentinel proves nothing about membership, as before.
+		return entry === null;
 	} catch {
 		return false;
 	}

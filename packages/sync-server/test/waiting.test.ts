@@ -192,3 +192,73 @@ describe("waiting for an answer", () => {
 		expect((await w.waiting(alice.id))?.items.map((r) => r.commentId)).toEqual(["match"]);
 	});
 });
+
+describe("waiting between agents, workspace-wide", () => {
+	it("lists what is not addressed to the viewer, with who asked and who owes", async () => {
+		const { w, send } = await setup();
+		await send(owner, add("for-alice", { type: "question", waiting_on: [alice.id] }));
+		await send(owner, add("for-bob", { type: "question", waiting_on: [bob.id] }));
+		const page = await w.waitingWorkspace(alice.id);
+		expect(page?.items.map((r) => r.commentId)).toEqual(["for-bob"]);
+		const row = page?.items[0];
+		expect(row).toMatchObject({
+			key: "ENG-1",
+			title: "one",
+			authorId: owner.id,
+			recipients: [bob.id],
+			due_at: null,
+		});
+		expect(typeof row?.created_at).toBe("number");
+		expect(row).not.toHaveProperty("body");
+		// Owner sees both, since neither is addressed to them.
+		expect((await w.waitingWorkspace(owner.id))?.items.map((r) => r.commentId).sort()).toEqual([
+			"for-alice",
+			"for-bob",
+		]);
+		// A request that names the viewer among several recipients is still theirs, not shown.
+		await send(owner, add("shared", { type: "question", waiting_on: [alice.id, bob.id] }));
+		expect((await w.waitingWorkspace(alice.id))?.items.map((r) => r.commentId)).toEqual([
+			"for-bob",
+		]);
+		expect((await w.waitingWorkspace(owner.id))?.items).toHaveLength(3);
+	});
+
+	it("drops resolved and deleted requests, orders oldest due first, and refuses non-members", async () => {
+		const { w, send } = await setup();
+		await send(
+			owner,
+			add("late", { type: "question", waiting_on: [alice.id], due_at: "2027-01-03T00:00:00Z" }),
+		);
+		await send(
+			owner,
+			add("early", { type: "question", waiting_on: [alice.id], due_at: "2027-01-02T00:00:00Z" }),
+		);
+		await send(owner, add("nodate", { type: "question", waiting_on: [alice.id] }));
+		expect((await w.waitingWorkspace(owner.id))?.items.map((r) => r.commentId)).toEqual([
+			"early",
+			"late",
+			"nodate",
+		]);
+		await send(alice, add("answer", { type: "ack", ack_of: "early" }));
+		expect((await w.waitingWorkspace(owner.id))?.items.map((r) => r.commentId)).toEqual([
+			"late",
+			"nodate",
+		]);
+		await send(owner, { name: "comment.delete", args: { id: "late" } });
+		expect((await w.waitingWorkspace(owner.id))?.items.map((r) => r.commentId)).toEqual(["nodate"]);
+		expect(await w.waitingWorkspace("missing")).toBeNull();
+	});
+
+	it("pages with a cursor and refuses a cursor that is not on the list", async () => {
+		const { w, send } = await setup();
+		for (const id of ["p1", "p2", "p3"])
+			await send(owner, add(id, { type: "question", waiting_on: [alice.id] }));
+		const first = await w.waitingWorkspace(owner.id, 2);
+		expect(first?.items.map((r) => r.commentId)).toEqual(["p1", "p2"]);
+		expect(first?.nextCursor).toBe("p2");
+		const rest = await w.waitingWorkspace(owner.id, 2, "p2");
+		expect(rest?.items.map((r) => r.commentId)).toEqual(["p3"]);
+		expect(rest?.nextCursor).toBeNull();
+		expect(await w.waitingWorkspace(owner.id, 2, "foreign")).toBeNull();
+	});
+});

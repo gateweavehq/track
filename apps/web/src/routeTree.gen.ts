@@ -17,6 +17,7 @@ import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as WorkspaceIndexRouteImport } from './routes/$workspace/index'
 import { Route as WorkspaceInboxRouteImport } from './routes/$workspace/inbox'
 import { Route as WorkspaceMyIssuesRouteImport } from './routes/$workspace/my-issues'
+import { Route as WorkspaceOverviewRouteImport } from './routes/$workspace/overview'
 import { Route as WorkspaceProjectsRouteImport } from './routes/$workspace/projects'
 import { Route as WorkspaceProposalsRouteImport } from './routes/$workspace/proposals'
 import { Route as WorkspaceRunsRouteImport } from './routes/$workspace/runs'
@@ -92,6 +93,11 @@ const WorkspaceInboxRoute = WorkspaceInboxRouteImport.update({
 const WorkspaceMyIssuesRoute = WorkspaceMyIssuesRouteImport.update({
   id: '/my-issues',
   path: '/my-issues',
+  getParentRoute: () => WorkspaceRoute,
+} as any)
+const WorkspaceOverviewRoute = WorkspaceOverviewRouteImport.update({
+  id: '/overview',
+  path: '/overview',
   getParentRoute: () => WorkspaceRoute,
 } as any)
 const WorkspaceProjectsRoute = WorkspaceProjectsRouteImport.update({
@@ -294,6 +300,7 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof ResetPasswordRoute
   '/$workspace/inbox': typeof WorkspaceInboxRoute
   '/$workspace/my-issues': typeof WorkspaceMyIssuesRoute
+  '/$workspace/overview': typeof WorkspaceOverviewRoute
   '/$workspace/projects': typeof WorkspaceProjectsRoute
   '/$workspace/proposals': typeof WorkspaceProposalsRoute
   '/$workspace/runs': typeof WorkspaceRunsRoute
@@ -339,6 +346,7 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/$workspace/inbox': typeof WorkspaceInboxRoute
   '/$workspace/my-issues': typeof WorkspaceMyIssuesRoute
+  '/$workspace/overview': typeof WorkspaceOverviewRoute
   '/$workspace/projects': typeof WorkspaceProjectsRoute
   '/$workspace/proposals': typeof WorkspaceProposalsRoute
   '/$workspace/runs': typeof WorkspaceRunsRoute
@@ -385,6 +393,7 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/$workspace/inbox': typeof WorkspaceInboxRoute
   '/$workspace/my-issues': typeof WorkspaceMyIssuesRoute
+  '/$workspace/overview': typeof WorkspaceOverviewRoute
   '/$workspace/projects': typeof WorkspaceProjectsRoute
   '/$workspace/proposals': typeof WorkspaceProposalsRoute
   '/$workspace/runs': typeof WorkspaceRunsRoute
@@ -433,6 +442,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/$workspace/inbox'
     | '/$workspace/my-issues'
+    | '/$workspace/overview'
     | '/$workspace/projects'
     | '/$workspace/proposals'
     | '/$workspace/runs'
@@ -478,6 +488,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/$workspace/inbox'
     | '/$workspace/my-issues'
+    | '/$workspace/overview'
     | '/$workspace/projects'
     | '/$workspace/proposals'
     | '/$workspace/runs'
@@ -523,6 +534,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/$workspace/inbox'
     | '/$workspace/my-issues'
+    | '/$workspace/overview'
     | '/$workspace/projects'
     | '/$workspace/proposals'
     | '/$workspace/runs'
@@ -634,6 +646,13 @@ declare module '@tanstack/react-router' {
       path: '/my-issues'
       fullPath: '/$workspace/my-issues'
       preLoaderRoute: typeof WorkspaceMyIssuesRouteImport
+      parentRoute: typeof WorkspaceRoute
+    }
+    '/$workspace/overview': {
+      id: '/$workspace/overview'
+      path: '/overview'
+      fullPath: '/$workspace/overview'
+      preLoaderRoute: typeof WorkspaceOverviewRouteImport
       parentRoute: typeof WorkspaceRoute
     }
     '/$workspace/projects': {
@@ -931,6 +950,7 @@ const WorkspaceSettingsRouteWithChildren =
 interface WorkspaceRouteChildren {
   WorkspaceInboxRoute: typeof WorkspaceInboxRoute
   WorkspaceMyIssuesRoute: typeof WorkspaceMyIssuesRoute
+  WorkspaceOverviewRoute: typeof WorkspaceOverviewRoute
   WorkspaceProjectsRoute: typeof WorkspaceProjectsRoute
   WorkspaceProposalsRoute: typeof WorkspaceProposalsRoute
   WorkspaceRunsRoute: typeof WorkspaceRunsRoute
@@ -951,6 +971,7 @@ interface WorkspaceRouteChildren {
 const WorkspaceRouteChildren: WorkspaceRouteChildren = {
   WorkspaceInboxRoute: WorkspaceInboxRoute,
   WorkspaceMyIssuesRoute: WorkspaceMyIssuesRoute,
+  WorkspaceOverviewRoute: WorkspaceOverviewRoute,
   WorkspaceProjectsRoute: WorkspaceProjectsRoute,
   WorkspaceProposalsRoute: WorkspaceProposalsRoute,
   WorkspaceRunsRoute: WorkspaceRunsRoute,
@@ -991,3 +1012,13 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { startInstance } from './start.ts'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
+  }
+}

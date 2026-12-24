@@ -35,11 +35,18 @@ function afterSignIn(value: string | undefined) {
 export const Route = createFileRoute("/login")({
 	validateSearch: loginSearch,
 	beforeLoad: async ({ search, location }) => {
+		// The two reads answer different questions and neither needs the other, but a loader
+		// only starts once beforeLoad has finished - asking for the options there used to wait
+		// for the session round trip. Start both together here instead: the options promise
+		// travels to the loader through the context, and whoever is signed in never waits for it.
+		const authOptions = getAuthOptions();
 		// An authorization request can ask a signed-in user to sign in again (`prompt=login`).
-		if (inAuthorizationFlow(location.searchStr)) return;
-		if (await getSession()) throw redirect(afterSignIn(search.redirect));
+		if (!inAuthorizationFlow(location.searchStr) && (await getSession())) {
+			throw redirect(afterSignIn(search.redirect));
+		}
+		return { authOptions };
 	},
-	loader: () => getAuthOptions(),
+	loader: async ({ context }) => await context.authOptions,
 	component: LoginPage,
 });
 
