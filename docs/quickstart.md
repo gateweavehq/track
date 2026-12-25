@@ -2,8 +2,9 @@
 
 From a fresh clone, this page gets you Track on your own Cloudflare account, at a workers.dev
 address, deployed from the command line, with you signed in as its first account and a workspace
-that holds your first issue. Following this page on 26 November 2026 took about 3 minutes, starting
-from an empty package cache, not counting installing the tools below or signing in to Cloudflare.
+that holds your first issue. Following steps 1 to 7 on 26 November 2026 took about 3 minutes,
+starting from an empty package cache, not counting installing the tools below or signing in to
+Cloudflare. Step 8 turns on the endpoint that AI agents, Gateweave Agents among them, connect to.
 
 This is the shortest path: no custom domain, no sign-in provider and no email. The rest is in
 [self-hosting.md](self-hosting.md).
@@ -217,8 +218,48 @@ through [mcp.md](mcp.md).
 
    </details>
 
+8. Turn on the endpoint for AI agents. Track's MCP endpoint, `/mcp`, stays off until Track knows
+   its own address, because an agent's token is bound to that one address. Until then `/mcp`
+   answers `404`, and Gateweave Agents' **Connect Track** cannot finish. From the repository root,
+   in the same terminal as step 4:
+
+   ```sh
+   bun run wrangler secret put BETTER_AUTH_URL
+   ```
+
+   When Wrangler asks for the value, paste the address from step 4, such as
+   `https://gateweave-track.<your-subdomain>.workers.dev`, with `https://` and without a slash at
+   the end. Wrangler deploys the change at once. It also signs you out once, because the session
+   cookie gets a new name, so sign in to Track again. If you move Track to your own domain later,
+   set `BETTER_AUTH_URL` to that address instead.
+
+   Then check the endpoint, with your address:
+
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://gateweave-track.<your-subdomain>.workers.dev/mcp
+   ```
+
+   <details>
+   <summary>Expected output</summary>
+
+   ```text
+   ...
+   ✨ Success! Uploaded secret BETTER_AUTH_URL
+   ```
+
+   and from `curl`:
+
+   ```text
+   401
+   ```
+
+   `401` means the endpoint is on and asks an agent to sign in. `404` means `BETTER_AUTH_URL` is
+   not set on this Worker yet.
+
+   </details>
+
 ## Next
 
 - [self-hosting.md](self-hosting.md): your own domain, GitHub or single sign-on, email, who may sign
   up, updating and backups.
-- [mcp.md](mcp.md): connect an AI agent to your Track, once `BETTER_AUTH_URL` names your address.
+- [mcp.md](mcp.md): connect an AI agent to your Track at `<your address>/mcp`, which step 8 turned on.
