@@ -102,6 +102,7 @@ interface PullRequestFields {
 	branch?: string;
 	sha?: string;
 	user?: { login: string } | null;
+	author_association?: string;
 }
 
 function pullRequest(action: string, fields: PullRequestFields = {}) {
@@ -120,6 +121,7 @@ function pullRequest(action: string, fields: PullRequestFields = {}) {
 			merged_at: null,
 			head: { ref: branch, sha },
 			user: { login: "octocat" },
+			author_association: "MEMBER",
 			created_at: "2026-10-30T12:00:00Z",
 			...rest,
 		},
@@ -426,6 +428,65 @@ describe("pull requests", () => {
 	});
 
 	// TRK-79: GitHub's text is stored as typed text is, without NUL characters or lone surrogates.
+	// TRK-219: on a public repository anybody can open a pull request whose title names our issues.
+	it("from a stranger link the issues they name but move none, until one of ours merges", async () => {
+		const { workspace, deliver } = await setup();
+		const stranger = {
+			id: 9002,
+			number: 8,
+			branch: "eng-1-fix",
+			title: "ENG-2 fix",
+			author_association: "NONE",
+		};
+		await deliver("pull_request", pullRequest("opened", { ...stranger, draft: true }));
+		await deliver("pull_request", pullRequest("ready_for_review", stranger));
+		await deliver("pull_request", pullRequest("edited", { ...stranger, body: "Fixes ENG-3" }));
+		expect(await statuses(workspace)).toMatchObject({
+			"issue-1": "backlog",
+			"issue-2": "backlog",
+			"issue-3": "backlog",
+		});
+		const [linked] = await pullRequests(workspace);
+		expect(linked?.issueIds).toEqual(["issue-1", "issue-2", "issue-3"]);
+		expect(linked?.closingIssueIds).toEqual(["issue-1", "issue-3"]);
+		// A field GitHub left out counts as a stranger's, and so does a bot's or a past contributor's.
+		for (const author_association of [
+			undefined,
+			"CONTRIBUTOR",
+			"FIRST_TIME_CONTRIBUTOR",
+			"MANNEQUIN",
+		]) {
+			await deliver("pull_request", pullRequest("reopened", { ...stranger, author_association }));
+		}
+		expect((await statuses(workspace))["issue-2"]).toBe("backlog");
+		// Merging needs write access: what the pull request closes is done, the rest stays.
+		await deliver(
+			"pull_request",
+			pullRequest("closed", {
+				...stranger,
+				body: "Fixes ENG-3",
+				state: "closed",
+				merged_at: "2026-10-31T09:00:00Z",
+			}),
+		);
+		expect(await statuses(workspace)).toMatchObject({
+			"issue-1": "done",
+			"issue-2": "backlog",
+			"issue-3": "done",
+		});
+	});
+
+	it("from the repository's owner, members and collaborators move the issues they name", async () => {
+		for (const author_association of ["OWNER", "MEMBER", "COLLABORATOR"]) {
+			const { workspace, deliver } = await setup();
+			await deliver(
+				"pull_request",
+				pullRequest("opened", { branch: "login", title: "ENG-2 fix", author_association }),
+			);
+			expect((await statuses(workspace))["issue-2"], author_association).toBe("in_review");
+		}
+	});
+
 	it("are stored with their text cleaned", async () => {
 		const { workspace, deliver } = await setup();
 		await deliver(

@@ -335,6 +335,8 @@ const pullRequestPayload = z.object({
 		merged_at: z.string().nullable().optional(),
 		head: z.object({ ref: z.string(), sha: z.string().optional() }),
 		user: z.object({ login: z.string() }).nullable(),
+		/** The author's relation to the repository, as GitHub reports it on every pull request. */
+		author_association: z.string().max(40).optional(),
 		created_at: z.string(),
 	}),
 });
@@ -354,6 +356,14 @@ const pushPayload = z.object({
 	),
 });
 type PushPayload = z.infer<typeof pushPayload>;
+
+/**
+ * Authors whose open pull requests move the issues they name (TRK-219). On a public repository
+ * anybody can open one, from a fork, with a title that names our issues; their pull request only
+ * links. GitHub reports bots such as Dependabot as CONTRIBUTOR or NONE, so theirs only link too. A
+ * merge needs write access, so a merged pull request closes what it closes whoever opened it.
+ */
+const MOVING_AUTHORS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 /** Actions that change what a pull request's state means for its issues. */
 const STATE_ACTIONS = new Set(["opened", "reopened", "ready_for_review", "converted_to_draft"]);
@@ -463,6 +473,9 @@ class GitHubEvents {
 		const linked = new Set(existing?.issueIds);
 		const closed = new Set(existing?.closingIssueIds);
 		const moved = STATE_ACTIONS.has(action) || (action === "closed" && state === "merged");
+		// A delivery without the field is treated as a stranger's: it links and moves nothing.
+		const ours = MOVING_AUTHORS.has(pr.author_association ?? "");
+		if (!ours && state !== "merged") return;
 		for (const [issueId, reference] of references) {
 			if (!reference.about && !reference.closing) continue;
 			// An edit or a new commit says nothing new about issues that were already linked, and

@@ -2515,6 +2515,13 @@ it has one. The code is `packages/sync-server/src/github.ts`, with the gateways 
   on the default branch closes what a closing word in its message names, except an issue the
   same message says it is `Part of`; a squash commit carries the pull request's title and often
   its description, so put "Part of" where the commit will repeat it.
+- **A stranger's pull request moves nothing until it is merged** (TRK-219). On a public repository
+  anybody can open a pull request, from a fork, with a title that names our issues. Only one whose
+  `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR` moves issues to In Progress or In
+  Review; any other, a delivery without the field included, is linked and kept but moves nothing.
+  GitHub reports bots, Dependabot and Devin among them, as `CONTRIBUTOR` or `NONE`, so their
+  pull requests only link too. Merging needs write access, so a merged pull request closes what it
+  closes whoever opened it, and a push to the default branch closes as before.
 - **Automation only moves forward.** A draft pull request moves its issues to In Progress, an
   open one to In Review, and a merged one moves the issues it closes to Done. A push to the
   default branch moves the issues its commits close to Done (commits GitHub marks as not
