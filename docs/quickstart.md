@@ -229,8 +229,9 @@ through [mcp.md](mcp.md).
 
    When Wrangler asks for the value, paste the address from step 4, such as
    `https://gateweave-track.<your-subdomain>.workers.dev`, with `https://` and without a slash at
-   the end. Wrangler deploys the change at once, and you stay signed in. If you move Track to your
-   own domain later, set `BETTER_AUTH_URL` to that address instead.
+   the end. Wrangler deploys the change at once. It also signs you out once, because the session
+   cookie gets a new name, so sign in to Track again. If you move Track to your own domain later,
+   set `BETTER_AUTH_URL` to that address instead.
 
    Then check the endpoint, with your address:
 
