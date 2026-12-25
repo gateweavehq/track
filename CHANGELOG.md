@@ -8,6 +8,30 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.59.1] - 2026-12-25
+
+A browser tab no longer keeps the name of a page you have left. There is no sync protocol change (it
+stays at 38), no migration, and nothing to do before you update.
+
+### Fixed
+
+- **The tab shows the product's name again after a titled page.** Leaving an issue, a project or
+  another page that names the tab kept its name there, so the tab named a page that was no longer
+  open. A page without its own title now gives the tab "Gateweave Track" back.
+  ([#595](https://github.com/gateweavehq/track/pull/595))
+- **The lockfile repair script says what to do when main lost a file.** When main no longer has a
+  `package.json` that a Dependabot pull request changes, the script now says to let Dependabot rebase
+  it. A second error used to hide that. It is a maintainer's tool and does not reach the app.
+  ([#592](https://github.com/gateweavehq/track/pull/592))
+
+### Changed
+
+- **Dependencies:** Playwright 1.66.0, which runs the browser tests only.
+  ([#593](https://github.com/gateweavehq/track/pull/593))
+- **docs/bun.md** says why Wrangler stays on Node: under Bun's runtime, `wrangler dev` can't pass
+  requests on to the Worker, so no script runs with `--bun`.
+  ([#594](https://github.com/gateweavehq/track/pull/594))
+
 ## [0.59.0] - 2026-12-24
 
 **Before you update a copy that Workers Builds deploys:** this release builds with Bun. If the build
