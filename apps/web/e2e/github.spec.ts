@@ -91,6 +91,7 @@ test("a GitHub connection links pull requests to issues and moves them along", a
 		merged_at: null,
 		head: { ref: branch },
 		user: { login: "octocat" },
+		author_association: "MEMBER",
 		created_at: new Date().toISOString(),
 	};
 	await deliver({
