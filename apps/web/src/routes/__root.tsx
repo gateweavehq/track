@@ -7,6 +7,7 @@ import { Button } from "#/components/ui/button";
 import { OFFLINE_ATTACHMENT_NOTICES, Toaster } from "#/components/ui/sonner";
 import { Notice } from "#/components/workspace/notice";
 import { registerServiceWorker } from "#/lib/service-worker";
+import { PRODUCT_TITLE } from "#/lib/title";
 import appCss from "../styles.css?url";
 
 export const Route = createRootRoute({
@@ -14,7 +15,7 @@ export const Route = createRootRoute({
 		meta: [
 			{ charSet: "utf-8" },
 			{ name: "viewport", content: "width=device-width, initial-scale=1" },
-			{ title: "Gateweave Track" },
+			{ title: PRODUCT_TITLE },
 			{ name: "description", content: "Open-source, realtime issue tracking." },
 			// Matches --background, so an installed app's title bar blends into the page.
 			{ name: "theme-color", content: "#ffffff", media: "(prefers-color-scheme: light)" },
