@@ -41,6 +41,12 @@ describe("attachmentName", () => {
 		expect(long.endsWith(".png")).toBe(true);
 	});
 
+	it("keeps a name with a lone surrogate encodable", () => {
+		const name = attachmentName("broken \ud83d emoji.png");
+		expect(name).toBe("broken \ufffd emoji.png");
+		expect(() => encodeURIComponent(name)).not.toThrow();
+	});
+
 	it("composes accents, so one name has one spelling", () => {
 		expect(attachmentName("café.txt")).toBe("café.txt");
 	});

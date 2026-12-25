@@ -17,7 +17,9 @@ const UNSAFE = /[\u0000-\u001f\u007f/\\?#%"<>|:*]+/g;
  * name only when it is already in this form.
  */
 export function attachmentName(name: string): string {
+	// A lone surrogate would make the path fail to encode, so it becomes U+FFFD first.
 	const cleaned = name
+		.toWellFormed()
 		.normalize("NFC")
 		.replace(UNSAFE, "-")
 		.replace(/\s+/g, " ")
