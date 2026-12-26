@@ -19,5 +19,6 @@
 	"devDependencies": {
 		"typescript": "catalog:",
 		"vitest": "catalog:"
-	}
+	},
+	"sideEffects": false
 }

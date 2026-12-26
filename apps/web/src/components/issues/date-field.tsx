@@ -1,6 +1,7 @@
-import { calendarDate } from "@gateweave/track-protocol";
+import { calendarDate } from "@gateweave/track-protocol/valibot";
 import { X } from "lucide-react";
 import type { Ref } from "react";
+import * as v from "valibot";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { cn } from "#/lib/utils";
@@ -38,7 +39,7 @@ export function DateField({
 					const next = event.target.value;
 					// While a year is being typed the input can hold one the protocol would refuse.
 					if (next === "") onChange(null);
-					else if (calendarDate.safeParse(next).success && next !== value) onChange(next);
+					else if (v.safeParse(calendarDate, next).success && next !== value) onChange(next);
 				}}
 				aria-label={label}
 				className={cn(

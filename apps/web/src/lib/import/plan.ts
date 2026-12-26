@@ -1,6 +1,5 @@
 import {
 	type Comment,
-	calendarDate,
 	cleanText,
 	compareStatuses,
 	cutText,
@@ -29,7 +28,7 @@ import {
 	type Team,
 	type WorkflowStatus,
 } from "@gateweave/track-protocol";
-import { mutationSchema } from "@gateweave/track-protocol/valibot";
+import { calendarDate, mutationSchema } from "@gateweave/track-protocol/valibot";
 import type { SyncState } from "@gateweave/track-sync-client";
 import { generateKeyBetween } from "fractional-indexing";
 import * as v from "valibot";
@@ -672,7 +671,7 @@ function escapeLinkText(text: string): string {
 }
 
 function validDate(value: string | null): string | null {
-	return value && calendarDate.safeParse(value).success ? value : null;
+	return value && v.safeParse(calendarDate, value).success ? value : null;
 }
 
 function validEstimate(value: number | null): number | null {

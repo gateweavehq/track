@@ -2,12 +2,14 @@ import {
 	ENTITY_NAMES,
 	type Entities,
 	type EntityName,
-	mutationSchema,
+	type Mutation,
 	type Op,
 	PROTOCOL_VERSION,
 	type Snapshot,
 } from "@gateweave/track-protocol";
+import { mutationSchema } from "@gateweave/track-protocol/valibot";
 import { type DBSchema, deleteDB, type IDBPDatabase, openDB } from "idb";
+import * as v from "valibot";
 import { PendingFormatError, type Persistence, type StoredReplica } from "./persistence";
 import type { PendingMutation } from "./store";
 
@@ -384,7 +386,7 @@ function readPending(rows: readonly unknown[]): Pick<StoredReplica, "pending" | 
 			continue;
 		}
 		const mutation = record.mutation;
-		const parsed = mutationSchema.safeParse(mutation);
+		const parsed = v.safeParse(mutationSchema, mutation);
 		if (
 			parsed.success &&
 			typeof record.createdAt === "number" &&
@@ -392,7 +394,7 @@ function readPending(rows: readonly unknown[]): Pick<StoredReplica, "pending" | 
 		) {
 			pending.push({
 				id,
-				mutation: parsed.data,
+				mutation: parsed.output as Mutation,
 				createdAt: record.createdAt,
 			});
 		} else {
