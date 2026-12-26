@@ -65,6 +65,40 @@ describe("waiting for an answer", () => {
 		});
 	});
 
+	it("takes a request to someone outside the workspace only when it waits on no reply", async () => {
+		for (const type of ["question", "review-request"] as const) {
+			expect(commentRouting.parse({ type, requires_reply: false })).toEqual({
+				type,
+				waiting_on: [],
+				requires_reply: false,
+			});
+			const forgotten = commentRouting.safeParse({ type });
+			expect(forgotten.error?.issues[0]?.message).toBe(
+				"A request must name at least one recipient, or set requires_reply to false when it waits on someone outside the workspace.",
+			);
+			expect(commentRouting.safeParse({ type, requires_reply: true }).success).toBe(false);
+		}
+		const { w, send } = await setup();
+		await send(owner, add("seat", { type: "question", requires_reply: false }));
+		expect((await w.comments("one"))[0]?.routing).toEqual({
+			type: "question",
+			waiting_on: [],
+			requires_reply: false,
+		});
+		for (const user of [owner, alice, bob]) expect((await w.waiting(user.id))?.items).toEqual([]);
+		// Nobody is named, so no member can approve it.
+		const answer = await w.mutate(alice, "client-alice", "m-answer", {
+			name: "comment.create",
+			args: {
+				id: "answer",
+				issueId: "one",
+				body: "Approved.",
+				routing: { type: "ack", ack_of: "seat", outcome: "approved" },
+			},
+		});
+		expect(answer.ok).toBe(false);
+	});
+
 	it("stores no routing for explicit defaults but retains deadline-only routing", async () => {
 		const { w, send } = await setup();
 		await send(owner, add("empty", { waiting_on: [] }));
