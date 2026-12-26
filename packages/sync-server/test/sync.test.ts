@@ -113,7 +113,7 @@ function cloneBytes(value: unknown): number {
 	if (value === null || value === undefined || typeof value === "boolean") return 1;
 	if (typeof value === "number") return 9;
 	if (typeof value === "string") {
-		// biome-ignore lint/suspicious/noControlCharactersInRegex: NUL is a one-byte character too.
+		// oxlint-disable-next-line no-control-regex -- NUL is a one-byte character too.
 		const wide = /[^\u0000-\u00ff]/.test(value);
 		const size = wide ? 2 * value.length : value.length;
 		// A two-byte string may be padded by a byte, to align it.

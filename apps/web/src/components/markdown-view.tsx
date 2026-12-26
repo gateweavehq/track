@@ -76,7 +76,7 @@ function MarkdownLink({
 	if (attachment && (isVideoType(title ?? "") || hasVideoExtension(href))) {
 		return (
 			<span className="inline-flex max-w-full flex-col items-start gap-1 align-top">
-				{/* biome-ignore lint/a11y/useMediaCaption: an attached video has no caption file to reference */}
+				{/* oxlint-disable-next-line jsx-a11y/media-has-caption -- an attached video has no caption file to reference */}
 				<video
 					src={preview ?? href}
 					controls
@@ -166,6 +166,7 @@ const COMPONENTS: Components = {
 	a: MarkdownLink,
 	img: MarkdownImage,
 	p: ({ node: _node, ...props }) => <p className="my-2 first:mt-0 last:mb-0" {...props} />,
+	// oxlint-disable jsx-a11y/heading-has-content -- the heading's text comes in props.children.
 	h1: ({ node: _node, ...props }) => (
 		<h1 className="mt-5 mb-2 text-xl font-semibold first:mt-0" {...props} />
 	),
@@ -184,6 +185,7 @@ const COMPONENTS: Components = {
 	h6: ({ node: _node, ...props }) => (
 		<h6 className="mt-3 mb-1 font-semibold text-muted-foreground first:mt-0" {...props} />
 	),
+	// oxlint-enable jsx-a11y/heading-has-content
 	ul: ({ node: _node, className, ...props }) => (
 		<ul
 			className={cn(

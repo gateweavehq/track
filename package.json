@@ -42,7 +42,8 @@
 		"test:e2e": "bun run --cwd apps/web test:e2e",
 		"test:perf": "bun run --cwd apps/web test:perf",
 		"test:smoke": "bun run --cwd apps/web test:smoke",
-		"check": "biome check && node scripts/check-migrations.mjs",
+		"check": "biome check && bun run lint && node scripts/check-migrations.mjs",
+		"lint": "oxlint --type-aware --deny-warnings",
 		"format": "biome check --write",
 		"verify": "bun run check && bun run typecheck && bun run test && bun run build"
 	},
@@ -58,6 +59,8 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.10",
+		"oxlint": "1.99.0",
+		"oxlint-tsgolint": "7.1.2000",
 		"typescript": "catalog:"
 	},
 	"cloudflare": {
