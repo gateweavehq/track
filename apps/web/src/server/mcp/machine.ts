@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { createRemoteJWKSet, decodeJwt, type JWTPayload, jwtVerify } from "jose";
-import { z } from "zod";
+import * as v from "valibot";
+import { rejectArrays } from "#/lib/server-input";
 import type { Database } from "../db";
 import { schema } from "../db";
 
@@ -83,12 +84,14 @@ export async function machineWorkspaces(db: Database, clientId: string) {
 		.all();
 }
 
-export const machineRowsSchema = z.array(
-	z.object({
-		workspaceId: z.string(),
-		slug: z.string(),
-		name: z.string(),
-		jurisdiction: z.string().nullable(),
-	}),
+export const machineRowsSchema = v.array(
+	rejectArrays(
+		v.object({
+			workspaceId: v.string(),
+			slug: v.string(),
+			name: v.string(),
+			jurisdiction: v.nullable(v.string()),
+		}),
+	),
 );
-export type MachineWorkspace = z.infer<typeof machineRowsSchema>[number];
+export type MachineWorkspace = v.InferOutput<typeof machineRowsSchema>[number];

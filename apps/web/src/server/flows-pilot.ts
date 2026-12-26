@@ -7,7 +7,9 @@ import {
 	flowsSourceBinding,
 } from "@gateweave/track-sync-server/flows-contract";
 import { and, eq, gt } from "drizzle-orm";
+import * as v from "valibot";
 import { z } from "zod";
+import { rejectArrays } from "#/lib/server-input";
 import { db, getAuth } from "./auth";
 import { readText } from "./body";
 import { schema } from "./db";
@@ -18,75 +20,89 @@ const TRACK = "https://track-staging.gateweave.com";
 const GROWTH = "https://growth-staging.gateweave.com";
 const CALLBACK = `${TRACK}/api/flows-pilot/callback`;
 const PREFIX = "track-flows:";
-const hex = z.string().regex(/^[0-9a-f]{64}$/);
-const pilot = z
-	.array(
-		z
-			.object({
-				workspaceId: z.string().min(1).max(100),
-				issueId: z.string().min(1).max(64),
-				releaseKey: z.string().min(1).max(200),
-			})
-			.strict(),
-	)
-	.min(1)
-	.max(32);
-const review = z
-	.object({
-		approval_id: z.string().uuid(),
-		release_key: z.string().min(1).max(200),
-		destination: z
-			.object({ channel: z.literal("linkedin"), account: z.string().min(1).max(500) })
-			.strict(),
-		text: z.string().max(20000),
-		source_evidence: z.string().max(10000),
-		media_digest: z.string().max(2000),
-		policy_revision: z.string().max(2000),
+const approvalId = v.pipe(
+	v.string(),
+	v.regex(
+		/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/,
+	),
+);
+const hex = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/));
+const pilot = v.pipe(
+	v.array(
+		rejectArrays(
+			v.strictObject({
+				workspaceId: v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(100)),
+				issueId: v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(64)),
+				releaseKey: v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(200)),
+			}),
+		),
+	),
+	v.minLength(1),
+	v.maxLength(32),
+);
+const review = rejectArrays(
+	v.strictObject({
+		approval_id: approvalId,
+		release_key: v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(200)),
+		destination: rejectArrays(
+			v.strictObject({
+				channel: v.literal("linkedin"),
+				account: v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(500)),
+			}),
+		),
+		text: v.pipe(v.string(), v.maxCodePoints(20000)),
+		source_evidence: v.pipe(v.string(), v.maxCodePoints(10000)),
+		media_digest: v.pipe(v.string(), v.maxCodePoints(2000)),
+		policy_revision: v.pipe(v.string(), v.maxCodePoints(2000)),
 		revision: hex,
-		expires_at: z.number().int().nonnegative(),
-		outcome: z.enum(["pending", "approved", "rejected", "expired", "superseded"]),
-		consumed: z.boolean(),
-	})
-	.strict();
-const requestBase = z
-	.object({ workspace: z.string().min(1).max(100), issueId: z.string().min(1).max(64) })
-	.strict();
-const start = requestBase.extend({
-	approvalId: z.string().uuid(),
-	revision: hex,
-	decision: z.enum(["approve", "reject"]),
+		expires_at: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+		outcome: v.picklist(["pending", "approved", "rejected", "expired", "superseded"]),
+		consumed: v.boolean(),
+	}),
+);
+const requestBase = v.strictObject({
+	workspace: v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(100)),
+	issueId: v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(64)),
 });
-const pending = z
-	.object({
-		sessionId: z.string(),
-		userId: z.string(),
-		workspaceId: z.string(),
-		slug: z.string(),
-		issueId: z.string(),
-		issueKey: z.string(),
-		releaseKey: z.string(),
-		approvalId: z.string().uuid(),
+export const start = rejectArrays(
+	v.strictObject({
+		...requestBase.entries,
+		approvalId: approvalId,
 		revision: hex,
-		decision: z.enum(["approve", "reject"]),
-		verifier: z.string(),
-	})
-	.strict();
+		decision: v.picklist(["approve", "reject"]),
+	}),
+);
+const pending = rejectArrays(
+	v.strictObject({
+		sessionId: v.string(),
+		userId: v.string(),
+		workspaceId: v.string(),
+		slug: v.string(),
+		issueId: v.string(),
+		issueKey: v.string(),
+		releaseKey: v.string(),
+		approvalId: approvalId,
+		revision: hex,
+		decision: v.picklist(["approve", "reject"]),
+		verifier: v.string(),
+	}),
+);
 
-type Config = z.infer<typeof pilot>[number];
+type Config = v.InferOutput<typeof pilot>[number];
 function mappings(): Config[] | null {
 	if (!env.TRACK_FLOWS_PILOT || env.TRACK_FLOWS_PILOT.length > 12000) return null;
 	try {
-		const parsed = pilot.safeParse(JSON.parse(env.TRACK_FLOWS_PILOT));
+		const parsed = v.safeParse(pilot, JSON.parse(env.TRACK_FLOWS_PILOT));
 		if (!parsed.success) return null;
 		const seen = new Set<string>();
 		const releases = new Set<string>();
-		for (const item of parsed.data) {
+		for (const item of parsed.output) {
 			const key = `${item.workspaceId}\0${item.issueId}`;
 			if (seen.has(key) || releases.has(item.releaseKey)) return null;
 			seen.add(key);
 			releases.add(item.releaseKey);
 		}
-		return parsed.data;
+		return parsed.output;
 	} catch {
 		return null;
 	}
@@ -94,13 +110,11 @@ function mappings(): Config[] | null {
 
 function reviewSettings(): { binding: Fetcher; clientId: string } | null {
 	const binding = env.GROWTH_FLOWS_REVIEW;
-	const clientId = z
-		.string()
-		.min(1)
-		.max(512)
-		.regex(/^[\x21-\x7e]+$/)
-		.safeParse(env.TRACK_FLOWS_GROWTH_CLIENT_ID);
-	return binding && clientId.success ? { binding, clientId: clientId.data } : null;
+	const clientId = v.safeParse(
+		v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(512), v.regex(/^[\x21-\x7e]+$/)),
+		env.TRACK_FLOWS_GROWTH_CLIENT_ID,
+	);
+	return binding && clientId.success ? { binding, clientId: clientId.output } : null;
 }
 
 const sourceBindings = z.array(flowsSourceBinding).min(1).max(32);
@@ -235,13 +249,13 @@ async function canonical(binding: Fetcher, releaseKey: string) {
 		});
 		const raw = await responseText(response, 40000);
 		if (!response.ok || raw === null) return null;
-		const parsed = review.safeParse(JSON.parse(raw));
-		return parsed.success && parsed.data.release_key === releaseKey ? parsed.data : null;
+		const parsed = v.safeParse(review, JSON.parse(raw));
+		return parsed.success && parsed.output.release_key === releaseKey ? parsed.output : null;
 	} catch {
 		return null;
 	}
 }
-function redirect(issue: z.infer<typeof pending>, outcome: string) {
+function redirect(issue: v.InferOutput<typeof pending>, outcome: string) {
 	const url = new URL(
 		`/${encodeURIComponent(issue.slug)}/issue/${encodeURIComponent(issue.issueKey)}`,
 		TRACK,
@@ -301,9 +315,9 @@ export async function handleFlowsRequest(request: Request): Promise<Response> {
 			)
 			.get();
 		if (!row) return fail(409, "Decision already used or expired");
-		let value: z.infer<typeof pending>;
+		let value: v.InferOutput<typeof pending>;
 		try {
-			value = pending.parse(JSON.parse(row.value));
+			value = v.parse(pending, JSON.parse(row.value));
 		} catch {
 			return fail(409, "Decision unavailable");
 		}
@@ -349,14 +363,14 @@ export async function handleFlowsRequest(request: Request): Promise<Response> {
 			});
 			if (response.status === 200) {
 				const raw = await responseText(response, 1024);
-				const parsed = z
-					.object({ status: z.enum(["approved", "rejected"]) })
-					.strict()
-					.safeParse(raw && JSON.parse(raw));
+				const parsed = v.safeParse(
+					rejectArrays(v.strictObject({ status: v.picklist(["approved", "rejected"]) })),
+					raw && JSON.parse(raw),
+				);
 				const expected = value.decision === "approve" ? "approved" : "rejected";
 				return redirect(
 					value,
-					parsed.success && parsed.data.status === expected ? expected : "uncertain",
+					parsed.success && parsed.output.status === expected ? expected : "uncertain",
 				);
 			}
 			return redirect(
@@ -379,10 +393,10 @@ export async function handleFlowsRequest(request: Request): Promise<Response> {
 		return fail(400, "Invalid request");
 	}
 	const action = url.pathname.endsWith("/start")
-		? start.safeParse(body)
-		: requestBase.safeParse(body);
+		? v.safeParse(start, body)
+		: v.safeParse(requestBase, body);
 	if (!action.success) return fail(400, "Invalid request");
-	const input = action.data;
+	const input = action.output;
 	const member = await findMembership(db, input.workspace, session.user.id);
 	if (!member) return fail(404, "Not found");
 	const mapping = (targets ?? pilotMappings).find(
@@ -409,7 +423,7 @@ export async function handleFlowsRequest(request: Request): Promise<Response> {
 			review: Object.fromEntries(Object.entries(current).filter(([key]) => key !== "release_key")),
 			canDecide: isAdminRole(access.member.profile.role),
 		});
-	const desired = start.parse(input);
+	const desired = v.parse(start, input);
 	if (
 		current.approval_id !== desired.approvalId ||
 		current.revision !== desired.revision ||
@@ -424,7 +438,7 @@ export async function handleFlowsRequest(request: Request): Promise<Response> {
 	const state = random();
 	const verifier = random();
 	const id = digest(state);
-	const value: z.infer<typeof pending> = {
+	const value: v.InferOutput<typeof pending> = {
 		sessionId: session.session.id,
 		userId: session.user.id,
 		workspaceId: mapping.workspaceId,

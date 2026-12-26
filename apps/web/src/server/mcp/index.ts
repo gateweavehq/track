@@ -4,6 +4,7 @@ import type { IssueQuery } from "@gateweave/track-sync-server";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { createDpopReplayStore, DPOP_SIGNING_ALGORITHMS } from "better-auth/oauth2";
 import type { JWTPayload } from "jose";
+import * as v from "valibot";
 import { db, externalMcpResource, getAuth, idIssuer, mcpResource } from "../auth";
 import { findAgentByKey, isAgentKey } from "../auth/agents";
 import { MCP_SCOPE } from "../auth/config";
@@ -81,7 +82,8 @@ function protect(resource: string) {
 	const mcpHandler = createMcpHandler(async ({ authInfo }) => {
 		const machineClientId = authInfo?.extra?.machineClientId;
 		if (typeof machineClientId === "string") {
-			const rows = machineRowsSchema.parse(
+			const rows = v.parse(
+				machineRowsSchema,
 				JSON.parse(
 					typeof authInfo?.extra?.machineRows === "string" ? authInfo.extra.machineRows : "[]",
 				),

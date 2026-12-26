@@ -1,7 +1,9 @@
 import type { GitHubConnection } from "@gateweave/track-protocol";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
-import { z } from "zod";
+import * as v from "valibot";
+import { rejectArrays, serverInput } from "./server-input";
+
 import type { WebhookOutcome } from "./webhooks";
 
 export type { GitHubConnection } from "@gateweave/track-protocol";
@@ -20,8 +22,8 @@ export interface WorkspaceGitHub {
 	installUrl: string | null;
 }
 
-const slug = z.string().min(1);
-const id = z.string().min(1).max(64);
+const slug = v.pipe(v.string(), v.minCodePoints(1));
+const id = v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(64));
 
 const notMember: WebhookOutcome<never> = {
 	ok: false,
@@ -42,7 +44,7 @@ async function access(workspace: string) {
 
 /** The workspace's GitHub connections, for admins. Null for non-members. */
 export const getWorkspaceGitHub = createServerFn({ method: "GET" })
-	.validator(slug)
+	.validator(serverInput(slug))
 	.handler(async ({ data: workspace }): Promise<WorkspaceGitHub | null> => {
 		const { access: found, enabled } = await access(workspace);
 		if (!found) return null;
@@ -57,7 +59,7 @@ export const getWorkspaceGitHub = createServerFn({ method: "GET" })
 	});
 
 export const createGitHubConnection = createServerFn({ method: "POST" })
-	.validator(z.object({ workspace: slug }))
+	.validator(serverInput(rejectArrays(v.object({ workspace: slug }))))
 	.handler(
 		async ({ data }): Promise<WebhookOutcome<{ connection: GitHubConnection; secret: string }>> => {
 			const { access: found, enabled } = await access(data.workspace);
@@ -68,7 +70,7 @@ export const createGitHubConnection = createServerFn({ method: "POST" })
 	);
 
 export const rotateGitHubSecret = createServerFn({ method: "POST" })
-	.validator(z.object({ workspace: slug, id }))
+	.validator(serverInput(rejectArrays(v.object({ workspace: slug, id }))))
 	.handler(async ({ data }): Promise<WebhookOutcome<string>> => {
 		const { access: found, enabled } = await access(data.workspace);
 		if (!found) return notMember;
@@ -77,7 +79,7 @@ export const rotateGitHubSecret = createServerFn({ method: "POST" })
 	});
 
 export const deleteGitHubConnection = createServerFn({ method: "POST" })
-	.validator(z.object({ workspace: slug, id }))
+	.validator(serverInput(rejectArrays(v.object({ workspace: slug, id }))))
 	.handler(async ({ data }): Promise<WebhookOutcome<null>> => {
 		const { access: found } = await access(data.workspace);
 		if (!found) return notMember;
