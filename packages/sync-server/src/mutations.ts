@@ -1545,19 +1545,29 @@ function memberNames(db: Db): string {
  */
 function resolveWaitingRecipient(db: Db, entry: string): string {
 	if (activeMember(db, entry)) return entry;
+	const active = isNull(schema.members.removedAt);
+	// The exact spelling first, then the comparison without case: SQLite's lower() folds only
+	// ASCII, so "Özge" written exactly would never meet its fold, and an exact spelling is the
+	// stronger sign when a folded one would reach more than one member.
 	const folded = entry.toLowerCase();
-	const matches = db
-		.select()
-		.from(schema.members)
-		.where(
-			and(
-				isNull(schema.members.removedAt),
-				sql`lower(${schema.members.email}) = ${folded} or lower(${schema.members.name}) = ${folded}`,
-			),
-		)
-		.all();
-	if (matches.length === 1) return matches[0]?.userId ?? entry;
-	if (matches.length > 1) {
+	let ambiguous = false;
+	for (const condition of [
+		or(eq(schema.members.email, entry), eq(schema.members.name, entry)),
+		or(
+			sql`lower(${schema.members.email}) = ${folded}`,
+			sql`lower(${schema.members.name}) = ${folded}`,
+		),
+	]) {
+		// or(), never a raw sql part inside and(): that is not bracketed, so without it the
+		// removed check would reach only the first half.
+		const matches = db.select().from(schema.members).where(and(active, condition)).all();
+		if (matches.length === 1) return matches[0]?.userId ?? entry;
+		if (matches.length > 1) {
+			ambiguous = true;
+			break;
+		}
+	}
+	if (ambiguous) {
 		throw new MutationRejected(
 			"invalid",
 			`'${entry}' names more than one member; use the member's id or email. The members are: ${memberNames(db)}`,

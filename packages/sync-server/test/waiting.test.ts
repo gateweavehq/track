@@ -189,7 +189,7 @@ describe("waiting for an answer", () => {
 		await expect(send(owner, add("unknown", { waiting_on: ["Nobody"] }))).rejects.toThrow(
 			"Unknown waiting recipient 'Nobody'. The members are: Alice, Bob, Owner",
 		);
-		await w.syncMember({ ...owner, id: "alice2", name: "alice", email: "second@example.com" });
+		await w.syncMember({ ...owner, id: "alice2", name: "Alice", email: "second@example.com" });
 		await expect(send(owner, add("ambiguous", { waiting_on: ["Alice"] }))).rejects.toThrow(
 			"'Alice' names more than one member",
 		);
@@ -200,6 +200,31 @@ describe("waiting for an answer", () => {
 			"alice",
 			"alice2",
 		]);
+	});
+
+	it("never names a removed member, and finds exact names with letters outside A to Z", async () => {
+		const { w, send } = await setup();
+		await w.syncMember({ ...owner, id: "oezge", name: "Özge", email: "özge@example.com" });
+		// The exact spelling matches even where SQLite's lower() folds only ASCII.
+		await send(owner, add("exact", { waiting_on: ["Özge"] }));
+		expect(
+			(await w.comments("one")).find((row) => row.id === "exact")?.routing?.waiting_on,
+		).toEqual(["oezge"]);
+		// A removed member's name and email are refused, and the removed one does not make
+		// an active member's name ambiguous.
+		await w.syncMember({ ...owner, id: "twin", name: "Bob", email: "twin@example.com" });
+		await w.removeMember("twin");
+		await send(owner, add("stillbob", { waiting_on: ["Bob"] }));
+		expect(
+			(await w.comments("one")).find((row) => row.id === "stillbob")?.routing?.waiting_on,
+		).toEqual(["bob"]);
+		await expect(send(owner, add("gone", { waiting_on: ["twin@example.com"] }))).rejects.toThrow(
+			"Unknown waiting recipient",
+		);
+		await w.removeMember("bob");
+		await expect(send(owner, add("gonebob", { waiting_on: ["Bob"] }))).rejects.toThrow(
+			"Unknown waiting recipient",
+		);
 	});
 
 	it("gives explicit fields precedence over a contradictory header", async () => {
