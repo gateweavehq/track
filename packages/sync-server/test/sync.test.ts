@@ -3895,6 +3895,25 @@ describe("server-side clients", () => {
 		expect(await ids({ limit: 1 })).toHaveLength(1);
 	});
 
+	it("finds issues by 100 statuses and 100 cycles, more than the 100 values SQL binds", async () => {
+		const { workspace, admin } = await withTeam();
+		await admin.apply({
+			name: "issue.create",
+			args: { id: "i-1", teamId: TEAM_ID, title: "Write docs", status: "todo", sortOrder: "a0" },
+		});
+		const statuses = ["todo", ...Array.from({ length: 99 }, (_, n) => `other_${n}`)];
+		const cycleIds = Array.from({ length: 100 }, (_, n) => `cycle-${n}`);
+		const ids = async (query: Parameters<Workspace["issues"]>[0]) =>
+			(await workspace.issues(query)).map((issue) => issue.id);
+
+		// Each list was a bound value per item: 100 of them with the limit and the offset is 102.
+		expect(await ids({ statuses, limit: 10 })).toEqual(["i-1"]);
+		expect(await ids({ statuses, limit: 10, offset: 1 })).toEqual([]);
+		expect(await ids({ cycleIds, limit: 10 })).toEqual([]);
+		expect(await ids({ teamId: TEAM_ID, statuses, cycleIds, text: "docs", limit: 10 })).toEqual([]);
+		expect(await ids({ teamId: TEAM_ID, statuses, text: "docs", limit: 10 })).toEqual(["i-1"]);
+	});
+
 	it("finds issues by label, and lists labels", async () => {
 		const { workspace, admin } = await withTeam();
 		await admin.apply({

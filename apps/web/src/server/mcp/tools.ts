@@ -2172,7 +2172,10 @@ function statusesToSearch(
 	teamId: string | undefined,
 	values: readonly string[],
 ): string[] {
-	if (teamId !== undefined) return values.map((value) => statusKey(directory, teamId, value));
+	// Without repeats: a status named twice is one value to search for.
+	if (teamId !== undefined) {
+		return [...new Set(values.map((value) => statusKey(directory, teamId, value)))];
+	}
 	const statuses = liveStatuses(directory.statuses);
 	return [
 		...new Set(
