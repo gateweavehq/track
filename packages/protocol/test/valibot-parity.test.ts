@@ -17,7 +17,12 @@ import {
 	PROJECT_STATUSES,
 } from "../src/domain";
 import { issueFilters } from "../src/filters";
-import { commentRouting } from "../src/mutations";
+import {
+	commentRouting,
+	ruleActionSchema,
+	ruleConditionSchema,
+	ruleTriggerSchema,
+} from "../src/mutations";
 import {
 	NOTIFICATION_KINDS,
 	NOTIFICATION_LEVELS,
@@ -356,6 +361,78 @@ const pairs: { name: string; zod: z.ZodType; twin: v.GenericSchema; input: () =>
 			outcome: maybe(() => pick(["approved", "declined", "blocked", "other", 1])),
 			...extra(),
 		})),
+	},
+	{
+		name: "ruleTrigger",
+		zod: ruleTriggerSchema,
+		twin: twin.ruleTrigger,
+		input: objectOr(() =>
+			pick([
+				{ kind: "issue.created" },
+				{
+					kind: "issue.updated",
+					fields: pick([
+						["status"],
+						["status", "priority", "assignee", "labels", "dueDate"],
+						["status", "bogus"],
+						["status", "status"],
+						[],
+						["status", "priority", "assignee", "labels", "dueDate", "status"],
+						"nope",
+					]),
+				},
+				{ kind: "issue.updated" },
+				{ kind: "comment.created" },
+				{ kind: "bogus" },
+				{},
+				{ kind: "issue.created", extra: 1 },
+				[],
+			]),
+		),
+	},
+	{
+		name: "ruleCondition",
+		zod: ruleConditionSchema,
+		twin: twin.ruleCondition,
+		input: objectOr(() =>
+			pick([
+				{ kind: "status", is: pick(["triage", "in_progress", "bogus", "", 1]) },
+				{ kind: "priority", is: pick(["urgent", "high", "none", "bogus", 1]) },
+				{ kind: "assignee", is: pick(["u1", null, "", 1]) },
+				{ kind: "team", is: pick(["t1", "", 1]) },
+				{ kind: "label", has: pick(["l1", "", 1]) },
+				{ kind: "text", contains: pick(["hello", "", "  padded  ", 1]) },
+				{ kind: "actor", is: pick(["u1", "", 1]) },
+				{ kind: "actorRole", is: pick(["owner", "admin", "member", "agent", "bogus", 1]) },
+				{ kind: "bogus" },
+				{},
+				{ kind: "status", is: "triage", extra: 1 },
+			]),
+		),
+	},
+	{
+		name: "ruleAction",
+		zod: ruleActionSchema,
+		twin: twin.ruleAction,
+		input: objectOr(() =>
+			pick([
+				{ kind: "setStatus", status: pick(["triage", "done", "bogus", "", 1]) },
+				{ kind: "setPriority", priority: pick(["urgent", "none", "bogus", 1]) },
+				{ kind: "assign", memberId: pick(["u1", null, "", 1]) },
+				{ kind: "addLabel", labelId: pick(["l1", "", 1]) },
+				{ kind: "removeLabel", labelId: pick(["l1", "", 1]) },
+				{ kind: "comment", body: pick(["text", "", "  x  ", 1]) },
+				{ kind: "moveToCycle", cycleId: pick(["c1", null, "", 1]) },
+				{
+					kind: "createLinkedIssue",
+					templateId: pick(["i1", "", 1]),
+					relation: pick(["blocks", "duplicate", "related", "bogus", 1]),
+				},
+				{ kind: "bogus" },
+				{},
+				{ kind: "assign", memberId: "u1", extra: 1 },
+			]),
+		),
 	},
 ];
 

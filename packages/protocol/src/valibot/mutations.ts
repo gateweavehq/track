@@ -3,14 +3,20 @@ import { MAX_CYCLE_WEEKS } from "../cycles";
 import {
 	ISSUE_PRIORITIES,
 	MAX_AUTOMATION_MONTHS,
+	MEMBER_ROLES,
 	PROJECT_HEALTHS,
 	PROJECT_STATUSES,
+	RELATION_TYPES,
 } from "../domain";
+import { MAX_RULE_ACTIONS, MAX_RULE_CONDITIONS, RULE_TRIGGER_FIELDS } from "../rules";
 import { STATUS_CATEGORIES, STATUS_KEY_PATTERN } from "../statuses";
 import { isWellFormedText, MALFORMED_TEXT } from "../text";
 import { isoDateTimeOffset } from "./datetime";
 import { plain } from "./issues";
 import { maxChars, minChars } from "./length";
+
+/** The longest comment body the tracker keeps, as `../mutations` has it. */
+const MAX_COMMENT_BODY_LENGTH = 100_000;
 
 /**
  * The leaf schemas of `../mutations`, twinned one slice at a time while the mutations schema
@@ -212,3 +218,59 @@ export const commentRouting = v.lazy((rawInput) => {
 	}
 	return schema;
 });
+
+/** A rule's name, as `ruleName` in `../mutations`. */
+export const ruleName = text(128, 1);
+
+/** The events a rule listens to, as `ruleTriggerSchema` in `../mutations`. Arrays name no kind
+ * and are refused either way, so the plain-input wrapper of the other twins is not needed here. */
+export const ruleTrigger = v.variant("kind", [
+	v.object({ kind: v.literal("issue.created") }),
+	v.object({
+		kind: v.literal("issue.updated"),
+		fields: v.pipe(
+			v.array(v.picklist(RULE_TRIGGER_FIELDS)),
+			v.maxLength(RULE_TRIGGER_FIELDS.length),
+		),
+	}),
+	v.object({ kind: v.literal("comment.created") }),
+]);
+
+/** What a rule requires of the issue, as `ruleConditionSchema` in `../mutations`. */
+export const ruleCondition = v.variant("kind", [
+	v.object({ kind: v.literal("status"), is: statusKey }),
+	v.object({ kind: v.literal("priority"), is: priority }),
+	v.object({ kind: v.literal("assignee"), is: v.nullable(id) }),
+	v.object({ kind: v.literal("team"), is: id }),
+	v.object({ kind: v.literal("label"), has: id }),
+	v.object({ kind: v.literal("text"), contains: text(256, 1) }),
+	v.object({ kind: v.literal("actor"), is: id }),
+	v.object({ kind: v.literal("actorRole"), is: v.picklist(MEMBER_ROLES) }),
+]);
+
+const ruleCommentBody = text(MAX_COMMENT_BODY_LENGTH, 1);
+
+/** What a rule does when it fires, as `ruleActionSchema` in `../mutations`. */
+export const ruleAction = v.variant("kind", [
+	v.object({ kind: v.literal("setStatus"), status: statusKey }),
+	v.object({ kind: v.literal("setPriority"), priority }),
+	v.object({ kind: v.literal("assign"), memberId: v.nullable(id) }),
+	v.object({ kind: v.literal("addLabel"), labelId: id }),
+	v.object({ kind: v.literal("removeLabel"), labelId: id }),
+	v.object({ kind: v.literal("comment"), body: ruleCommentBody }),
+	v.object({ kind: v.literal("moveToCycle"), cycleId: v.nullable(id) }),
+	v.object({
+		kind: v.literal("createLinkedIssue"),
+		templateId: id,
+		relation: v.picklist(RELATION_TYPES),
+	}),
+]);
+
+/** The fields a rule carries, as `ruleFields` in `../mutations`. */
+export const ruleFields = {
+	name: ruleName,
+	enabled: v.boolean(),
+	trigger: ruleTrigger,
+	conditions: v.pipe(v.array(ruleCondition), v.maxLength(MAX_RULE_CONDITIONS)),
+	actions: v.pipe(v.array(ruleAction), v.minLength(1), v.maxLength(MAX_RULE_ACTIONS)),
+};
