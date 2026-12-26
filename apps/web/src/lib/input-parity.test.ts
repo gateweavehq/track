@@ -1,9 +1,6 @@
 import {
 	GROUP_BYS,
-	githubRepository,
 	ISSUE_LAYOUTS,
-	issueDisplay,
-	issueFilters,
 	ORDER_BYS,
 	RUN_EXECUTORS,
 	RUN_STATES,
@@ -12,6 +9,10 @@ import {
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+// The protocol's own Zod schemas as they were, frozen beside its parity test.
+import { issueDisplay } from "../../../../packages/protocol/test/zod-reference/display-schema";
+import { issueFilters } from "../../../../packages/protocol/test/zod-reference/filters-schema";
+import { githubRepository } from "../../../../packages/protocol/test/zod-reference/sources";
 import { inboxSearch } from "./inbox";
 import { clientIdInput, consentRequestInput } from "./oauth";
 import { removeSubscriptionInput, subscriptionInput } from "./push";

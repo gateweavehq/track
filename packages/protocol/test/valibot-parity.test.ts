@@ -9,39 +9,69 @@ import {
 	SORT_COLUMNS,
 	TABLE_COLUMNS,
 } from "../src/display";
-import { issueDisplay } from "../src/display-schema";
 import {
 	ISSUE_PRIORITIES,
 	MAX_AUTOMATION_MONTHS,
 	PROJECT_HEALTHS,
 	PROJECT_STATUSES,
 } from "../src/domain";
-import { issueFilters } from "../src/filters-schema";
+import { RUN_STATES, RUN_WAIT_REASONS } from "../src/source-limits";
+import { STATUS_CATEGORIES, STATUS_KEY_PATTERN } from "../src/statuses";
+import { MALFORMED_TEXT } from "../src/text";
+import * as twin from "../src/valibot";
+import { formatIssues, plainRecord } from "../src/valibot";
+import { WEBHOOK_EVENTS } from "../src/webhook-events";
+import {
+	AUDIT_TARGET_TYPES,
+	auditPageRequest,
+	GATEWAY_AUDIT_ACTIONS,
+	gatewayAuditEvent,
+} from "./zod-reference/audit";
+import { issueDisplay } from "./zod-reference/display-schema";
+import { issueFilters } from "./zod-reference/filters-schema";
+import {
+	archivedIssuesPageRequest,
+	archivedIssuesRequest,
+	clientMessage,
+	helloMessage,
+	issueDetailsRequest,
+	mutateEnvelope,
+	rulePreviewRequest,
+} from "./zod-reference/messages-schema";
 import {
 	commentRouting,
 	mutationSchema,
 	ruleActionSchema,
 	ruleConditionSchema,
 	ruleTriggerSchema,
-} from "../src/mutations";
+} from "./zod-reference/mutations";
 import {
 	NOTIFICATION_KINDS,
 	NOTIFICATION_LEVELS,
 	notificationSettingsPatch,
-} from "../src/notifications";
+} from "./zod-reference/notifications";
+import { sourceAction } from "./zod-reference/source-settings";
 import {
 	exportedSignalSchema,
 	exportedSourceSchema,
+	feedbackEventSchema,
+	feedbackGrantSettingsSchema,
 	githubRepository,
 	restoredSignalSchema,
+	sourceEventSchema,
+	sourceRestoreSchema,
 	sourceSettingsSchema,
 	sourceUpdateSchema,
-} from "../src/sources";
-import { STATUS_CATEGORIES, STATUS_KEY_PATTERN } from "../src/statuses";
-import { MALFORMED_TEXT } from "../src/text";
-import { userText } from "../src/text-schema";
-import * as twin from "../src/valibot";
-import { formatIssues, plainRecord } from "../src/valibot";
+} from "./zod-reference/sources";
+import { userText } from "./zod-reference/text-schema";
+import { webhookInput, webhookPatch } from "./zod-reference/webhooks";
+import {
+	claimWorkRunInput,
+	findWorkRunInput,
+	reconcileWorkRunInput,
+	registerWorkRunInput,
+	reportWorkRunInput,
+} from "./zod-reference/work-runs";
 
 /** Our own messages: where Zod gives one of these, the twin must give it word for word. */
 const OUR_MESSAGES = [
@@ -54,6 +84,28 @@ const OUR_MESSAGES = [
 	"A request must name at least one recipient.",
 	"Use only one of ack_of and supersedes.",
 	"An outcome answers a request: name it with ack_of.",
+	"Too much detail",
+	"Enter an http or https URL",
+	"The URL is too long",
+	"Choose at least one event",
+	"Use a URL without credentials",
+	"Use a shorter URL",
+	"An alert needs a severity",
+	"An alert has no issue",
+	"An alert has no progress",
+	"An alert has no startedAt",
+	"An alert has no executor",
+	"An alert has no agent",
+	"An alert has no waitReason",
+	"An alert's state is open, cleared or dismissed",
+	"A run has no severity",
+	"A run has no body",
+	"A run's state is queued, running, passed, failed or cancelled",
+	"Feedback needs a choice or rating",
+	"Link origins exceed 16 KiB",
+	"Signals exceed the restore byte limit",
+	"Signal URL exceeds what an event can store",
+	"Signal exceeds the event size limit",
 ];
 
 /** A seeded generator (mulberry32), so a failure names an input that comes back on every run. */
@@ -897,6 +949,509 @@ const pairs: { name: string; zod: z.ZodType; twin: v.GenericSchema; input: () =>
 		}),
 	},
 ];
+
+/** The inputs of a pair above, to build bigger inputs from. */
+const inputOf = (name: string) => {
+	const found = pairs.find((pair) => pair.name === name);
+	if (!found) throw new Error(`No pair ${name}`);
+	return found.input;
+};
+const integers = [
+	0,
+	1,
+	2,
+	50,
+	51,
+	200,
+	-1,
+	1.5,
+	2 ** 53,
+	Number.NaN,
+	Number.POSITIVE_INFINITY,
+	"1",
+	null,
+];
+const hello = () =>
+	random() < 0.45
+		? { type: "hello", protocol: pick([1, 2, 7]), clientId: pick(ids), since: pick([0, 5, 1000]) }
+		: helloAny();
+const helloAny = () => ({
+	type: maybe(() => pick(["hello", "hello", "mutate", "bogus", 1])),
+	protocol: maybe(() => pick(integers)),
+	clientId: maybe(id),
+	since: maybe(() => pick(integers)),
+	...extra(),
+});
+const mutate = () => ({
+	type: maybe(() => pick(["mutate", "mutate", "hello", 1])),
+	id: maybe(id),
+	...(random() < 0.7 ? { mutation: anything() } : {}),
+	...extra(),
+});
+const archive = () => ({
+	teamId: maybe(() => (random() < 0.4 ? null : id())),
+	after: maybe(() => (random() < 0.4 ? null : id())),
+	limit: maybe(() => pick(integers)),
+	...extra(),
+});
+const rulePreviewAny = () => ({
+	issueId: maybe(id),
+	trigger: maybe(inputOf("ruleTrigger")),
+	conditions: maybe(() => list(inputOf("ruleCondition"), 10)),
+	actions: maybe(() => list(inputOf("ruleAction"), 10)),
+	changedFields: maybe(() =>
+		list(() => pick(["status", "priority", "assignee", "labels", "dueDate", "bogus"]), 5),
+	),
+	actorId: maybe(() => (random() < 0.3 ? null : id())),
+	...extra(),
+});
+const auditText = () =>
+	pick(["", "x", "x".repeat(320), "x".repeat(321), "😀".repeat(320), "😀".repeat(321), 1]);
+const auditDetailValue = () =>
+	pick([
+		"text",
+		"x".repeat(321),
+		0,
+		-2.5,
+		Number.POSITIVE_INFINITY,
+		Number.NaN,
+		true,
+		null,
+		["a", "b"],
+		["x".repeat(65)],
+		Array(12).fill("a"),
+		undefined,
+		{},
+	]);
+const auditDetail = () => {
+	if (random() < 0.15) return pick(scalars);
+	const entries = Math.floor(random() * 10);
+	return Object.fromEntries(
+		Array.from({ length: entries }, (_, n) => [
+			pick([`key${n}`, "x".repeat(33), "😀".repeat(32), `k${n}`]),
+			auditDetailValue(),
+		]),
+	);
+};
+
+pairs.push(
+	{ name: "helloMessage", zod: helloMessage, twin: twin.helloMessage, input: objectOr(hello) },
+	{
+		name: "mutateEnvelope",
+		zod: mutateEnvelope,
+		twin: twin.mutateEnvelope,
+		input: objectOr(mutate),
+	},
+	{
+		name: "clientMessage",
+		zod: clientMessage,
+		twin: twin.clientMessage,
+		input: objectOr(() => (random() < 0.5 ? hello() : mutate())),
+	},
+	{
+		name: "issueDetailsRequest",
+		zod: issueDetailsRequest,
+		twin: twin.issueDetailsRequest,
+		input: objectOr(() => ({ issueId: maybe(id), ...extra() })),
+	},
+	{
+		name: "archivedIssuesRequest",
+		zod: archivedIssuesRequest,
+		twin: twin.archivedIssuesRequest,
+		input: objectOr(archive),
+	},
+	{
+		name: "archivedIssuesPageRequest",
+		zod: archivedIssuesPageRequest,
+		twin: twin.archivedIssuesPageRequest,
+		input: objectOr(archive),
+	},
+	{
+		name: "rulePreviewRequest",
+		zod: rulePreviewRequest,
+		twin: twin.rulePreviewRequest,
+		input: objectOr(() =>
+			random() < 0.45
+				? {
+						issueId: pick(ids),
+						trigger: { kind: "issue.created" },
+						conditions: random() < 0.5 ? [] : [{ kind: "team", is: "t1" }],
+						actions: [
+							pick([
+								{ kind: "assign", memberId: null },
+								{ kind: "addLabel", labelId: "l1" },
+							]),
+						],
+						changedFields: random() < 0.5 ? [] : ["status"],
+						actorId: random() < 0.5 ? null : "u1",
+						...extra(),
+					}
+				: rulePreviewAny(),
+		),
+	},
+	{
+		name: "feedbackGrantSettings",
+		zod: feedbackGrantSettingsSchema,
+		twin: twin.feedbackGrantSettings,
+		input: objectOr(() =>
+			random() < 0.45
+				? {
+						teamId: pick(ids),
+						title: pick(["Tell us", "  padded  ", "😀".repeat(160)]),
+						...extra(),
+					}
+				: {
+						teamId: maybe(() => pick([...ids, "", " ", "\ud800", "x".repeat(65), 1])),
+						title: maybe(() => pick(["", "   ", "x".repeat(161), "😀".repeat(161), "\ud800", 1])),
+						...extra(),
+					},
+		),
+	},
+	{
+		name: "sourceAction",
+		zod: sourceAction,
+		twin: twin.sourceAction,
+		input: objectOr(() => {
+			const kind = pick([
+				"create",
+				"update",
+				"pause",
+				"assign",
+				"grantFeedback",
+				"revokeFeedback",
+				"delete",
+				"makeKey",
+				"revokeKey",
+				"bogus",
+			]);
+			const good = random() < 0.6;
+			return {
+				kind: random() < 0.05 ? undefined : kind,
+				...(kind === "create" || random() < 0.05 ? {} : { id: good ? pick(ids) : id() }),
+				...(kind === "create" ? { input: inputOf("sourceSettings")() } : {}),
+				...(kind === "update" ? { input: inputOf("sourceUpdate")() } : {}),
+				...(kind === "pause" ? { paused: good ? random() < 0.5 : pick(scalars) } : {}),
+				...(kind === "assign" ? { assigneeId: good ? null : id() } : {}),
+				...(kind === "grantFeedback" ? { input: inputOf("feedbackGrantSettings")() } : {}),
+				...(kind === "revokeKey" ? { keyId: good ? pick(ids) : id() } : {}),
+				...extra(),
+			};
+		}),
+	},
+	{
+		name: "webhookInput",
+		zod: webhookInput,
+		twin: twin.webhookInput,
+		input: objectOr(() =>
+			random() < 0.4
+				? {
+						url: pick(urls.slice(0, 4)),
+						events: [pick(WEBHOOK_EVENTS), pick(WEBHOOK_EVENTS)],
+						teamId: random() < 0.5 ? null : pick(ids),
+						agentId: null,
+					}
+				: webhook(),
+		),
+	},
+	{
+		name: "webhookPatch",
+		zod: webhookPatch,
+		twin: twin.webhookPatch,
+		input: objectOr(() => webhook()),
+	},
+	{
+		name: "registerWorkRunInput",
+		zod: registerWorkRunInput,
+		twin: twin.registerWorkRunInput,
+		input: objectOr(() =>
+			random() < 0.4
+				? {
+						issue: "ENG-1",
+						repository: " Acme/Site ",
+						sourceId: pick(ids),
+						...(random() < 0.5 ? { executor: "cloud" } : {}),
+					}
+				: registerAny(),
+		),
+	},
+	{
+		name: "findWorkRunInput",
+		zod: findWorkRunInput,
+		twin: twin.findWorkRunInput,
+		input: objectOr(() => ({ issue: maybe(runIssue), ...extra() })),
+	},
+	{
+		name: "reconcileWorkRunInput",
+		zod: reconcileWorkRunInput,
+		twin: twin.reconcileWorkRunInput,
+		input: objectOr(() => ({
+			attemptId: random() < 0.3 ? pick(uuids.slice(0, 5)) : maybe(uuid),
+			state: maybe(() => pick(["passed", "failed", "cancelled", "running", 1])),
+			...extra(),
+		})),
+	},
+	{
+		name: "claimWorkRunInput",
+		zod: claimWorkRunInput,
+		twin: twin.claimWorkRunInput,
+		input: objectOr(() =>
+			random() < 0.4
+				? {
+						requestId: pick(uuids.slice(0, 5)),
+						claimId: pick(uuids.slice(0, 5)),
+						...(random() < 0.5 ? { previousAttemptId: pick(uuids.slice(0, 5)) } : {}),
+					}
+				: {
+						requestId: maybe(uuid),
+						claimId: maybe(uuid),
+						previousAttemptId: maybe(uuid),
+						executor: maybe(() => pick(["local-runner", "cloud", "bogus"])),
+						...extra(),
+					},
+		),
+	},
+	{
+		name: "reportWorkRunInput",
+		zod: reportWorkRunInput,
+		twin: twin.reportWorkRunInput,
+		input: objectOr(() =>
+			random() < 0.4
+				? {
+						attemptId: pick(uuids.slice(0, 4)),
+						sequence: pick([1, 2, 99]),
+						state: pick(RUN_STATES),
+					}
+				: {
+						attemptId: maybe(uuid),
+						sequence: maybe(() => pick(integers)),
+						state: maybe(() => pick([...RUN_STATES, "bogus"])),
+						progress: maybe(() => pick(["half", "x".repeat(200), "x".repeat(201), "\ud800", 1])),
+						waitReason: maybe(() => pick([...RUN_WAIT_REASONS, "bogus"])),
+						waitDetail: maybe(() => pick(["ci", "😀".repeat(200), "😀".repeat(201)])),
+						url: maybe(reportUrl),
+						...extra(),
+					},
+		),
+	},
+	{
+		name: "sourceEvent",
+		zod: sourceEventSchema,
+		twin: twin.sourceEvent,
+		input: objectOr(() => sourceEventInput()),
+	},
+	{
+		name: "feedbackEvent",
+		zod: feedbackEventSchema,
+		twin: twin.feedbackEvent,
+		input: objectOr(() => feedbackInput()),
+	},
+	{
+		name: "sourceRestore",
+		zod: sourceRestoreSchema,
+		twin: twin.sourceRestore,
+		input: objectOr(() => ({
+			exportedAt: random() < 0.8 ? pick(times.slice(0, 2)) : maybe(() => pick(times)),
+			source: random() < 0.8 ? inputOf("exportedSource")() : maybe(() => pick(scalars)),
+			signals:
+				random() < 0.1
+					? pick(scalars)
+					: Array.from({ length: Math.floor(random() * 3) }, () => inputOf("restoredSignal")()),
+			...extra(),
+		})),
+	},
+	{
+		name: "auditPageRequest",
+		zod: auditPageRequest,
+		twin: twin.auditPageRequest,
+		input: objectOr(() => ({ before: maybe(() => pick(integers)), ...extra() })),
+	},
+	{
+		name: "gatewayAuditEvent",
+		zod: gatewayAuditEvent,
+		twin: twin.gatewayAuditEvent,
+		input: objectOr(() =>
+			random() < 0.45
+				? {
+						actorId: random() < 0.3 ? null : pick(ids),
+						action: pick(GATEWAY_AUDIT_ACTIONS),
+						target: {
+							type: pick(AUDIT_TARGET_TYPES),
+							id: random() < 0.3 ? null : pick(ids),
+							label: random() < 0.3 ? null : pick(["", "ada@example.com", "😀".repeat(320)]),
+						},
+						...(random() < 0.6 ? { detail: random() < 0.5 ? {} : auditDetail() } : {}),
+						...extra(),
+					}
+				: auditAny(),
+		),
+	},
+);
+const uuids = [
+	"123e4567-e89b-42d3-a456-426614174000",
+	"123E4567-E89B-42D3-A456-426614174000",
+	"00000000-0000-0000-0000-000000000000",
+	"ffffffff-ffff-ffff-ffff-ffffffffffff",
+	"FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF",
+	"123e4567-e89b-92d3-a456-426614174000",
+	"123e4567-e89b-42d3-c456-426614174000",
+	"123e4567e89b42d3a456426614174000",
+	"",
+	1,
+];
+const uuid = () => pick(uuids);
+const runIssue = () =>
+	pick(["ENG-1", "A-99", "ENG-0", "eng-1", "E1-2", `${"A".repeat(60)}-123`, "", 1]);
+const urls = [
+	"https://example.com/",
+	"http://example.com/a b",
+	"  https://example.com/path  ",
+	"HTTPS://Example.COM/x?y=1#z",
+	"ftp://example.com/",
+	"mailto:a@example.com",
+	"https://user:pw@example.com/",
+	"https://user@example.com/",
+	"https://example.com/@me",
+	"not a url",
+	"",
+	`https://example.com/${"p".repeat(2030)}`,
+	`https://example.com/${"p".repeat(2040)}`,
+	`https://example.com/${"p".repeat(1000)}`,
+	`https://example.com/${"é".repeat(400)}`,
+	`https://example.com/${"😀".repeat(150)}`,
+	1,
+];
+const reportUrl = () => pick(urls);
+const webhook = () => ({
+	url: maybe(reportUrl),
+	events: maybe(() =>
+		random() < 0.1
+			? pick(scalars)
+			: list(() => pick([...WEBHOOK_EVENTS, "bogus"]), WEBHOOK_EVENTS.length),
+	),
+	teamId: maybe(() => (random() < 0.3 ? null : id())),
+	agentId: maybe(() => (random() < 0.3 ? null : id())),
+	active: maybe(() => pick([true, false, "yes"])),
+	...extra(),
+});
+const registerAny = () => ({
+	issue: maybe(runIssue),
+	repository: maybe(() => pick(["acme/site", " Acme/Site ", "bad repo", "a/..", 1])),
+	sourceId: maybe(id),
+	executor: maybe(() => pick(["local-runner", "cloud", "bogus", undefined])),
+	...extra(),
+});
+const times = [
+	"2026-10-30T10:00:00Z",
+	"2026-10-30T10:00:00.123+03:00",
+	"2026-10-30T10:00:00.1234Z",
+	"2026-02-30T12:00:00Z",
+	"1969-12-31T23:59:59Z",
+	"2026-10-30T10:00Z",
+	"2026-10-30",
+	12,
+];
+const eventText = () =>
+	pick([
+		"x",
+		"",
+		"  pad  ",
+		"line\nbreak",
+		"\u0000",
+		"\ud800",
+		"😀".repeat(64),
+		"😀".repeat(65),
+		1,
+	]);
+const sourceEventInput = () => {
+	const run = random() < 0.5;
+	if (random() < 0.4)
+		return run
+			? {
+					key: "build",
+					kind: "run",
+					state: pick(["running", "passed"]),
+					title: pick(["Fix ENG-12", " two\nlines ", "x".repeat(512)]),
+					sentAt: pick(times.slice(0, 2)),
+					...(random() < 0.5
+						? { issue: "ENG-12", progress: "3 of 5", executor: "local-runner" }
+						: {}),
+					...(random() < 0.3 ? { startedAt: pick(times.slice(0, 2)), agent: "Codex" } : {}),
+				}
+			: {
+					key: "incident",
+					state: pick(["open", "cleared"]),
+					severity: pick(["high", "low"]),
+					title: pick(["Queue is full", "\u200bTitle"]),
+					sentAt: pick(times.slice(0, 2)),
+					...(random() < 0.4 ? { body: "notes", url: "https://example.com/a" } : {}),
+				};
+	return {
+		key: maybe(eventText),
+		kind: maybe(() => pick(["alert", "run", "bogus"])),
+		state: maybe(() => pick(["open", "running", "passed", "dismissed", "bogus"])),
+		sentAt: maybe(() => pick(times)),
+		severity: maybe(() => pick(["high", "unknown", "warn"])),
+		title: maybe(() => pick(["T", "", "\u0000", "x".repeat(513), " \n ", 1])),
+		type: maybe(eventText),
+		subject: maybe(eventText),
+		body: maybe(() => pick(["b", "x".repeat(4001)])),
+		url: maybe(() =>
+			pick(["https://example.com/", "javascript:alert(1)", "https://u:p@example.com/"]),
+		),
+		issue: maybe(eventText),
+		progress: maybe(eventText),
+		startedAt: maybe(() => pick(times)),
+		endedAt: maybe(() => pick(times)),
+		executor: maybe(() => pick(["local-runner", "laptop"])),
+		agent: maybe(eventText),
+		waitReason: maybe(() => pick(["retry", "bored"])),
+		waitDetail: maybe(eventText),
+		...extra(),
+	};
+};
+const feedbackInput = () =>
+	random() < 0.4
+		? {
+				kind: "feedback",
+				generation: "g1",
+				deliveryId: "d1",
+				sentAt: pick(times.slice(0, 2)),
+				...(random() < 0.6 ? { choice: pick(["yes", " padded "]) } : { rating: pick([1, 5]) }),
+				...(random() < 0.3 ? { route: pick(["/a/b", "home", "/x?y"]), product: " p " } : {}),
+			}
+		: {
+				kind: maybe(() => pick(["feedback", "other"])),
+				generation: maybe(eventText),
+				deliveryId: maybe(eventText),
+				sentAt: maybe(() => pick(times)),
+				choice: maybe(eventText),
+				rating: maybe(() => pick([0, 1, 3, 5, 6, 2.5, 2 ** 60, "3"])),
+				note: maybe(() => pick(["n", "x".repeat(2001)])),
+				product: maybe(eventText),
+				version: maybe(eventText),
+				route: maybe(() => pick(["/ok", "has space", "q?x", "", "x".repeat(81)])),
+				plan: maybe(eventText),
+				...extra(),
+			};
+/** Any event, mostly malformed, for the refusing side. */
+function auditAny() {
+	return {
+		actorId: maybe(() => (random() < 0.3 ? null : id())),
+		action: maybe(() => pick([...GATEWAY_AUDIT_ACTIONS, "bogus", 1])),
+		target: maybe(() =>
+			random() < 0.1
+				? pick(scalars)
+				: {
+						type: maybe(() => pick([...AUDIT_TARGET_TYPES, "bogus"])),
+						id: maybe(() => (random() < 0.3 ? null : id())),
+						label: maybe(() => (random() < 0.3 ? null : auditText())),
+						...extra(),
+					},
+		),
+		detail: maybe(auditDetail),
+		...extra(),
+	};
+}
 
 const RUNS = 20_000;
 

@@ -5,9 +5,12 @@ import {
 	webhookInput,
 	webhookPatch,
 } from "@gateweave/track-protocol";
+import { maxChars, minChars } from "@gateweave/track-protocol/valibot";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
+import * as v from "valibot";
 import { z } from "zod";
+import { valibot, slug as valibotSlug } from "#/lib/validate";
 
 export type { Webhook, WebhookDelivery } from "@gateweave/track-protocol";
 
@@ -26,6 +29,7 @@ export interface WorkspaceWebhooks {
 
 const slug = z.string().min(1);
 const id = z.string().min(1).max(64);
+const valibotId = v.pipe(v.string(), minChars(1), maxChars(64));
 
 const notMember: WebhookOutcome<never> = {
 	ok: false,
@@ -57,7 +61,7 @@ export const getWorkspaceWebhooks = createServerFn({ method: "GET" })
 	});
 
 export const createWebhook = createServerFn({ method: "POST" })
-	.validator(z.object({ workspace: slug, input: webhookInput }))
+	.validator(valibot(v.object({ workspace: valibotSlug, input: webhookInput })))
 	.handler(async ({ data }): Promise<WebhookOutcome<{ webhook: Webhook; secret: string }>> => {
 		const { access: found, enabled } = await access(data.workspace);
 		if (!found) return notMember;
@@ -66,7 +70,7 @@ export const createWebhook = createServerFn({ method: "POST" })
 	});
 
 export const updateWebhook = createServerFn({ method: "POST" })
-	.validator(z.object({ workspace: slug, id, patch: webhookPatch }))
+	.validator(valibot(v.object({ workspace: valibotSlug, id: valibotId, patch: webhookPatch })))
 	.handler(async ({ data }): Promise<WebhookOutcome<Webhook>> => {
 		const { access: found, enabled } = await access(data.workspace);
 		if (!found) return notMember;

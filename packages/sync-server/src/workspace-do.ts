@@ -45,7 +45,7 @@ import {
 	type Snapshot,
 	type Source,
 	type SourceRestore,
-	statusKey,
+	STATUS_KEY_PATTERN,
 	type Webhook,
 	type WebhookInput,
 	type WebhookPatch,
@@ -323,7 +323,17 @@ export type SocketSession = z.infer<typeof socketSession>;
 
 const issueQuery = z.object({
 	teamId: shortId.optional(),
-	statuses: z.array(statusKey).max(100).optional(),
+	statuses: z
+		.array(
+			z
+				.string()
+				.regex(
+					STATUS_KEY_PATTERN,
+					"Lowercase letters, digits and underscores, starting with a letter",
+				),
+		)
+		.max(100)
+		.optional(),
 	assigneeId: shortId.nullable().optional(),
 	projectId: shortId.optional(),
 	cycleIds: z.array(shortId).max(100).optional(),
@@ -562,10 +572,10 @@ export class WorkspaceDO extends DurableObject {
 	 * workspace's, is not found.
 	 */
 	issueDetails(member: MemberProfile, input: unknown): WebhookResult<IssueDetails> {
-		const request = issueDetailsRequest.safeParse(input);
+		const request = v.safeParse(issueDetailsRequest, input);
 		if (!request.success) return { ok: false, reason: "invalid", message: "Invalid issue id" };
 		return this.#read(member, () => {
-			const details = findIssueDetails(this.#db, request.data.issueId);
+			const details = findIssueDetails(this.#db, request.output.issueId);
 			return details
 				? { ok: true, value: details }
 				: { ok: false, reason: "not_found", message: "Issue not found" };
@@ -582,11 +592,11 @@ export class WorkspaceDO extends DurableObject {
 		member: MemberProfile,
 		input: unknown,
 	): WebhookResult<ArchivedIssues | "too_large"> {
-		const request = archivedIssuesRequest.safeParse(input);
+		const request = v.safeParse(archivedIssuesRequest, input);
 		if (!request.success) return { ok: false, reason: "invalid", message: "Invalid team id" };
 		return this.#read(member, () => ({
 			ok: true,
-			value: findArchivedIssues(this.#db, request.data.teamId),
+			value: findArchivedIssues(this.#db, request.output.teamId),
 		}));
 	}
 
@@ -595,11 +605,11 @@ export class WorkspaceDO extends DurableObject {
 	 * exports. Paged so that no answer outgrows the RPC limit, however large the archive.
 	 */
 	archivedIssuesPage(member: MemberProfile, input: unknown): WebhookResult<ArchivedIssuesPage> {
-		const request = archivedIssuesPageRequest.safeParse(input);
+		const request = v.safeParse(archivedIssuesPageRequest, input);
 		if (!request.success) return { ok: false, reason: "invalid", message: "Invalid archive page" };
 		return this.#read(member, () => ({
 			ok: true,
-			value: findArchivedIssuesPage(this.#db, request.data),
+			value: findArchivedIssuesPage(this.#db, request.output),
 		}));
 	}
 
@@ -662,7 +672,7 @@ export class WorkspaceDO extends DurableObject {
 	 * no draft, issue, comment, rule log, counter, notification or delivery.
 	 */
 	rulePreview(member: MemberProfile, input: unknown): WebhookResult<RulePreview> {
-		const request = rulePreviewRequest.safeParse(input);
+		const request = v.safeParse(rulePreviewRequest, input);
 		if (!request.success) return { ok: false, reason: "invalid", message: "Invalid rule preview" };
 		return this.#read(member, () => {
 			const row = activeMember(this.#db, member.id);
@@ -674,7 +684,7 @@ export class WorkspaceDO extends DurableObject {
 				};
 			}
 			try {
-				const preview = evaluateRulePreview(this.#db, request.data);
+				const preview = evaluateRulePreview(this.#db, request.output);
 				return preview
 					? { ok: true, value: preview }
 					: { ok: false, reason: "not_found", message: "Issue not found" };
@@ -873,16 +883,16 @@ export class WorkspaceDO extends DurableObject {
 		const row = activeMember(this.#db, profile.id);
 		if (!row) return { ok: false, reason: "forbidden", message: "Not a workspace member" };
 
-		const mutation = mutationSchema.safeParse(body);
+		const mutation = v.safeParse(mutationSchema, body);
 		if (!mutation.success) {
-			return { ok: false, reason: "invalid", message: z.prettifyError(mutation.error) };
+			return { ok: false, reason: "invalid", message: formatIssues(mutation.issues) };
 		}
 		try {
 			const group =
 				profile.role === "agent" && undoGroup && /^[a-f0-9]{64}$/.test(undoGroup)
 					? undoGroup
 					: undefined;
-			const result = await this.#enqueueMutation(row, clientId, mutationId, mutation.data, group);
+			const result = await this.#enqueueMutation(row, clientId, mutationId, mutation.output, group);
 			return { ok: true, version: result.version, proposed: result.proposed ?? [] };
 		} catch (error) {
 			if (!(error instanceof MutationRejected)) throw error;
@@ -1250,15 +1260,15 @@ export class WorkspaceDO extends DurableObject {
 
 	/** Keeps an event the gateway reports, after its change was made. False for an invalid one. */
 	audit(event: unknown): boolean {
-		const parsed = gatewayAuditEvent.safeParse(event);
+		const parsed = v.safeParse(gatewayAuditEvent, event);
 		if (!parsed.success) return false;
-		this.ctx.storage.transactionSync(() => recordAudit(this.#db, parsed.data, Date.now()));
+		this.ctx.storage.transactionSync(() => recordAudit(this.#db, parsed.output, Date.now()));
 		return true;
 	}
 
 	/** A page of the audit log, the newest first, for admins. Nothing is written. */
 	auditLog(member: MemberProfile, input: unknown): WebhookResult<AuditPage> {
-		const request = auditPageRequest.safeParse(input);
+		const request = v.safeParse(auditPageRequest, input);
 		if (!request.success) return { ok: false, reason: "invalid", message: "Invalid page" };
 		const row = activeMember(this.#db, memberProfile.parse(member).id);
 		if (!row || !isAdminRole(row.role)) {
@@ -1268,7 +1278,7 @@ export class WorkspaceDO extends DurableObject {
 				message: "Only workspace admins can read the audit log",
 			};
 		}
-		return { ok: true, value: readAuditPage(this.#db, request.data.before) };
+		return { ok: true, value: readAuditPage(this.#db, request.output.before) };
 	}
 
 	// RPC for a person's own notification settings. Agents have none: webhooks tell them.
@@ -1281,11 +1291,11 @@ export class WorkspaceDO extends DurableObject {
 		member: MemberProfile,
 		patch: unknown,
 	): WebhookResult<NotificationSettings> {
-		const parsed = notificationSettingsPatch.safeParse(patch);
+		const parsed = v.safeParse(notificationSettingsPatch, patch);
 		if (!parsed.success) {
 			return { ok: false, reason: "invalid", message: "Invalid notification settings" };
 		}
-		return this.#own(member, (id) => updateSettings(this.#db, id, parsed.data, Date.now()));
+		return this.#own(member, (id) => updateSettings(this.#db, id, parsed.output, Date.now()));
 	}
 
 	/**
@@ -1406,57 +1416,57 @@ export class WorkspaceDO extends DurableObject {
 
 	// The work-run gateway checks the workspace and actor before calling these methods.
 	registerWorkRun(actor: string, input: unknown) {
-		const parsed = registerWorkRunInput.safeParse(input);
+		const parsed = v.safeParse(registerWorkRunInput, input);
 		if (!parsed.success) return { status: 400, error: "Invalid registration" } as const;
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
 		return this.#write(() =>
-			registerWorkRun(this.#db, shortId.parse(actor), parsed.data, Date.now()),
+			registerWorkRun(this.#db, shortId.parse(actor), parsed.output, Date.now()),
 		).response;
 	}
 
 	findWorkRun(actor: string, input: unknown) {
-		const parsed = findWorkRunInput.safeParse(input);
+		const parsed = v.safeParse(findWorkRunInput, input);
 		if (!parsed.success) return { status: 400, error: "Invalid lookup" } as const;
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
-		return findWorkRun(this.#db, shortId.parse(actor), parsed.data.issue);
+		return findWorkRun(this.#db, shortId.parse(actor), parsed.output.issue);
 	}
 
 	/** An owner or admin's read of the issue's current approval, for the issue page. */
 	workRunApproval(actor: string, input: unknown) {
-		const parsed = findWorkRunInput.safeParse(input);
+		const parsed = v.safeParse(findWorkRunInput, input);
 		if (!parsed.success) return { status: 400, error: "Invalid lookup" } as const;
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
-		return workRunApproval(this.#db, shortId.parse(actor), parsed.data.issue);
+		return workRunApproval(this.#db, shortId.parse(actor), parsed.output.issue);
 	}
 
 	claimWorkRun(actor: string, input: unknown, hash: string) {
-		const parsed = claimWorkRunInput.safeParse(input);
-		if (!parsed.success || !workRunTokenHash.safeParse(hash).success) {
+		const parsed = v.safeParse(claimWorkRunInput, input);
+		if (!parsed.success || !v.safeParse(workRunTokenHash, hash).success) {
 			return { status: 400, error: "Invalid claim" } as const;
 		}
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
 		return this.#write(() =>
-			claimWorkRun(this.#db, shortId.parse(actor), parsed.data, hash, Date.now()),
+			claimWorkRun(this.#db, shortId.parse(actor), parsed.output, hash, Date.now()),
 		).response;
 	}
 
 	reportWorkRun(actor: string, input: unknown, hash: string) {
-		const parsed = reportWorkRunInput.safeParse(input);
-		if (!parsed.success || !workRunTokenHash.safeParse(hash).success) {
+		const parsed = v.safeParse(reportWorkRunInput, input);
+		if (!parsed.success || !v.safeParse(workRunTokenHash, hash).success) {
 			return { status: 400, error: "Invalid report" } as const;
 		}
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
 		return this.#write(() =>
-			reportWorkRun(this.#db, shortId.parse(actor), parsed.data, hash, Date.now()),
+			reportWorkRun(this.#db, shortId.parse(actor), parsed.output, hash, Date.now()),
 		).response;
 	}
 
 	reconcileWorkRun(actor: string, input: unknown) {
-		const parsed = reconcileWorkRunInput.safeParse(input);
+		const parsed = v.safeParse(reconcileWorkRunInput, input);
 		if (!parsed.success) return { status: 400, error: "Invalid reconciliation" } as const;
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
 		return this.#write(() =>
-			reconcileWorkRun(this.#db, shortId.parse(actor), parsed.data, Date.now()),
+			reconcileWorkRun(this.#db, shortId.parse(actor), parsed.output, Date.now()),
 		).response;
 	}
 
@@ -1742,14 +1752,14 @@ export class WorkspaceDO extends DurableObject {
 			ws.close(1012, "Workspace moving");
 			return;
 		}
-		const message = typeof raw === "string" ? clientMessage.safeParse(parseJson(raw)) : null;
+		const message = typeof raw === "string" ? v.safeParse(clientMessage, parseJson(raw)) : null;
 		if (!message?.success) {
 			ws.close(CloseCode.InvalidMessage, "Invalid message");
 			return;
 		}
 		try {
-			if (message.data.type === "hello") this.#hello(ws, message.data);
-			else this.#mutate(ws, message.data.id, message.data.mutation);
+			if (message.output.type === "hello") this.#hello(ws, message.output);
+			else this.#mutate(ws, message.output.id, message.output.mutation);
 		} catch (error) {
 			// The client reconnects and resends pending mutations; mutation ids keep that safe.
 			console.error("sync: unexpected error", error);
@@ -1970,14 +1980,14 @@ export class WorkspaceDO extends DurableObject {
 			ws.close(CloseCode.Forbidden, "Not a workspace member");
 			return;
 		}
-		const mutation = mutationSchema.safeParse(body);
+		const mutation = v.safeParse(mutationSchema, body);
 		if (!mutation.success) {
-			send(ws, { type: "reject", id, reason: "invalid", message: z.prettifyError(mutation.error) });
+			send(ws, { type: "reject", id, reason: "invalid", message: formatIssues(mutation.issues) });
 			return;
 		}
 
 		const clientId = state.clientId;
-		void this.#enqueueMutation(member, clientId, id, mutation.data).then(
+		void this.#enqueueMutation(member, clientId, id, mutation.output).then(
 			(result) => {
 				send(ws, { type: "ack", id, version: result.version });
 			},

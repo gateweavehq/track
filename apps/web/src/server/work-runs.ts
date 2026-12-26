@@ -1,15 +1,17 @@
 import { env } from "cloudflare:workers";
 import { createHash, createHmac } from "node:crypto";
+import { claimWorkRunInput, findWorkRunInput, isAdminRole } from "@gateweave/track-protocol";
 import {
-	claimWorkRunInput,
-	findWorkRunInput,
-	isAdminRole,
-	reconcileWorkRunInput,
-	registerWorkRunInput,
-	reportWorkRunInput,
+	findWorkRunEntries,
+	maxChars,
+	minChars,
+	plain,
+	reconcileWorkRunEntries,
+	registerWorkRunEntries,
+	reportWorkRunEntries,
 	workRunToken,
-} from "@gateweave/track-protocol";
-import { z } from "zod";
+} from "@gateweave/track-protocol/valibot";
+import * as v from "valibot";
 import { db, getAuth } from "./auth";
 import { findAgentByKey } from "./auth/agents";
 import { readText } from "./body";
@@ -17,11 +19,12 @@ import { demoEnabled } from "./demo/mode";
 import { findMembership, findMembershipById, workspaceStub } from "./workspaces";
 
 const route = /^\/api\/work-runs\/(register|approval|find|claim|report|reconcile)$/;
-const scope = { workspace: z.string().min(1).max(100) };
-const registration = registerWorkRunInput.extend(scope);
-const reconciliation = reconcileWorkRunInput.extend(scope);
-const approval = findWorkRunInput.extend(scope);
-const report = reportWorkRunInput.extend({ token: workRunToken });
+// Each as the protocol's input with one field more, and as strict about the others.
+const scope = { workspace: v.pipe(v.string(), minChars(1), maxChars(100)) };
+const registration = plain(v.strictObject({ ...registerWorkRunEntries, ...scope }));
+const reconciliation = plain(v.strictObject({ ...reconcileWorkRunEntries, ...scope }));
+const approval = plain(v.strictObject({ ...findWorkRunEntries, ...scope }));
+const report = plain(v.strictObject({ ...reportWorkRunEntries, token: workRunToken }));
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 
 export function isWorkRunRequest(url: URL): boolean {
@@ -60,11 +63,12 @@ export async function handleWorkRunRequest(request: Request): Promise<Response> 
 		if (request.headers.get("origin") !== url.origin) return error(403, "Cross-origin request");
 		const session = await getAuth().api.getSession({ headers: request.headers });
 		if (!session) return error(401, "Not signed in");
-		const parsed = { register: registration, approval, reconcile: reconciliation }[
-			action
-		].safeParse(body);
+		const parsed = v.safeParse(
+			{ register: registration, approval, reconcile: reconciliation }[action],
+			body,
+		);
 		if (!parsed.success) return error(400, "Invalid request");
-		const { workspace, ...input } = parsed.data;
+		const { workspace, ...input } = parsed.output;
 		const member = await findMembership(db, workspace, session.user.id);
 		if (!member) return error(404, "Not found");
 		if (!isAdminRole(member.profile.role))
@@ -87,14 +91,14 @@ export async function handleWorkRunRequest(request: Request): Promise<Response> 
 	if (member?.profile.role !== "agent") return error(404, "Not found");
 	const stub = workspaceStub(member);
 	if (action === "find") {
-		const input = findWorkRunInput.safeParse(body);
+		const input = v.safeParse(findWorkRunInput, body);
 		if (!input.success) return error(400, "Invalid lookup");
-		return answer(await stub.findWorkRun(agent.userId, input.data));
+		return answer(await stub.findWorkRun(agent.userId, input.output));
 	}
 	if (action === "claim") {
-		const input = claimWorkRunInput.safeParse(body);
+		const input = v.safeParse(claimWorkRunInput, body);
 		if (!input.success) return error(400, "Invalid claim");
-		const { requestId, claimId, previousAttemptId } = input.data;
+		const { requestId, claimId, previousAttemptId } = input.output;
 		// A retried claim can recover the same token without storing the token in Track.
 		const mac = createHmac("sha256", env.BETTER_AUTH_SECRET)
 			.update(
@@ -109,13 +113,13 @@ export async function handleWorkRunRequest(request: Request): Promise<Response> 
 			)
 			.digest("base64url");
 		const token = `gwh_${mac}`;
-		const claimed = await stub.claimWorkRun(agent.userId, input.data, hash(token));
+		const claimed = await stub.claimWorkRun(agent.userId, input.output, hash(token));
 		return "value" in claimed
 			? answer({ ...claimed, value: { ...claimed.value, token } })
 			: answer(claimed);
 	}
-	const parsed = report.safeParse(body);
+	const parsed = v.safeParse(report, body);
 	if (!parsed.success) return error(400, "Invalid report");
-	const { token, ...input } = parsed.data;
+	const { token, ...input } = parsed.output;
 	return answer(await stub.reportWorkRun(agent.userId, input, hash(token)));
 }

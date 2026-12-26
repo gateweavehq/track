@@ -1,9 +1,10 @@
-import { z } from "zod";
+import type * as v from "valibot";
 import type { Comment, Issue, IssueRelation, Project, ProjectUpdate, Proposal } from "./domain";
 import type { CommentRouting } from "./mutations";
 import type { Signal, Source } from "./sources";
 import type { StatusCategory } from "./statuses";
-import { WEBHOOK_EVENTS, type WebhookEventType } from "./webhook-events";
+import type { webhookInput, webhookPatch } from "./valibot/webhooks";
+import type { WebhookEventType } from "./webhook-events";
 
 // Webhooks tell other services, such as an agent's trigger, about changes as they happen. Each
 // delivery is a POST signed per the Standard Webhooks spec (https://www.standardwebhooks.com):
@@ -52,27 +53,10 @@ export interface WebhookDelivery {
 	updatedAt: number;
 }
 
-const webhookUrl = z
-	.url({ protocol: /^https?$/, error: "Enter an http or https URL" })
-	.max(2048, "The URL is too long");
-
-const webhookEvents = z
-	.array(z.enum(WEBHOOK_EVENTS))
-	.min(1, "Choose at least one event")
-	.transform((events) => WEBHOOK_EVENTS.filter((event) => events.includes(event)));
-
-const optionalId = z.string().min(1).max(64).nullable();
-
-export const webhookInput = z.object({
-	url: webhookUrl,
-	events: webhookEvents,
-	teamId: optionalId,
-	agentId: optionalId,
-});
-export type WebhookInput = z.input<typeof webhookInput>;
-
-export const webhookPatch = webhookInput.partial().extend({ active: z.boolean().optional() });
-export type WebhookPatch = z.input<typeof webhookPatch>;
+/** What making or changing a webhook takes: Valibot's schemas, in `./valibot/webhooks`. */
+export { webhookInput, webhookPatch } from "./valibot/webhooks";
+export type WebhookInput = v.InferInput<typeof webhookInput>;
+export type WebhookPatch = v.InferInput<typeof webhookPatch>;
 
 // Payloads. Every body is `{ type, timestamp, data }`, as Standard Webhooks recommends.
 

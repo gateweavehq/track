@@ -1,7 +1,9 @@
 import { type NotificationSettings, notificationSettingsPatch } from "@gateweave/track-protocol";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
+import * as v from "valibot";
 import { z } from "zod";
+import { valibot, slug as valibotSlug } from "#/lib/validate";
 import type { WebhookOutcome } from "./webhooks";
 
 export interface WorkspaceNotifications {
@@ -53,7 +55,7 @@ export const getNotificationSettings = createServerFn({ method: "GET" })
 	});
 
 export const updateNotificationSettings = createServerFn({ method: "POST" })
-	.validator(z.object({ workspace: slug, patch: notificationSettingsPatch }))
+	.validator(valibot(v.object({ workspace: valibotSlug, patch: notificationSettingsPatch })))
 	.handler(async ({ data }): Promise<WebhookOutcome<NotificationSettings>> => {
 		const found = await access(data.workspace);
 		if (!found) {

@@ -33,6 +33,7 @@ import type {
 } from "@gateweave/track-sync-server";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createMcpHandler } from "@modelcontextprotocol/server";
+import * as v from "valibot";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { search } from "#/lib/search";
 import { createTrackServer, type TrackAccess, type WorkspaceAccess } from "./tools";
@@ -225,7 +226,7 @@ class FakeWorkspace implements WorkspaceAccess {
 		};
 	}
 	async mutate(input: MutationInput): Promise<MutateResult> {
-		const mutation = mutationSchema.parse(input);
+		const mutation = v.parse(mutationSchema, input);
 		this.mutations.push(mutation);
 		if (this.nextResult) return this.nextResult;
 		// The rules the server applies to teams, so refusals come back as it would send them.

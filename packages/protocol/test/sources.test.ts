@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { expect, it } from "vitest";
 import {
 	ENTITY_NAMES,
@@ -15,7 +16,7 @@ it("R7: source events require the finite state and severity lists and a millisec
 		severity: "high",
 		sentAt: "2026-10-30T10:00:00Z",
 	};
-	expect(sourceEventSchema.parse(valid)).toEqual({ ...valid, kind: "alert" });
+	expect(v.parse(sourceEventSchema, valid)).toEqual({ ...valid, kind: "alert" });
 	for (const change of [
 		{ key: "" },
 		{ title: "" },
@@ -29,7 +30,7 @@ it("R7: source events require the finite state and severity lists and a millisec
 		{ kind: "run" },
 		{ url: "javascript:alert(1)" },
 	]) {
-		expect(sourceEventSchema.safeParse({ ...valid, ...change }).success).toBe(false);
+		expect(v.safeParse(sourceEventSchema, { ...valid, ...change }).success).toBe(false);
 	}
 });
 
@@ -40,9 +41,9 @@ it("R11: a source accepts only whole HTTP link origins and normalizes their host
 		teamId: "eng",
 		linkOrigins: ["https://Reports.Example:443/"],
 	};
-	expect(sourceSettingsSchema.parse(form).linkOrigins).toEqual(["https://reports.example"]);
+	expect(v.parse(sourceSettingsSchema, form).linkOrigins).toEqual(["https://reports.example"]);
 	expect(
-		sourceSettingsSchema.safeParse({
+		v.safeParse(sourceSettingsSchema, {
 			...form,
 			linkOrigins: Array(1000).fill("https://reports.example"),
 		}).success,
@@ -54,7 +55,9 @@ it("R11: a source accepts only whole HTTP link origins and normalizes their host
 		"file:///reports",
 		"https://reports.example/#fragment",
 	]) {
-		expect(sourceSettingsSchema.safeParse({ ...form, linkOrigins: [origin] }).success).toBe(false);
+		expect(v.safeParse(sourceSettingsSchema, { ...form, linkOrigins: [origin] }).success).toBe(
+			false,
+		);
 	}
 });
 
@@ -81,7 +84,7 @@ it("run events carry the run's lifecycle and details, and refuse what only alert
 		agent: "Codex",
 		waitReason: "waiting-for-slot",
 	};
-	const parsed = sourceEventSchema.parse(run);
+	const parsed = v.parse(sourceEventSchema, run);
 	expect(parsed.kind).toBe("run");
 	expect(parsed.severity).toBeUndefined();
 	for (const change of [
@@ -92,7 +95,7 @@ it("run events carry the run's lifecycle and details, and refuse what only alert
 		{ executor: "laptop" },
 		{ waitReason: "bored" },
 	]) {
-		expect(sourceEventSchema.safeParse({ ...run, ...change }).success).toBe(false);
+		expect(v.safeParse(sourceEventSchema, { ...run, ...change }).success).toBe(false);
 	}
 	// An alert keeps its own contract: severity required, run fields refused.
 	const alert = {
@@ -102,9 +105,9 @@ it("run events carry the run's lifecycle and details, and refuse what only alert
 		title: "Queue is full",
 		sentAt: "2026-10-30T10:00:00Z",
 	};
-	expect(sourceEventSchema.safeParse({ ...alert, progress: "3 of 5" }).success).toBe(false);
+	expect(v.safeParse(sourceEventSchema, { ...alert, progress: "3 of 5" }).success).toBe(false);
 	expect(
-		sourceEventSchema.safeParse({
+		v.safeParse(sourceEventSchema, {
 			key: alert.key,
 			state: alert.state,
 			title: alert.title,
@@ -125,13 +128,13 @@ it("run timestamps must survive export, and a restored signal's state must fit i
 		{ startedAt: "1969-12-31T23:59:59.999Z" },
 		{ endedAt: "1969-12-31T23:59:59.999Z" },
 	]) {
-		expect(sourceEventSchema.safeParse({ ...run, ...change }).success).toBe(false);
+		expect(v.safeParse(sourceEventSchema, { ...run, ...change }).success).toBe(false);
 	}
 	for (const change of [
 		{ startedAt: "2026-10-30T09:00:00Z" },
 		{ startedAt: "2026-10-30T09:00:00+02:00" },
 	]) {
-		expect(sourceEventSchema.safeParse({ ...run, ...change }).success).toBe(true);
+		expect(v.safeParse(sourceEventSchema, { ...run, ...change }).success).toBe(true);
 	}
 	const row = {
 		sourceId: "source",
@@ -147,7 +150,7 @@ it("run timestamps must survive export, and a restored signal's state must fit i
 	};
 	// A row with no kind is an alert: a run state on one is refused, and the reverse too.
 	expect(
-		restoredSignalSchema.safeParse({
+		v.safeParse(restoredSignalSchema, {
 			...row,
 			kind: "alert",
 			state: "running",
@@ -155,32 +158,32 @@ it("run timestamps must survive export, and a restored signal's state must fit i
 		}).success,
 	).toBe(false);
 	expect(
-		restoredSignalSchema.safeParse({
+		v.safeParse(restoredSignalSchema, {
 			...row,
 			kind: "run",
 			state: "open",
 			title: "x",
 		}).success,
 	).toBe(false);
-	expect(exportedSignalSchema.safeParse({ ...row, kind: "run", state: "passed" }).success).toBe(
+	expect(v.safeParse(exportedSignalSchema, { ...row, kind: "run", state: "passed" }).success).toBe(
 		true,
 	);
-	expect(exportedSignalSchema.safeParse({ ...row, kind: "alert", state: "open" }).success).toBe(
+	expect(v.safeParse(exportedSignalSchema, { ...row, kind: "alert", state: "open" }).success).toBe(
 		true,
 	);
 	// WEB-86: an attempt's number travels with the file; older files carry none.
 	const attempt = { ...row, kind: "run", state: "passed" };
-	expect(exportedSignalSchema.parse({ ...attempt, attemptNo: 2 }).attemptNo).toBe(2);
+	expect(v.parse(exportedSignalSchema, { ...attempt, attemptNo: 2 }).attemptNo).toBe(2);
 	// Any number a claim can store exports, however many attempts came before.
-	expect(exportedSignalSchema.parse({ ...attempt, attemptNo: 1_000_001 }).attemptNo).toBe(
+	expect(v.parse(exportedSignalSchema, { ...attempt, attemptNo: 1_000_001 }).attemptNo).toBe(
 		1_000_001,
 	);
-	expect(exportedSignalSchema.parse(attempt).attemptNo).toBeUndefined();
+	expect(v.parse(exportedSignalSchema, attempt).attemptNo).toBeUndefined();
 	for (const attemptNo of [0, 1.5, -1, "2"]) {
-		expect(exportedSignalSchema.safeParse({ ...attempt, attemptNo }).success).toBe(false);
+		expect(v.safeParse(exportedSignalSchema, { ...attempt, attemptNo }).success).toBe(false);
 	}
 	expect(
-		restoredSignalSchema.safeParse({
+		v.safeParse(restoredSignalSchema, {
 			...row,
 			kind: "run",
 			state: "passed",
@@ -188,18 +191,18 @@ it("run timestamps must survive export, and a restored signal's state must fit i
 		}).success,
 	).toBe(true);
 	expect(
-		restoredSignalSchema.safeParse({ ...row, kind: "alert", state: "open", title: "x" }).success,
+		v.safeParse(restoredSignalSchema, { ...row, kind: "alert", state: "open", title: "x" }).success,
 	).toBe(true);
 	// WEB-84: an attempt's repository travels in the server's one spelling; an alert has none.
-	expect(exportedSignalSchema.parse({ ...attempt, repository: " Acme/Site " }).repository).toBe(
+	expect(v.parse(exportedSignalSchema, { ...attempt, repository: " Acme/Site " }).repository).toBe(
 		"acme/site",
 	);
-	expect(exportedSignalSchema.parse(attempt).repository).toBeUndefined();
+	expect(v.parse(exportedSignalSchema, attempt).repository).toBeUndefined();
 	for (const repository of ["acme", "acme/..", "acme/site/extra", "https://github.com/acme/site"]) {
-		expect(exportedSignalSchema.safeParse({ ...attempt, repository }).success).toBe(false);
+		expect(v.safeParse(exportedSignalSchema, { ...attempt, repository }).success).toBe(false);
 	}
 	expect(
-		restoredSignalSchema.safeParse({
+		v.safeParse(restoredSignalSchema, {
 			...attempt,
 			attemptNo: 1,
 			repository: "acme/site",
@@ -208,10 +211,10 @@ it("run timestamps must survive export, and a restored signal's state must fit i
 	).toBe(true);
 	// Only a scoped attempt has a repository, so a run with one and no number is not restored.
 	expect(
-		restoredSignalSchema.safeParse({ ...attempt, repository: "acme/site", title: "x" }).success,
+		v.safeParse(restoredSignalSchema, { ...attempt, repository: "acme/site", title: "x" }).success,
 	).toBe(false);
 	expect(
-		restoredSignalSchema.safeParse({
+		v.safeParse(restoredSignalSchema, {
 			...row,
 			kind: "alert",
 			state: "open",

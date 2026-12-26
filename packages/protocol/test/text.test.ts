@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import { cleanText, cutText, MALFORMED_TEXT, type MutationInput, mutationSchema } from "../src";
 
@@ -50,8 +51,8 @@ describe("user text", () => {
 	it("accepts emoji, CJK and other well-formed text in every free-text field", () => {
 		for (const text of valid) {
 			for (const mutation of withText(text)) {
-				const result = mutationSchema.safeParse(mutation);
-				expect(result.error, mutation.name).toBeUndefined();
+				const result = v.safeParse(mutationSchema, mutation);
+				expect(result.issues, mutation.name).toBeUndefined();
 			}
 		}
 	});
@@ -59,9 +60,9 @@ describe("user text", () => {
 	it("refuses NUL characters and lone surrogates in every free-text field, saying why", () => {
 		for (const text of [NUL, "\0", LONE, "\ud800", "\udc00 at the start", "at the end \ud83d"]) {
 			for (const mutation of withText(text)) {
-				const result = mutationSchema.safeParse(mutation);
+				const result = v.safeParse(mutationSchema, mutation);
 				expect(result.success, `${mutation.name} ${JSON.stringify(text)}`).toBe(false);
-				expect(result.error?.issues.map((issue) => issue.message)).toContain(MALFORMED_TEXT);
+				expect(result.issues?.map((issue) => issue.message)).toContain(MALFORMED_TEXT);
 			}
 		}
 	});
