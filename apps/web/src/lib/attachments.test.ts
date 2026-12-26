@@ -29,7 +29,18 @@ describe("attachmentName", () => {
 	});
 
 	it("is stable, so the gateway can check a name by cleaning it again", () => {
-		for (const name of ["../x", "a  b", ".hidden", "naïve.txt", "x".repeat(300)]) {
+		for (const name of [
+			"../x",
+			"a  b",
+			".hidden",
+			"naïve.txt",
+			"x".repeat(300),
+			// Taking the dots away bares a space, and a cut can end in one.
+			". \ud800",
+			". . .x",
+			`\ud800${"a".repeat(98)} ${"b".repeat(5)}`,
+			`${"a".repeat(99)} ${"b".repeat(20)}`,
+		]) {
 			const once = attachmentName(name);
 			expect(attachmentName(once)).toBe(once);
 		}
