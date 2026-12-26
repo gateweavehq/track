@@ -14,7 +14,7 @@ import {
 	webhookInput,
 	webhookPatch,
 } from "@gateweave/track-protocol";
-import { maxChars, minChars } from "@gateweave/track-protocol/valibot";
+import { formatIssues, maxChars, minChars } from "@gateweave/track-protocol/valibot";
 import { and, asc, count, desc, eq, inArray, isNotNull, lt, lte, min, ne, sql } from "drizzle-orm";
 import * as v from "valibot";
 import { z } from "zod";
@@ -621,10 +621,10 @@ function findWebhook(db: Db, id: string): schema.WebhookRow {
 	return webhook;
 }
 
-function parse<T extends z.ZodType>(schemaOf: T, value: unknown): z.output<T> {
-	const result = schemaOf.safeParse(value);
-	if (!result.success) throw new MutationRejected("invalid", z.prettifyError(result.error));
-	return result.data;
+function parse<T extends v.GenericSchema>(schemaOf: T, value: unknown): v.InferOutput<T> {
+	const result = v.safeParse(schemaOf, value);
+	if (!result.success) throw new MutationRejected("invalid", formatIssues(result.issues));
+	return result.output;
 }
 
 /** Why a delivery that was waiting no longer goes, as settings show it. */

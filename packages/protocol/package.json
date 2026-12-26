@@ -13,12 +13,12 @@
 		"test": "vitest run"
 	},
 	"dependencies": {
-		"valibot": "catalog:",
-		"zod": "catalog:"
+		"valibot": "catalog:"
 	},
 	"devDependencies": {
 		"typescript": "catalog:",
-		"vitest": "catalog:"
+		"vitest": "catalog:",
+		"zod": "catalog:"
 	},
 	"sideEffects": false
 }

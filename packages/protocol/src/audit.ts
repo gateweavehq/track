@@ -1,5 +1,7 @@
-import { z } from "zod";
+import * as v from "valibot";
 import { AGENT_CHANGE_KINDS } from "./domain";
+import { plain, plainRecord } from "./valibot/issues";
+import { maxChars, minChars } from "./valibot/length";
 
 /**
  * A workspace's audit log: who changed who belongs to it and how it is set up, and when. What
@@ -142,30 +144,48 @@ export interface AuditPage {
 
 export const AUDIT_PAGE_SIZE = 50;
 
-export const auditPageRequest = z.object({ before: z.number().int().positive().optional() });
-export type AuditPageRequest = z.input<typeof auditPageRequest>;
+/** Zod's `int` refused a number beyond the safe integers; Valibot's `integer` does not. */
+const int = v.pipe(
+	v.number(),
+	v.integer(),
+	v.check((input: number) => Number.isSafeInteger(input)),
+);
 
-const auditValue = z.union([
-	z.string().max(320),
-	z.number(),
-	z.boolean(),
-	z.null(),
-	z.array(z.string().max(64)).max(AGENT_CHANGE_KINDS.length),
+/** What a page of the audit log takes. */
+export const auditPageRequest = plain(v.object({ before: v.optional(v.pipe(int, v.minValue(1))) }));
+export type AuditPageRequest = v.InferInput<typeof auditPageRequest>;
+
+// A number in detail is finite: Valibot's `number` takes Infinity, which Zod's refused.
+const auditValue = v.union([
+	v.pipe(v.string(), maxChars(320)),
+	v.pipe(v.number(), v.finite()),
+	v.boolean(),
+	v.null(),
+	v.pipe(v.array(v.pipe(v.string(), maxChars(64))), v.maxLength(AGENT_CHANGE_KINDS.length)),
 ]);
 
+const optionalId = v.nullable(v.pipe(v.string(), minChars(1), maxChars(64)));
+
 /** An event the gateway reports, checked by the workspace before it is kept. */
-export const gatewayAuditEvent = z.object({
-	actorId: z.string().min(1).max(64).nullable(),
-	action: z.enum(GATEWAY_AUDIT_ACTIONS),
-	target: z.object({
-		type: z.enum(AUDIT_TARGET_TYPES),
-		id: z.string().min(1).max(64).nullable(),
-		// An email address can be 254 characters.
-		label: z.string().max(320).nullable(),
+export const gatewayAuditEvent = plain(
+	v.object({
+		actorId: optionalId,
+		action: v.picklist(GATEWAY_AUDIT_ACTIONS),
+		target: plain(
+			v.object({
+				type: v.picklist(AUDIT_TARGET_TYPES),
+				id: optionalId,
+				// An email address can be 254 characters.
+				label: v.nullable(v.pipe(v.string(), maxChars(320))),
+			}),
+		),
+		detail: v.optional(
+			v.pipe(
+				plainRecord(v.pipe(v.string(), maxChars(32)), auditValue),
+				v.check((detail) => Object.keys(detail).length <= 8, "Too much detail"),
+			),
+			{},
+		),
 	}),
-	detail: z
-		.record(z.string().max(32), auditValue)
-		.refine((detail) => Object.keys(detail).length <= 8, "Too much detail")
-		.default({}),
-});
-export type GatewayAuditEvent = z.input<typeof gatewayAuditEvent>;
+);
+export type GatewayAuditEvent = v.InferInput<typeof gatewayAuditEvent>;

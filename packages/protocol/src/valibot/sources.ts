@@ -1,6 +1,22 @@
 import * as v from "valibot";
-import { SOURCE_PRODUCTS, SOURCE_THRESHOLDS } from "../source-limits";
+import {
+	EVENT_BODY_MAX,
+	fitsRestoreOrigins,
+	RESTORE_SIGNAL_BYTES,
+	RESTORE_SIGNALS,
+	RUN_EXECUTORS,
+	RUN_STATES,
+	RUN_WAIT_REASONS,
+	restoreSignalBytes,
+	SIGNAL_KINDS,
+	SIGNAL_SEVERITIES,
+	SIGNAL_STATES,
+	SIGNAL_STORED_STATES,
+	SOURCE_PRODUCTS,
+	SOURCE_THRESHOLDS,
+} from "../source-limits";
 import { isWellFormedText, MALFORMED_TEXT } from "../text";
+import { isoDateTimeOffset } from "./datetime";
 import { plain } from "./issues";
 import { maxChars, minChars } from "./length";
 
@@ -68,6 +84,11 @@ export const sourceSettingsEntries = {
 
 /** What a source's settings edit carries, as `sourceUpdateSchema` in `../sources`. */
 export const sourceUpdate = plain(v.partial(v.strictObject(sourceSettingsEntries)));
+
+/** What a feedback grant takes, as `feedbackGrantSettingsSchema` in `../sources`. */
+export const feedbackGrantSettings = plain(
+	v.strictObject({ teamId: untrimmedText(64, 1), title: trimmedText(160, 1) }),
+);
 
 /** Everything opening a source takes, as `sourceSettingsSchema` in `../sources`. */
 export const sourceSettings = plain(
@@ -176,7 +197,7 @@ const RESTORED_STATE_MESSAGES = {
 /** A signal as a restore takes it, as `restoredSignalSchema` in `../sources`. */
 export const restoredSignal = v.pipe(
 	exportedSignal,
-	v.rawCheck((context) => {
+	v.rawCheck<v.InferOutput<typeof exportedSignal>>((context) => {
 		const row = context.dataset.value;
 		if (!row || typeof row !== "object" || Array.isArray(row)) return;
 		const input = row as {
@@ -225,5 +246,168 @@ export const restoredSignal = v.pipe(
 			context.addIssue({ message: "An alert has no repository" });
 		else if (input.repository != null && input.attemptNo == null)
 			context.addIssue({ message: "A run with a repository has an attempt number" });
+	}),
+);
+
+/**
+ * Whether a cross-field check should run, as Zod decides for `superRefine`: Zod skips it after a
+ * wrong type, a wrong choice or a missing key, but runs it after a field's own check failed. Valibot marks the dataset untyped in that case too, once a trim or other transform
+ * after the failed check is skipped, so the kind of the issues decides here, not `typed`.
+ */
+function refinable(dataset: {
+	value: unknown;
+	issues?: readonly { kind: string; type: string; expected: string | null }[];
+}) {
+	const { value } = dataset;
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	// An unknown key does not stop Zod's refinement either.
+	const unknownKey = (issue: { type: string; expected: string | null }) =>
+		issue.type === "strict_object" && issue.expected === "never";
+	return !(dataset.issues ?? []).some((issue) => issue.kind === "schema" && !unknownKey(issue));
+}
+
+/** The issue a check found, at `key`, in the shape Valibot's own issues take. */
+function at(input: Record<string, unknown>, key: string): [v.ObjectPathItem] {
+	return [{ type: "object", origin: "value", input, key, value: input[key] }];
+}
+
+// As `eventTime` in `../sources`: no fraction finer than milliseconds.
+const eventTime = v.pipe(
+	isoDateTimeOffset,
+	v.check((date) => !/\.\d{4}/.test(date)),
+);
+// A stored time is a nonnegative epoch millisecond.
+const storedEventTime = v.pipe(
+	eventTime,
+	v.check((date) => Date.parse(date) >= 0),
+);
+
+/** As `plainSourceTitle` in `../sources`: one line, no control characters, trimmed. */
+function plainSourceTitle(title: string) {
+	return title
+		.replace(/[\r\n\u2028\u2029]+/gu, " ")
+		.replace(/[\p{Cc}\u200b]/gu, "")
+		.trim();
+}
+
+const RUN_ONLY_FIELDS = [
+	"issue",
+	"progress",
+	"startedAt",
+	"endedAt",
+	"executor",
+	"agent",
+	"waitReason",
+	"waitDetail",
+] as const;
+
+const sourceEventObject = plain(
+	v.strictObject({
+		key: untrimmedText(Number.POSITIVE_INFINITY, 1),
+		kind: v.optional(v.picklist(SIGNAL_KINDS), "alert"),
+		state: v.picklist(SIGNAL_STORED_STATES),
+		sentAt: eventTime,
+		severity: v.optional(v.picklist(SIGNAL_SEVERITIES)),
+		title: v.pipe(
+			v.string(),
+			v.transform(plainSourceTitle),
+			v.check(isWellFormedText, MALFORMED_TEXT),
+			minChars(1),
+			maxChars(512),
+		),
+		type: v.optional(untrimmedText(Number.POSITIVE_INFINITY, 1)),
+		subject: v.optional(untrimmedText(Number.POSITIVE_INFINITY, 1)),
+		body: v.optional(untrimmedText(EVENT_BODY_MAX)),
+		url: v.optional(link),
+		issue: v.optional(untrimmedText(64, 1)),
+		progress: v.optional(untrimmedText(200)),
+		startedAt: v.optional(storedEventTime),
+		endedAt: v.optional(storedEventTime),
+		executor: v.optional(v.picklist(RUN_EXECUTORS)),
+		agent: v.optional(untrimmedText(64)),
+		waitReason: v.optional(v.picklist(RUN_WAIT_REASONS)),
+		waitDetail: v.optional(untrimmedText(200)),
+	}),
+);
+
+/** What a source sends, as `sourceEventSchema` in `../sources`, its messages word for word. */
+export const sourceEvent = v.pipe(
+	sourceEventObject,
+	v.rawCheck<v.InferOutput<typeof sourceEventObject>>(({ dataset, addIssue }) => {
+		if (!refinable(dataset)) return;
+		const event = dataset.value as Record<string, unknown> & { kind: string; state: string };
+		if (event.kind === "alert") {
+			if (event.severity === undefined)
+				addIssue({ message: "An alert needs a severity", path: at(event, "severity") });
+			for (const field of RUN_ONLY_FIELDS)
+				if (event[field] !== undefined)
+					addIssue({ message: `An alert has no ${field}`, path: at(event, field) });
+			if (!(SIGNAL_STATES as readonly string[]).includes(event.state))
+				addIssue({
+					message: "An alert's state is open, cleared or dismissed",
+					path: at(event, "state"),
+				});
+			return;
+		}
+		if (event.severity !== undefined)
+			addIssue({ message: "A run has no severity", path: at(event, "severity") });
+		if (event.body !== undefined)
+			addIssue({ message: "A run has no body", path: at(event, "body") });
+		if (!(RUN_STATES as readonly string[]).includes(event.state))
+			addIssue({
+				message: "A run's state is queued, running, passed, failed or cancelled",
+				path: at(event, "state"),
+			});
+	}),
+);
+
+const boundedContext = trimmedText(80, 1);
+
+const feedbackEventObject = plain(
+	v.strictObject({
+		kind: v.literal("feedback"),
+		generation: untrimmedText(64, 1),
+		deliveryId: untrimmedText(128, 1),
+		sentAt: eventTime,
+		choice: v.optional(trimmedText(200, 1)),
+		rating: v.optional(intSafe(1, 5)),
+		note: v.optional(untrimmedText(2_000)),
+		product: v.optional(boundedContext),
+		version: v.optional(boundedContext),
+		route: v.optional(
+			v.pipe(trimmedText(80, 1), v.regex(/^(?:[A-Za-z0-9._-]+|\/[A-Za-z0-9/_~.-]*)$/)),
+		),
+		plan: v.optional(boundedContext),
+	}),
+);
+
+/** A feedback answer, as `feedbackEventSchema` in `../sources`. */
+export const feedbackEvent = v.pipe(
+	feedbackEventObject,
+	v.rawCheck<v.InferOutput<typeof feedbackEventObject>>(({ dataset, addIssue }) => {
+		if (!refinable(dataset)) return;
+		const event = dataset.value as Record<string, unknown>;
+		if (event.choice === undefined && event.rating === undefined)
+			addIssue({ message: "Feedback needs a choice or rating", path: at(event, "choice") });
+	}),
+);
+
+/** A source's export as a restore takes it, as `sourceRestoreSchema` in `../sources`. */
+export const sourceRestore = plain(
+	v.object({
+		exportedAt: isoDateTimeOffset,
+		source: v.pipe(
+			exportedSource,
+			v.check((source) => fitsRestoreOrigins(source.linkOrigins), "Link origins exceed 16 KiB"),
+		),
+		signals: v.pipe(
+			v.array(restoredSignal),
+			v.maxLength(RESTORE_SIGNALS),
+			v.check(
+				(rows) =>
+					rows.reduce((bytes, row) => bytes + restoreSignalBytes(row), 2) <= RESTORE_SIGNAL_BYTES,
+				"Signals exceed the restore byte limit",
+			),
+		),
 	}),
 );

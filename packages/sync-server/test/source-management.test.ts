@@ -10,6 +10,7 @@ import {
 	type SourceSettings,
 	STORED_EVENT_URL_MAX_BYTES,
 } from "@gateweave/track-protocol";
+import * as v from "valibot";
 import { expect, it } from "vitest";
 import type { MemberProfile, WebhookResult } from "../src";
 import { freshWorkspace } from "./client";
@@ -372,7 +373,7 @@ it("orders an unchanged heartbeat and delayed clear by the new sender's clock, a
 		answer: { state: "open" },
 	});
 	const after = (await ws.snapshot(owner)).signals.find((s) => s.key === "dismissed");
-	expect(exportedSignalSchema.parse(after)).toMatchObject({ reopens: 1_000_000, state: "open" });
+	expect(v.parse(exportedSignalSchema, after)).toMatchObject({ reopens: 1_000_000, state: "open" });
 });
 
 it("later restores bind only the signals fitting the workspace snapshot byte budget", async () => {

@@ -1,12 +1,2 @@
-import * as v from "valibot";
-import { NOTIFICATION_KINDS, NOTIFICATION_LEVELS } from "../notifications";
-import { plainRecord } from "./issues";
-
-/**
- * A change to a person's settings, as `notificationSettingsPatch` in `../notifications`. A record
- * with a picklist key already allows kinds to be left out, as Zod's `partialRecord` does.
- */
-export const notificationSettingsPatch = plainRecord(
-	v.picklist(NOTIFICATION_KINDS),
-	v.picklist(NOTIFICATION_LEVELS),
-);
+/** The patch schema lives beside the notification kinds, in `../notifications`; this keeps the `./valibot` path. */
+export { notificationSettingsPatch } from "../notifications";

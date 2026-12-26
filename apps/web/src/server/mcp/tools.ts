@@ -3,13 +3,10 @@ import {
 	type Activity,
 	type Comment,
 	type CommentRouting,
-	calendarDate,
 	commentRouting,
-	commentRoutingFields,
 	cycleState,
 	dayIn,
 	effectiveCommentRouting,
-	estimate,
 	type Issue,
 	type IssuePriority,
 	type IssueRelation,
@@ -51,6 +48,7 @@ import type {
 } from "@gateweave/track-sync-server";
 import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { generateKeyBetween } from "fractional-indexing";
+import * as v from "valibot";
 import { z } from "zod";
 import { systemActorName } from "#/lib/actors";
 import { attachmentMarkdown, MAX_FILE_BYTES } from "#/lib/attachments";
@@ -58,6 +56,7 @@ import { INSIGHT_RANGES, type Insights, projectInsights, teamInsights } from "#/
 import { issueKey, parseIssueKey } from "#/lib/issues";
 import { defaultLabelColor, findLabelByName } from "#/lib/labels";
 import { suggestKey } from "#/lib/teams";
+import { calendarDate, commentRoutingFields, estimate } from "./inputs";
 
 // Track's MCP tools. They only reach Track through TrackAccess, which offers what the signed-in
 // user can see and do, and nothing more. Free of `cloudflare:workers` imports so the tools can be
@@ -1454,10 +1453,10 @@ export function createTrackServer(
 					idempotencyKey: retryKey,
 					...fields
 				} = input;
-				const parsed = commentRouting.safeParse(fields);
+				const parsed = v.safeParse(commentRouting, fields);
 				if (!parsed.success)
-					throw new ToolError(parsed.error.issues[0]?.message ?? "Invalid comment routing");
-				const routing = effectiveCommentRouting(parsed.data);
+					throw new ToolError(parsed.issues[0]?.message ?? "Invalid comment routing");
+				const routing = effectiveCommentRouting(parsed.output);
 				const id =
 					retryKey === undefined
 						? uuidv7()
@@ -1641,9 +1640,9 @@ export function createTrackServer(
 					args: { id: uuidv7(), key, name: input.name },
 				};
 				// The same checks the app makes before sending, so the agent gets the reason.
-				const parsed = mutationSchema.safeParse(mutation);
+				const parsed = v.safeParse(mutationSchema, mutation);
 				if (!parsed.success) {
-					throw new ToolError(parsed.error.issues[0]?.message ?? "Check the name and key.");
+					throw new ToolError(parsed.issues[0]?.message ?? "Check the name and key.");
 				}
 				const result = await workspace.mutate(mutation);
 				// A conflict here can only be a taken key, so it gets its own message rather than apply()'s.

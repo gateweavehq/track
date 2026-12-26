@@ -39,6 +39,7 @@ import {
 	WRITES_PER_DAY,
 } from "@gateweave/track-protocol";
 import { and, count, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
+import * as v from "valibot";
 import { recordActivity } from "./activity";
 import { syncArchive } from "./archive";
 import * as schema from "./db/schema";
@@ -94,11 +95,11 @@ function parsedEvent(raw: string | null): ParsedEvent | null {
 	try {
 		const json: unknown = JSON.parse(raw);
 		if (typeof json === "object" && json !== null && "kind" in json && json.kind === "feedback") {
-			const feedback = feedbackEventSchema.safeParse(json).data;
-			return feedback ? { feedback } : null;
+			const feedback = v.safeParse(feedbackEventSchema, json);
+			return feedback.success ? { feedback: feedback.output } : null;
 		}
-		const signal = sourceEventSchema.safeParse(json).data;
-		return signal ? { signal } : null;
+		const signal = v.safeParse(sourceEventSchema, json);
+		return signal.success ? { signal: signal.output } : null;
 	} catch {
 		return null;
 	}
@@ -131,7 +132,8 @@ export function feedbackEventFromRaw(raw: string | null): FeedbackEvent | null {
 		const json: unknown = JSON.parse(raw);
 		if (typeof json !== "object" || json === null || !("kind" in json) || json.kind !== "feedback")
 			return null;
-		return feedbackEventSchema.safeParse(json).data ?? null;
+		const feedback = v.safeParse(feedbackEventSchema, json);
+		return feedback.success ? feedback.output : null;
 	} catch {
 		return null;
 	}

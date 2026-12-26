@@ -1,4 +1,5 @@
 import { commentRouting, type MutationInput } from "@gateweave/track-protocol";
+import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import type { MemberProfile } from "../src";
 import { freshWorkspace } from "./client";
@@ -50,13 +51,13 @@ const add = (
 ): MutationInput => ({ name: "comment.create", args: { id, issueId, body, routing } });
 describe("waiting for an answer", () => {
 	it("validates request recipients and normalizes dates and defaults", () => {
-		expect(commentRouting.safeParse({ type: "review-request" }).success).toBe(false);
-		expect(commentRouting.safeParse({ type: "question", waiting_on: [] }).success).toBe(false);
-		expect(commentRouting.safeParse({ requires_reply: true }).success).toBe(false);
-		expect(commentRouting.safeParse({ due_at: "yesterday" }).success).toBe(false);
-		expect(commentRouting.safeParse({ body_hash: "forged" }).success).toBe(false);
+		expect(v.safeParse(commentRouting, { type: "review-request" }).success).toBe(false);
+		expect(v.safeParse(commentRouting, { type: "question", waiting_on: [] }).success).toBe(false);
+		expect(v.safeParse(commentRouting, { requires_reply: true }).success).toBe(false);
+		expect(v.safeParse(commentRouting, { due_at: "yesterday" }).success).toBe(false);
+		expect(v.safeParse(commentRouting, { body_hash: "forged" }).success).toBe(false);
 		expect(
-			commentRouting.parse({ waiting_on: ["b", "a", "b"], due_at: "2026-12-17T15:00:00+02:00" }),
+			v.parse(commentRouting, { waiting_on: ["b", "a", "b"], due_at: "2026-12-17T15:00:00+02:00" }),
 		).toEqual({
 			type: "status",
 			waiting_on: ["a", "b"],
@@ -67,16 +68,16 @@ describe("waiting for an answer", () => {
 
 	it("takes a request to someone outside the workspace only when it waits on no reply", async () => {
 		for (const type of ["question", "review-request"] as const) {
-			expect(commentRouting.parse({ type, requires_reply: false })).toEqual({
+			expect(v.parse(commentRouting, { type, requires_reply: false })).toEqual({
 				type,
 				waiting_on: [],
 				requires_reply: false,
 			});
-			const forgotten = commentRouting.safeParse({ type });
-			expect(forgotten.error?.issues[0]?.message).toBe(
+			const forgotten = v.safeParse(commentRouting, { type });
+			expect(forgotten.issues?.[0]?.message).toBe(
 				"A request must name at least one recipient, or set requires_reply to false when it waits on someone outside the workspace.",
 			);
-			expect(commentRouting.safeParse({ type, requires_reply: true }).success).toBe(false);
+			expect(v.safeParse(commentRouting, { type, requires_reply: true }).success).toBe(false);
 		}
 		const { w, send } = await setup();
 		await send(owner, add("seat", { type: "question", requires_reply: false }));
@@ -295,9 +296,9 @@ describe("waiting for an answer", () => {
 
 describe("deciding a request", () => {
 	it("accepts an outcome only with an answer to a decidable request", () => {
-		expect(commentRouting.safeParse({ type: "ack", outcome: "approved" }).success).toBe(false);
-		expect(commentRouting.safeParse({ outcome: "maybe", ack_of: "q" }).success).toBe(false);
-		expect(commentRouting.parse({ type: "ack", ack_of: "q", outcome: "blocked" })).toEqual({
+		expect(v.safeParse(commentRouting, { type: "ack", outcome: "approved" }).success).toBe(false);
+		expect(v.safeParse(commentRouting, { outcome: "maybe", ack_of: "q" }).success).toBe(false);
+		expect(v.parse(commentRouting, { type: "ack", ack_of: "q", outcome: "blocked" })).toEqual({
 			type: "ack",
 			waiting_on: [],
 			requires_reply: false,

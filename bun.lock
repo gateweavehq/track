@@ -83,11 +83,11 @@
       "version": "0.0.0",
       "dependencies": {
         "valibot": "catalog:",
-        "zod": "catalog:",
       },
       "devDependencies": {
         "typescript": "catalog:",
         "vitest": "catalog:",
+        "zod": "catalog:",
       },
     },
     "packages/sync-client": {

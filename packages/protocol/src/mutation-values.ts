@@ -1,10 +1,9 @@
 // Plain values only: the browser reads these, and the schemas live in mutations.ts, so a page that
-// needs no schema loads no Zod.
+// needs no schema loads none.
 
-import type { z } from "zod";
-import type { commentRouting } from "./mutations";
+import type { CommentRouting } from "./mutations";
 
-type CommentRoutingInput = z.infer<typeof commentRouting>;
+type CommentRoutingInput = Omit<CommentRouting, "rejected_ack_of">;
 
 export const MAX_BATCH_UNDO_ACTIVITIES = 20;
 

@@ -1,4 +1,5 @@
 import { mutationSchema } from "@gateweave/track-protocol";
+import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import { AGENT_EXAMPLE_ISSUE_KEY } from "../../lib/demo-links";
 import {
@@ -36,7 +37,7 @@ function stepsWithAgent(extraIssues = 0) {
 describe("sampleSteps", () => {
 	it("builds only mutations the protocol accepts", () => {
 		for (const { mutation } of [...steps(5), ...stepsWithAgent(5)]) {
-			expect(mutationSchema.safeParse(mutation).success, JSON.stringify(mutation)).toBe(true);
+			expect(v.safeParse(mutationSchema, mutation).success, JSON.stringify(mutation)).toBe(true);
 		}
 	});
 
@@ -141,7 +142,7 @@ describe("sampleSteps", () => {
 		// Each update follows its issue's creation, which follows the team update that makes cycles.
 		const cyclesOn = all.findIndex((step) => step.mutation.name === "team.update");
 		for (const step of planned) {
-			expect(mutationSchema.safeParse(step.mutation).success).toBe(true);
+			expect(v.safeParse(mutationSchema, step.mutation).success).toBe(true);
 			const { mutation } = step;
 			if (mutation.name !== "issue.update") throw new Error("Expected an issue update");
 			const created = all.findIndex(
