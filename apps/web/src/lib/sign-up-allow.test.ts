@@ -13,6 +13,17 @@ describe("allowEntry", () => {
 		expect(isDomainEntry("ada@example.com")).toBe(false);
 	});
 
+	it.each(["a@xn--mnchen-3ya.de", "a@b--c.de", "a@b-.de", "a'b@c.de", "'a@b.de"])(
+		"takes %j, as Zod does",
+		(entry) => {
+			expect(v.safeParse(allowEntry, entry).success).toBe(true);
+		},
+	);
+
+	it("takes a domain in punycode, as Zod does", () => {
+		expect(v.safeParse(allowEntry, "@xn--mnchen-3ya.de").success).toBe(true);
+	});
+
 	it.each([
 		"",
 		"@",

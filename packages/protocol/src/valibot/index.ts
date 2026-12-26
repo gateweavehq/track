@@ -6,6 +6,7 @@
  * schema cannot sit inside a Zod one.
  */
 export { issueDisplay, issueDisplayEntries } from "./display";
+export { email } from "./email";
 export { issueFilterEntries, issueFilters } from "./filters";
 export { formatIssues, plain, plainRecord } from "./issues";
 export { maxChars, minChars } from "./length";

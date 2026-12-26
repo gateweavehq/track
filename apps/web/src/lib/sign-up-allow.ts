@@ -1,3 +1,4 @@
+import { email } from "@gateweave/track-protocol/valibot";
 import * as v from "valibot";
 
 // The owner's list of who may make an account while sign-up is closed ("Who runs this server" in
@@ -21,10 +22,7 @@ export const allowEntry = v.pipe(
 	v.check((entry) => {
 		const probe = entry.startsWith("@") ? `x${entry}` : entry;
 		// A domain is valid when an address at it is, which is how sign-up reads one.
-		return (
-			(!entry.startsWith("@") || entry.length > 1) &&
-			v.safeParse(v.pipe(v.string(), v.email()), probe).success
-		);
+		return (!entry.startsWith("@") || entry.length > 1) && v.safeParse(email(), probe).success;
 	}, ENTRY_PROBLEM),
 );
 
