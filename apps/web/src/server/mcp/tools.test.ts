@@ -105,6 +105,29 @@ class FakeWorkspace implements WorkspaceAccess {
 	async agentReportTeam() {
 		return this.reportTeam;
 	}
+	/** As the workspace does it: the look and the write in one step, here with no await between. */
+	async fileReport(input: MutationInput) {
+		const mutation = v.parse(mutationSchema, input);
+		if (mutation.name !== "issue.create") throw new Error("Not a new request");
+		const { teamId, title } = mutation.args;
+		const earlier = this.issues_.find(
+			(issue) =>
+				issue.teamId === teamId &&
+				issue.intake &&
+				issue.archivedAt === null &&
+				issue.title.trim().toLowerCase() === title.trim().toLowerCase(),
+		);
+		if (earlier) {
+			return {
+				ok: true as const,
+				version: this.mutations.length,
+				proposed: [],
+				existing: earlier.id,
+			};
+		}
+		const result = await this.mutate(input);
+		return result.ok ? { ...result, existing: null } : result;
+	}
 
 	async directory() {
 		return {
@@ -2636,12 +2659,36 @@ describe("report_problem", () => {
 		});
 		expect(workspace.mutations).toHaveLength(1);
 		expect(workspace.issues_).toHaveLength(1);
-		// Only the chosen team's open requests are looked through.
-		expect(workspace.queries.at(-1)).toMatchObject({
-			teamId: team.id,
-			intake: true,
-			archived: false,
-		});
+	});
+
+	it("finds the earlier request behind 201 newer ones (Codex 90)", async () => {
+		const reporter = await connect();
+		await report({}, reporter);
+		for (let i = 0; i < 201; i++) {
+			await reporter.callTool({
+				name: "create_issue",
+				arguments: { workspace: "acme", team: "ENG", title: `Unrelated ${i}`, intake: true },
+			});
+		}
+		const again = await report({}, reporter);
+		expect(again.structuredContent).toMatchObject({ key: "ENG-1", duplicate: true });
+		expect(workspace.issues_).toHaveLength(202);
+	});
+
+	it("files one request for two agents at the same moment (Codex 91)", async () => {
+		const [one, two] = await Promise.all([connect(), connect()]);
+		const results = await Promise.all([
+			report({ details: "First." }, one),
+			report({ details: "Second." }, two),
+		]);
+		expect(workspace.issues_).toHaveLength(1);
+		const answers = results.map((result) => result.structuredContent);
+		expect(answers).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ key: "ENG-1", duplicate: false }),
+				expect.objectContaining({ key: "ENG-1", duplicate: true }),
+			]),
+		);
 	});
 
 	it("files a new request once the earlier one is decided", async () => {

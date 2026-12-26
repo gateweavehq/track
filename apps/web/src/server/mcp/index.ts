@@ -335,6 +335,8 @@ export function accessFor(
 				getPanel: (input) => stub.getPanel(membership.profile, input),
 				mutate: (mutation: MutationInput) =>
 					stub.mutate(membership.profile, clientId, uuidv7(), mutation, undoGroup),
+				fileReport: (mutation: MutationInput) =>
+					stub.fileRequestOnce(membership.profile, clientId, uuidv7(), mutation),
 			};
 			return access;
 		},

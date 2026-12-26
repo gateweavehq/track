@@ -35,6 +35,7 @@ import { uuidv7 } from "@gateweave/track-sync-client";
 import type {
 	ChangePage,
 	Directory,
+	FileOnceResult,
 	GetPanelInput,
 	InsightScope,
 	IssuePage,
@@ -125,6 +126,12 @@ export interface WorkspaceAccess {
 	 * while the workspace has chosen none. report_problem refuses until it has.
 	 */
 	agentReportTeam?(): Promise<string | null>;
+	/**
+	 * Files a new request in intake as the user, unless one with the same title still waits in
+	 * that team's intake: then nothing is written and `existing` is its id. The look and the
+	 * write are one step in the workspace, so two callers at once file one request.
+	 */
+	fileReport?(mutation: MutationInput): Promise<FileOnceResult>;
 }
 
 const PRIORITIES = ["none", "urgent", "high", "medium", "low"] as const;
@@ -1093,28 +1100,14 @@ export function createTrackServer(
 					const directory = await workspace.directory();
 					// None chosen, or a chosen team deleted since: either way, nowhere to file it.
 					const team = teamId ? directory.teams.find((team) => team.id === teamId) : undefined;
-					if (!team) {
+					if (!team || !workspace.fileReport) {
 						throw new ToolError(
 							"This workspace takes no reports from agents yet: an admin has to choose the team for them first.",
 						);
 					}
 					const title = reportTitle(input.kind, input.target);
-					const waiting = await workspace.issues({
-						teamId: team.id,
-						intake: true,
-						archived: false,
-						limit: MAX_OPEN_REPORTS,
-					});
-					const earlier = waiting.find((issue) => sameReport(issue.title, title));
-					if (earlier) {
-						return {
-							key: issueKey(team, earlier),
-							url: issueUrl(access, workspace, team, earlier),
-							duplicate: true,
-						};
-					}
 					const id = uuidv7();
-					await apply(workspace, {
+					const filed = await workspace.fileReport({
 						name: "issue.create",
 						args: {
 							id,
@@ -1134,11 +1127,18 @@ export function createTrackServer(
 							intake: true,
 						},
 					});
-					const issue = await reread(workspace, id);
+					if (!filed.ok) {
+						throw new ToolError(
+							filed.reason === "conflict"
+								? "Someone changed the same fields a moment ago. Retry."
+								: filed.message,
+						);
+					}
+					const issue = await reread(workspace, filed.existing ?? id);
 					return {
 						key: issueKey(team, issue),
 						url: issueUrl(access, workspace, team, issue),
-						duplicate: false,
+						duplicate: filed.existing !== null,
 					};
 				}),
 		);
@@ -2589,8 +2589,6 @@ type ReportKind = (typeof REPORT_KINDS)[number];
 const MAX_REPORT_TARGET = 300;
 /** Enough to say what was expected and what came instead, and short enough to read. */
 const MAX_REPORT_DETAILS = 2000;
-/** Waiting requests looked through for an earlier report: an intake longer than this needs people. */
-const MAX_OPEN_REPORTS = 200;
 
 /**
  * The page or tool as one plain line: an agent's text, so without control characters, and a
@@ -2613,11 +2611,6 @@ function isControl(char: string): boolean {
 
 function reportTitle(kind: ReportKind, target: string): string {
 	return `${kind === "page" ? "Wrong page" : "Tool problem"}: ${reportTarget(kind, target)}`;
-}
-
-/** Whether a waiting request is the report this title names, ignoring case. */
-function sameReport(title: string, wanted: string): boolean {
-	return title.trim().toLowerCase() === wanted.toLowerCase();
 }
 
 /** A backtick run longer than any in the text, so the text cannot close the code it is in. */
