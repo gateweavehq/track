@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { withoutReceived } from "./server-input";
 
 /**
  * A server function's validator from a Valibot schema. TanStack Start takes Valibot as a
@@ -13,7 +14,8 @@ export function valibot<TSchema extends v.GenericSchema>(schema: TSchema) {
 		const issues = result.issues.map((issue) => ({
 			code: zodCode(issue),
 			path: (issue.path ?? []).map((item) => item.key as PropertyKey),
-			message: issue.message,
+			// Valibot repeats the refused value in its own messages; a secret must not come back.
+			message: withoutReceived(issue),
 		}));
 		throw new Error(JSON.stringify(issues, undefined, 2));
 	};

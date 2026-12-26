@@ -95,5 +95,5 @@ export const archivedIssuesPage = v.object({
 			issueId: v.pipe(v.string(), v.minLength(1)),
 		}),
 	),
-	next: v.nullable(v.pipe(v.string(), v.minLength(1), v.maxLength(64))),
+	next: v.nullable(id),
 });

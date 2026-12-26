@@ -29,9 +29,11 @@ export function serverInput<TSchema extends v.GenericSchema>(
 	};
 }
 
-function withoutReceived(issue: v.BaseIssue<unknown>): string {
-	const end = ` but received ${issue.received}`;
-	return issue.message.endsWith(end) ? issue.message.slice(0, -end.length) : issue.message;
+export function withoutReceived(issue: v.BaseIssue<unknown>): string {
+	// A check with no expected value to name (a URL, an email) writes "Invalid URL: Received …".
+	for (const end of [` but received ${issue.received}`, `: Received ${issue.received}`])
+		if (issue.message.endsWith(end)) return issue.message.slice(0, -end.length);
+	return issue.message;
 }
 
 /** A search value that is dropped, not refused, when it is missing or not what was expected. */
