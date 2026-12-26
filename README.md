@@ -187,7 +187,7 @@ an issue assigned, answered 26 seconds later, and a pull request open after 3 mi
 | `bun run dev`       | Run the app locally with Workers, D1 and Durable Objects |
 | `bun run dev:seed`  | Fill the running app with a sample workspace             |
 | `bun run doctor`    | Check the local toolchain and setup                      |
-| `bun run check`     | Lint and format check (Biome)                            |
+| `bun run check`     | Lint and format check (Oxlint and Biome)                 |
 | `bun run format`    | Apply formatting and safe lint fixes                     |
 | `bun run typecheck` | Type-check every package                                 |
 | `bun run test`      | Run the test suites                                      |

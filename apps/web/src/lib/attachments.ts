@@ -8,7 +8,7 @@ export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_NAME_LENGTH = 100;
 
 /** Characters that cannot be in a file's name: path separators, controls, and URL syntax. */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it removes
+// oxlint-disable-next-line no-control-regex -- control characters are what it removes
 const UNSAFE = /[\u0000-\u001f\u007f/\\?#%"<>|:*]+/g;
 
 /**

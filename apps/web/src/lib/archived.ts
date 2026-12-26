@@ -258,7 +258,7 @@ export function useIssueDetails(
 	const [state, setState] = useState<IssueDetailsState>({ status: "loading" });
 	const retry = useCallback(() => setAttempt((count) => count + 1), []);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: revision and attempt only ask again
+	// oxlint-disable-next-line react-hooks/exhaustive-deps -- revision and attempt only ask again
 	useEffect(() => {
 		if (!online) {
 			setState({ status: "offline" });
