@@ -1,7 +1,6 @@
 import { createFileRoute, Link, useLocation } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { z } from "zod";
 import { LegalLinks } from "#/components/legal-links";
 import { Button } from "#/components/ui/button";
 import { authClient, inAuthorizationFlow } from "#/lib/auth-client";
@@ -12,15 +11,9 @@ import {
 	externalConsentReady,
 } from "#/lib/oauth-consent-state";
 import { signedOAuthQuery } from "#/lib/oauth-query";
+import { consentSearch } from "#/lib/route-search";
 import { getLegalLinks } from "#/lib/session";
 import { useDocumentTitle } from "#/lib/title";
-
-// Better Auth sends people here with the signed authorization request in the query. Loose, so
-// every signed OAuth parameter stays available; unsigned analytics parameters are filtered later.
-const consentSearch = z.looseObject({
-	client_id: z.string().catch(""),
-	redirect_uri: z.string().optional().catch(undefined),
-});
 
 function signedQuery(searchStr: string): string | null {
 	// TanStack re-serializes repeated authorization parameters in the browser. The address bar
