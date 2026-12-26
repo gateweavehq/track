@@ -1,24 +1,27 @@
 import {
-	githubRepository,
 	RUN_EXECUTORS,
 	type RunExecutor,
 	type Signal,
 	type SyncedIssue,
 	type Team,
 } from "@gateweave/track-protocol";
-import { z } from "zod";
+import { githubRepository, plain } from "@gateweave/track-protocol/valibot";
+import * as v from "valibot";
 import { isRunSignal, type RunSignal } from "./runs";
+import { lenient } from "./server-input";
 
 /** How long a failed run stays on the overview after it ends. */
 export const RECENTLY_FAILED_WITHIN = 7 * 24 * 60 * 60 * 1000;
 
-export const runsOverviewSearch = z.object({
-	executor: z.enum(RUN_EXECUTORS).optional().catch(undefined),
-	repository: githubRepository.optional().catch(undefined),
-});
+export const runsOverviewSearch = plain(
+	v.object({
+		executor: lenient(v.picklist(RUN_EXECUTORS)),
+		repository: lenient(githubRepository),
+	}),
+);
 
 /** What the overview is narrowed to, as the address keeps it. */
-export type RunsOverviewFilter = z.infer<typeof runsOverviewSearch>;
+export type RunsOverviewFilter = v.InferOutput<typeof runsOverviewSearch>;
 
 /** One row of the overview: the run with what links it to its issue. */
 export interface OverviewRow {

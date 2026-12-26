@@ -1,15 +1,16 @@
 import {
 	MAX_STATUSES_PER_TEAM,
-	mutationSchema,
 	STATUS_CATEGORIES,
 	type StatusCategory,
 	statusKeyFor,
 	type Team,
 	type WorkflowStatus,
 } from "@gateweave/track-protocol";
+import { mutationSchema } from "@gateweave/track-protocol/valibot";
 import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { ArrowDown, ArrowUp, Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useId, useMemo, useState } from "react";
+import * as v from "valibot";
 import { StatusIcon } from "#/components/issues/meta";
 import { Button } from "#/components/ui/button";
 import {
@@ -271,9 +272,9 @@ function StatusFormDialog({
 			onClose();
 			return;
 		}
-		const parsed = mutationSchema.safeParse(mutation);
+		const parsed = v.safeParse(mutationSchema, mutation);
 		if (!parsed.success) {
-			setError(parsed.error.issues[0]?.message ?? "Check the name");
+			setError(parsed.issues[0]?.message ?? "Check the name");
 			return;
 		}
 		if (send(client, mutation)) onClose();

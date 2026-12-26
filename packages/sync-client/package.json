@@ -14,7 +14,8 @@
 	},
 	"dependencies": {
 		"@gateweave/track-protocol": "workspace:*",
-		"idb": "8.0.4"
+		"idb": "8.0.4",
+		"valibot": "catalog:"
 	},
 	"peerDependencies": {
 		"react": "^19.0.0"

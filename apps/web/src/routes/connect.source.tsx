@@ -1,7 +1,8 @@
 ﻿import { SOURCE_THRESHOLDS, type SourceThreshold } from "@gateweave/track-protocol";
+import { plain } from "@gateweave/track-protocol/valibot";
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { z } from "zod";
+import * as v from "valibot";
 import { LegalLinks } from "#/components/legal-links";
 import { Button } from "#/components/ui/button";
 import {
@@ -14,7 +15,7 @@ import { getLegalLinks, getSession } from "#/lib/session";
 import { useDocumentTitle } from "#/lib/title";
 
 export const Route = createFileRoute("/connect/source")({
-	validateSearch: z.looseObject({}),
+	validateSearch: plain(v.looseObject({})),
 	beforeLoad: async ({ location }) => {
 		if (!(await getSession()))
 			throw redirect({ to: "/login", search: { redirect: location.pathname + rawConnectQuery() } });

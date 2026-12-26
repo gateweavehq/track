@@ -5,7 +5,6 @@ import {
 	MUTATION_ID_RETENTION_MS,
 	type Mutation,
 	type MutationInput,
-	mutationSchema,
 	PING,
 	PONG,
 	PROTOCOL_VERSION,
@@ -13,6 +12,8 @@ import {
 	type ServerMessage,
 	type Snapshot,
 } from "@gateweave/track-protocol";
+import { mutationSchema } from "@gateweave/track-protocol/valibot";
+import * as v from "valibot";
 import {
 	MemoryPersistence,
 	PendingFormatError,
@@ -217,7 +218,10 @@ export class SyncClient {
 		// than failing a change that looks fine.
 		const pending: PendingMutation[] = inputs.map((input) => ({
 			id: crypto.randomUUID(),
-			mutation: mutationSchema.parse(JSON.parse(JSON.stringify(input), cleanStrings)),
+			mutation: v.parse(
+				mutationSchema,
+				JSON.parse(JSON.stringify(input), cleanStrings),
+			) as Mutation,
 			createdAt: now,
 		}));
 		if (pending.length === 0) return [];

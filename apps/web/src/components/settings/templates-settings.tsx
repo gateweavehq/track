@@ -5,16 +5,17 @@ import {
 	MAX_LABELS_PER_ISSUE,
 	MAX_REPEAT_EVERY,
 	MAX_TEMPLATES_PER_TEAM,
-	mutationSchema,
 	nextRepeatDay,
 	REPEAT_UNITS,
 	type RepeatUnit,
 	type TemplateRepeat,
 } from "@gateweave/track-protocol";
+import { mutationSchema } from "@gateweave/track-protocol/valibot";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { Plus, Repeat, Tag } from "lucide-react";
 import { type FormEvent, useId, useMemo, useState } from "react";
+import * as v from "valibot";
 import { LabelChips, LabelMenu } from "#/components/issues/labels";
 import { PRIORITY_META, PriorityIcon } from "#/components/issues/meta";
 import { AssigneePicker, PriorityPicker, TeamPicker } from "#/components/issues/pickers";
@@ -247,9 +248,9 @@ function TemplateDialog({
 			onClose();
 			return;
 		}
-		const parsed = mutationSchema.safeParse(mutation);
+		const parsed = v.safeParse(mutationSchema, mutation);
 		if (!parsed.success) {
-			setError(parsed.error.issues[0]?.message ?? "Check the template");
+			setError(parsed.issues[0]?.message ?? "Check the template");
 			return;
 		}
 		if (send(client, mutation)) onClose();

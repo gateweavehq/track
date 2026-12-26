@@ -1,6 +1,7 @@
 import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
 import { APIError, createAuthEndpoint, NO_STORE_HEADERS, sessionMiddleware } from "better-auth/api";
 import { and, eq, lt, sql } from "drizzle-orm";
+import * as v from "valibot";
 import { z } from "zod";
 import { allowEntry, allowNote, isDomainEntry, MAX_ALLOW_ENTRIES } from "../../lib/sign-up-allow";
 import type { Database } from "../db";
@@ -145,6 +146,17 @@ function requireFreshSession(
 	}
 }
 
+function parseBodyV<Output>(schema: v.GenericSchema<unknown, Output>, raw: unknown): Output {
+	const parsed = v.safeParse(schema, raw);
+	if (!parsed.success) {
+		throw APIError.from("BAD_REQUEST", {
+			code: "INVALID_REQUEST",
+			message: parsed.issues[0]?.message ?? "That request is not valid.",
+		});
+	}
+	return parsed.output;
+}
+
 function parseBody<Body>(shape: z.ZodType<Body>, raw: unknown): Body {
 	const parsed = shape.safeParse(raw);
 	if (!parsed.success) {
@@ -265,8 +277,8 @@ export function deploymentPlugin({ db, providerName }: DeploymentConfig) {
 					noStore(ctx);
 					const { session } = ctx.context;
 					await requireOwner(db, session.user.id);
-					const body = parseBody(
-						z.strictObject({ entry: allowEntry, note: allowNote.optional() }),
+					const body = parseBodyV(
+						v.strictObject({ entry: allowEntry, note: v.optional(allowNote) }),
 						ctx.body,
 					);
 					requireFreshSession(session, ctx);

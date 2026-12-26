@@ -5,9 +5,54 @@
  * schemas go, and these take their names, once `mutations.ts` has its twin too, because a Valibot
  * schema cannot sit inside a Zod one.
  */
-export { issueDisplay } from "./display";
-export { issueFilters } from "./filters";
+
+export { isoDateTimeOffset } from "./datetime";
+export { issueDisplay, issueDisplayEntries } from "./display";
+export { email } from "./email";
+export { issueFilterEntries, issueFilters } from "./filters";
 export { formatIssues, plain, plainRecord } from "./issues";
 export { maxChars, minChars } from "./length";
+export { archivedIssuesPage } from "./messages";
+export {
+	automationMonths,
+	calendarDate,
+	commentRouting,
+	commentRoutingFields,
+	cycleWeeks,
+	description,
+	estimate,
+	id,
+	labelColor,
+	labelName,
+	mutationSchema,
+	priority,
+	projectHealth,
+	projectName,
+	projectStatus,
+	ruleAction,
+	ruleCondition,
+	ruleFields,
+	ruleName,
+	ruleTrigger,
+	sortOrder,
+	statusCategory,
+	statusKey,
+	statusName,
+	teamKey,
+	teamName,
+	title,
+	viewName,
+} from "./mutations";
 export { notificationSettingsPatch } from "./notifications";
+export {
+	exportedSignal,
+	exportedSource,
+	githubRepository,
+	link,
+	origin,
+	restoredSignal,
+	sourceSettings,
+	sourceSettingsEntries,
+	sourceUpdate,
+} from "./sources";
 export { userText } from "./text";

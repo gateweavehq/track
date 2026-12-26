@@ -1,22 +1,18 @@
-import {
-	RUN_STATES,
-	registerWorkRunInput,
-	WORK_RUN_EXECUTORS,
-	type WorkRunExecutor,
-} from "@gateweave/track-protocol";
-import { z } from "zod";
+import { RUN_STATES, WORK_RUN_EXECUTORS, type WorkRunExecutor } from "@gateweave/track-protocol";
+import { githubRepository } from "@gateweave/track-protocol/valibot";
+import * as v from "valibot";
 
 /** An assignment's approval for a runner: where its work goes and how its last attempt ended. */
-const approvalSchema = z.object({
-	requestId: z.string(),
-	repository: z.string(),
-	executor: z.enum(WORK_RUN_EXECUTORS),
-	sourceId: z.string(),
-	activeAttemptId: z.string().nullable(),
-	lastAttemptId: z.string().nullable(),
-	lastAttemptState: z.enum(RUN_STATES).nullable(),
+export const approvalSchema = v.object({
+	requestId: v.string(),
+	repository: v.string(),
+	executor: v.picklist(WORK_RUN_EXECUTORS),
+	sourceId: v.string(),
+	activeAttemptId: v.nullable(v.string()),
+	lastAttemptId: v.nullable(v.string()),
+	lastAttemptState: v.nullable(v.picklist(RUN_STATES)),
 });
-export type WorkRunApproval = z.infer<typeof approvalSchema>;
+export type WorkRunApproval = v.InferOutput<typeof approvalSchema>;
 
 export const WORK_RUN_EXECUTOR_LABELS: Record<WorkRunExecutor, string> = {
 	"local-runner": "Local runner",
@@ -49,8 +45,8 @@ export async function readApproval(workspace: string, issue: string): Promise<Ap
 		const response = await post("approval", { workspace, issue });
 		if (response.status === 404) return { ok: true, approval: null };
 		if (!response.ok) return { ok: false, message: await refusal(response) };
-		const parsed = approvalSchema.safeParse(await response.json());
-		return parsed.success ? { ok: true, approval: parsed.data } : { ok: false, message: FAILED };
+		const parsed = v.safeParse(approvalSchema, await response.json());
+		return parsed.success ? { ok: true, approval: parsed.output } : { ok: false, message: FAILED };
 	} catch {
 		return { ok: false, message: FAILED };
 	}
@@ -74,9 +70,9 @@ export async function approveWorkRun(
 	try {
 		const response = await post("register", { workspace, issue, ...form });
 		if (!response.ok) return { ok: false, message: await refusal(response) };
-		const parsed = approvalSchema.omit({ sourceId: true }).safeParse(await response.json());
+		const parsed = v.safeParse(v.omit(approvalSchema, ["sourceId"]), await response.json());
 		return parsed.success
-			? { ok: true, approval: { ...parsed.data, sourceId: form.sourceId } }
+			? { ok: true, approval: { ...parsed.output, sourceId: form.sourceId } }
 			: { ok: false, message: FAILED };
 	} catch {
 		return { ok: false, message: FAILED };
@@ -85,6 +81,6 @@ export async function approveWorkRun(
 
 /** The repository as the server keeps it, or null when it is not a GitHub `owner/repo`. */
 export function normalizeRepository(value: string): string | null {
-	const parsed = registerWorkRunInput.shape.repository.safeParse(value);
-	return parsed.success ? parsed.data : null;
+	const parsed = v.safeParse(githubRepository, value);
+	return parsed.success ? parsed.output : null;
 }

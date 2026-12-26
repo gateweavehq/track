@@ -1,9 +1,11 @@
-import { mutationSchema, type ProjectStatus } from "@gateweave/track-protocol";
+import { type ProjectStatus } from "@gateweave/track-protocol";
+import { mutationSchema } from "@gateweave/track-protocol/valibot";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { useNavigate } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import * as v from "valibot";
 import { LeadPicker, ProjectStatusPicker } from "#/components/issues/pickers";
 import { MemberAvatar } from "#/components/members/member-avatar";
 import { Button } from "#/components/ui/button";
@@ -39,9 +41,9 @@ export function CreateProjectDialog({ onClose }: { onClose: () => void }) {
 			name: "project.create" as const,
 			args: { id, name, status, leadId, targetDate: targetDate || null },
 		};
-		const parsed = mutationSchema.safeParse(mutation);
+		const parsed = v.safeParse(mutationSchema, mutation);
 		if (!parsed.success) {
-			setError(parsed.error.issues[0]?.message ?? "Check the name and the date");
+			setError(parsed.issues[0]?.message ?? "Check the name and the date");
 			return;
 		}
 		// The server has the last word; a refusal is reported by the client's onReject.

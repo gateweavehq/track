@@ -5,14 +5,19 @@ import {
 	type IssueDisplay,
 	type IssueFilters,
 	type IssueLayout,
-	issueDisplay,
-	issueFilters,
 	ORDER_BYS,
 } from "@gateweave/track-protocol";
+import {
+	issueDisplayEntries,
+	issueFilterEntries,
+	maxChars,
+	plain,
+} from "@gateweave/track-protocol/valibot";
 import { useCallback, useMemo, useState } from "react";
-import { z } from "zod";
+import * as v from "valibot";
 import { type DisplayUpdate, sortFromParam, sortToParam } from "./display";
 import { compactFilters, type FiltersUpdate } from "./filters";
+import { lenient } from "./server-input";
 
 // The protocol names them, because a saved view keeps one.
 export const ISSUE_VIEWS = ISSUE_LAYOUTS;
@@ -23,24 +28,26 @@ export type IssueView = IssueLayout;
  * options (see `IssueDisplay`), under short names. Malformed values are dropped rather than
  * failing the page, since links get mangled.
  */
-export const issuePageSearch = z.object({
-	view: z.enum(ISSUE_VIEWS).optional().catch(undefined),
-	team: issueFilters.shape.teamIds.catch(undefined),
-	status: issueFilters.shape.statuses.catch(undefined),
-	priority: issueFilters.shape.priorities.catch(undefined),
-	assignee: issueFilters.shape.assigneeIds.catch(undefined),
-	project: issueFilters.shape.projectIds.catch(undefined),
-	cycle: issueFilters.shape.cycles.catch(undefined),
-	labels: issueFilters.shape.labelIds.catch(undefined),
-	due: issueFilters.shape.due.catch(undefined),
-	group: z.enum(GROUP_BYS).optional().catch(undefined),
-	order: z.enum(ORDER_BYS).optional().catch(undefined),
-	props: issueDisplay.shape.properties.catch(undefined),
-	columns: issueDisplay.shape.columns.catch(undefined),
-	// A column and a direction, such as `dueDate.desc`.
-	sort: z.string().max(40).optional().catch(undefined),
-});
-export type IssuePageSearch = z.infer<typeof issuePageSearch>;
+export const issuePageSearch = plain(
+	v.object({
+		view: lenient(v.picklist(ISSUE_VIEWS)),
+		team: lenient(issueFilterEntries.teamIds),
+		status: lenient(issueFilterEntries.statuses),
+		priority: lenient(issueFilterEntries.priorities),
+		assignee: lenient(issueFilterEntries.assigneeIds),
+		project: lenient(issueFilterEntries.projectIds),
+		cycle: lenient(issueFilterEntries.cycles),
+		labels: lenient(issueFilterEntries.labelIds),
+		due: lenient(issueFilterEntries.due),
+		group: lenient(v.picklist(GROUP_BYS)),
+		order: lenient(v.picklist(ORDER_BYS)),
+		props: lenient(issueDisplayEntries.properties),
+		columns: lenient(issueDisplayEntries.columns),
+		// A column and a direction, such as `dueDate.desc`.
+		sort: lenient(v.pipe(v.string(), maxChars(40))),
+	}),
+);
+export type IssuePageSearch = v.InferOutput<typeof issuePageSearch>;
 
 export function filtersFromSearch(search: IssuePageSearch): IssueFilters {
 	return compactFilters({

@@ -48,7 +48,7 @@ describe("sendBatch", () => {
 	it("tells invalid input from a tab that has stopped syncing", () => {
 		const invalid = {
 			mutateAll: () => {
-				throw Object.assign(new Error("[]"), { name: "ZodError" });
+				throw Object.assign(new Error("[]"), { name: "ValiError" });
 			},
 		} as unknown as SyncClient;
 		expect(sendBatch(invalid, [change("ENG-1")])).toBe(false);
