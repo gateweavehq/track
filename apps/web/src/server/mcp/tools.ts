@@ -1426,6 +1426,9 @@ export function createTrackServer(
 				waiting_on: commentRoutingFields.shape.waiting_on.describe(
 					"Who answers, each as the member's id, email or exact name as the directory shows it. An unknown or ambiguous name is refused with the names that work.",
 				),
+				requires_reply: commentRoutingFields.shape.requires_reply.describe(
+					"Whether a named member must answer. A question or review request for someone outside the workspace, such as an agent without a member, names nobody in waiting_on and sets this to false.",
+				),
 				workspace: workspaceInput,
 				key: keyInput,
 				body: z.string().trim().min(1).max(100_000).describe(MENTION_HELP),

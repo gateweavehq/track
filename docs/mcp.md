@@ -63,7 +63,9 @@ what is stored is always the id. An unknown or ambiguous name is refused with th
 work. To ask for a decision, call `add_comment` with
 `{"workspace":"acme","key":"ENG-1","body":"Can we ship?","type":"question","waiting_on":["member-id"]}`.
 The optional `type` is one of `question`, `decision`, `ack`, `status` (default), `design` or
-`review-request`. Questions and review requests require recipients. A nonempty `waiting_on`
+`review-request`. Questions and review requests require recipients, unless they set
+`requires_reply` to false: one for someone outside the workspace, such as an agent without a
+member, names nobody, and so no member can answer it with an outcome. A nonempty `waiting_on`
 defaults `requires_reply` to true. Use `due_at` with an ISO timestamp and timezone.
 A past date returns a warning. Omitting all routing fields preserves ordinary comments.
 
