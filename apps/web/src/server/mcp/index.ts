@@ -9,7 +9,7 @@ import { findAgentByKey, isAgentKey } from "../auth/agents";
 import { MCP_SCOPE } from "../auth/config";
 import { hasConsent } from "../auth/grants";
 import { readText } from "../body";
-import { type UploadAsker, uploadAddress } from "../files";
+import { downloadAddress, type UploadAsker, uploadAddress } from "../files";
 import { findMembership, listWorkspaces, workspaceStub } from "../workspaces";
 import {
 	MACHINE_READ_SCOPE,
@@ -328,6 +328,14 @@ export function accessFor(
 						userId,
 						asker: await asker(),
 					}),
+				downloadAddress: async (path, preview) =>
+					downloadAddress(origin, {
+						workspaceId: membership.workspaceId,
+						userId,
+						asker: await asker(),
+						path,
+						preview,
+					}),
 				openPanel: (input) => stub.openPanel(membership.profile, input),
 				submitPosition: (input) => stub.submitPosition(membership.profile, input),
 				getPanel: (input) => stub.getPanel(membership.profile, input),
@@ -413,6 +421,8 @@ function machineAccessFor(clientId: string, rows: MachineWorkspace[], origin: st
 				pullRequests: (issueId) => stub.pullRequests(issueId),
 				lastSortOrder: () => stub.lastSortOrder(),
 				uploadAddress: async () => forbidden(),
+				// A machine client is not a member, so no file is read as one.
+				downloadAddress: async () => forbidden(),
 				openPanel: async () => forbidden(),
 				submitPosition: async () => forbidden(),
 				getPanel: async () => forbidden(),

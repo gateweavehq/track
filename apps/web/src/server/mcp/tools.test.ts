@@ -209,6 +209,26 @@ class FakeWorkspace implements WorkspaceAccess {
 				.at(-1) ?? null
 		);
 	}
+	reads: { path: string; preview: boolean }[] = [];
+	async downloadAddress(path: string, preview: boolean) {
+		this.reads.push({ path, preview });
+		if (!this.keepsFiles) return { refused: "off" as const };
+		if (!path.startsWith("/api/files/w1/")) return { refused: "not_found" as const };
+		return {
+			address: {
+				url: `https://track.example.com${path}`,
+				headers: { "x-track-download": "token" },
+				path,
+				fileId: "0000",
+				name: "shot.png",
+				type: "image/png",
+				size: 4,
+				sha256: "a".repeat(64),
+				expiresAt: Date.UTC(2026, 10, 26, 10, 10),
+				...(preview && { preview: "iVBO" }),
+			},
+		};
+	}
 	uploads: { name: string; type: string; size: number }[] = [];
 	keepsFiles = true;
 	async uploadAddress(file: { name: string; type: string; size: number }) {
@@ -479,6 +499,7 @@ describe("Track MCP tools", () => {
 			"list_workspaces",
 			"open_panel",
 			"post_project_update",
+			"read_file",
 			"search_issues",
 			"submit_position",
 			"triage_request",
@@ -494,6 +515,49 @@ describe("Track MCP tools", () => {
 		for (const tool of tools) {
 			expect(tool.inputSchema.additionalProperties, tool.name).toBe(false);
 		}
+	});
+
+	it("hands out a download address with the file's size and digest, and a small image in place", async () => {
+		const path = "/api/files/w1/0000/shot.png";
+		const plain = await call("read_file", { workspace: "acme", path });
+		expect(plain.structuredContent).toEqual({
+			fileId: "0000",
+			name: "shot.png",
+			type: "image/png",
+			size: 4,
+			sha256: "a".repeat(64),
+			downloadUrl: `https://track.example.com${path}`,
+			downloadHeaders: { "x-track-download": "token" },
+			method: "GET",
+			expiresAt: "2026-11-26T10:10:00.000Z",
+		});
+		expect(plain.content).toHaveLength(1);
+		const shown = await call("read_file", { workspace: "acme", path, preview: true });
+		expect(shown.content).toEqual([
+			{ type: "text", text: JSON.stringify(plain.structuredContent) },
+			{ type: "image", data: "iVBO", mimeType: "image/png" },
+		]);
+		expect(shown.structuredContent).toEqual(plain.structuredContent);
+		expect(workspace.reads).toEqual([
+			{ path, preview: false },
+			{ path, preview: true },
+		]);
+
+		const missing = await call("read_file", {
+			workspace: "acme",
+			path: "/api/files/w2/0000/a.png",
+		});
+		expect(missing.content).toEqual([{ type: "text", text: "File not found in this workspace." }]);
+		const elsewhere = await call("read_file", { workspace: "globex", path });
+		expect(elsewhere.content).toEqual([
+			{ type: "text", text: 'Workspace "globex" not found. See list_workspaces.' },
+		]);
+		workspace.keepsFiles = false;
+		const off = await call("read_file", { workspace: "acme", path });
+		expect(off.content).toEqual([
+			{ type: "text", text: "This Track does not keep attached files." },
+		]);
+		workspace.keepsFiles = true;
 	});
 
 	it("hands out an upload address with the Markdown that shows the file", async () => {

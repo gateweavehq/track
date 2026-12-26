@@ -33,6 +33,7 @@ export const TOOL_NEEDS: Record<string, string> = {
 	list_workspaces: "`track`",
 	open_panel: "`track`; owner or admin",
 	post_project_update: "`track`; member",
+	read_file: "`track`; member (not a read-only machine)",
 	list_waiting: "`track`; member or read-only machine",
 	list_changes: "`track`; member",
 	search_issues: "`track`; member",

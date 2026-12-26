@@ -5,6 +5,9 @@
 /** The largest file that can be attached. */
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
+/** The largest image an agent's `read_file` also gets back in place, for the caller alone. */
+export const PREVIEW_MAX_BYTES = 1024 * 1024;
+
 const MAX_NAME_LENGTH = 100;
 
 /** Characters that cannot be in a file's name: path separators, controls, and URL syntax. */
