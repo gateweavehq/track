@@ -23,7 +23,7 @@ from the repository root, where the build leaves its pointer next to `wrangler.j
 
 ## Commands
 
-Requirements: Node.js 24 (see `.node-version`; 22+ works) and Bun 1.5 ([docs/bun.md](docs/bun.md)). Run from the repository
+Requirements: Node.js 26 (see `.node-version`; 22+ works) and Bun 1.5 ([docs/bun.md](docs/bun.md)). Run from the repository
 root unless noted.
 
 Use the [commands reference](docs/agent-workflows.md#commands) for setup and repository checks.
