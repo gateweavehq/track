@@ -5,9 +5,10 @@
  * schemas go, and these take their names, once `mutations.ts` has its twin too, because a Valibot
  * schema cannot sit inside a Zod one.
  */
-export { issueDisplay } from "./display";
-export { issueFilters } from "./filters";
+export { issueDisplay, issueDisplayEntries } from "./display";
+export { issueFilterEntries, issueFilters } from "./filters";
 export { formatIssues, plain, plainRecord } from "./issues";
 export { maxChars, minChars } from "./length";
 export { notificationSettingsPatch } from "./notifications";
+export { githubRepository } from "./sources";
 export { userText } from "./text";

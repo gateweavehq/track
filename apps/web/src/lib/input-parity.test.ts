@@ -1,3 +1,12 @@
+import {
+	GROUP_BYS,
+	ISSUE_LAYOUTS,
+	issueDisplay,
+	issueFilters,
+	ORDER_BYS,
+	RUN_STATES,
+	WORK_RUN_EXECUTORS,
+} from "@gateweave/track-protocol";
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -6,7 +15,9 @@ import { removeSubscriptionInput, subscriptionInput } from "./push";
 import { isPushEndpoint } from "./push-services";
 import * as search from "./route-search";
 import { serverInput } from "./server-input";
+import { issuePageSearch } from "./views";
 import { waitingInput } from "./waiting";
+import { approvalSchema } from "./work-runs";
 
 // The web app's own Zod schemas, as they were before the move to Valibot (AGT-391), copied
 // word for word. Each new schema must give the same decision and the same output on the same
@@ -52,6 +63,32 @@ const was = {
 		}),
 	}),
 	removeSubscriptionInput: z.object({ endpoint: z.string().max(1024) }),
+	issuePageSearch: z.object({
+		view: z.enum(ISSUE_LAYOUTS).optional().catch(undefined),
+		team: issueFilters.shape.teamIds.catch(undefined),
+		status: issueFilters.shape.statuses.catch(undefined),
+		priority: issueFilters.shape.priorities.catch(undefined),
+		assignee: issueFilters.shape.assigneeIds.catch(undefined),
+		project: issueFilters.shape.projectIds.catch(undefined),
+		cycle: issueFilters.shape.cycles.catch(undefined),
+		labels: issueFilters.shape.labelIds.catch(undefined),
+		due: issueFilters.shape.due.catch(undefined),
+		group: z.enum(GROUP_BYS).optional().catch(undefined),
+		order: z.enum(ORDER_BYS).optional().catch(undefined),
+		props: issueDisplay.shape.properties.catch(undefined),
+		columns: issueDisplay.shape.columns.catch(undefined),
+		// A column and a direction, such as `dueDate.desc`.
+		sort: z.string().max(40).optional().catch(undefined),
+	}),
+	workRunApproval: z.object({
+		requestId: z.string(),
+		repository: z.string(),
+		executor: z.enum(WORK_RUN_EXECUTORS),
+		sourceId: z.string(),
+		activeAttemptId: z.string().nullable(),
+		lastAttemptId: z.string().nullable(),
+		lastAttemptState: z.enum(RUN_STATES).nullable(),
+	}),
 };
 
 const OUR_MESSAGES = ["This server sends push only to browsers' push services"];
@@ -172,6 +209,38 @@ const pairs: { name: keyof typeof was; next: v.GenericSchema; input: () => unkno
 		name: "removeSubscriptionInput",
 		next: removeSubscriptionInput,
 		input: objectOr(fields("endpoint")),
+	},
+	{
+		name: "issuePageSearch",
+		next: issuePageSearch,
+		input: objectOr(() => ({
+			view: maybe(() => pick([...ISSUE_LAYOUTS, "board", 1])),
+			team: maybe(() =>
+				random() < 0.6 ? ["team-1", "team-2"] : pick([[], ["x".repeat(65)], "team-1", 1]),
+			),
+			status: maybe(() => (random() < 0.6 ? ["todo", "in-progress"] : anything())),
+			priority: maybe(() => (random() < 0.6 ? ["urgent", "high"] : anything())),
+			assignee: maybe(() => (random() < 0.6 ? ["user-1", null] : anything())),
+			due: maybe(() => pick(["overdue", "week", "none", "soon", "month", 1])),
+			group: maybe(() => pick([...GROUP_BYS, "team", 1])),
+			order: maybe(() => pick([...ORDER_BYS, "title", 1])),
+			props: maybe(() => (random() < 0.6 ? ["status", "priority"] : anything())),
+			columns: maybe(() => (random() < 0.6 ? ["title", "status"] : anything())),
+			sort: maybe(() => pick(["dueDate.desc", "title.asc", "x".repeat(41), "😀".repeat(41), 1])),
+		})),
+	},
+	{
+		name: "workRunApproval",
+		next: approvalSchema,
+		input: objectOr(() => ({
+			requestId: random() < 0.8 ? "req-1" : anything(),
+			repository: random() < 0.8 ? "gateweavehq/track" : anything(),
+			executor: random() < 0.8 ? pick([...WORK_RUN_EXECUTORS]) : anything(),
+			sourceId: random() < 0.8 ? "source-1" : anything(),
+			activeAttemptId: random() < 0.5 ? null : random() < 0.8 ? "attempt-1" : anything(),
+			lastAttemptId: random() < 0.5 ? null : random() < 0.8 ? "attempt-1" : anything(),
+			lastAttemptState: random() < 0.5 ? null : random() < 0.8 ? pick([...RUN_STATES]) : anything(),
+		})),
 	},
 ];
 

@@ -15,6 +15,7 @@ import {
 	NOTIFICATION_LEVELS,
 	notificationSettingsPatch,
 } from "../src/notifications";
+import { githubRepository } from "../src/sources";
 import { MALFORMED_TEXT, userText } from "../src/text";
 import * as twin from "../src/valibot";
 import { formatIssues, plainRecord } from "../src/valibot";
@@ -114,6 +115,31 @@ const patch = (): unknown => {
 	return value;
 };
 
+const repository = () =>
+	pick([
+		"owner/repo",
+		"Owner/Repo",
+		"  owner/repo  ",
+		"gateweavehq/track",
+		"a/b",
+		"owner/",
+		"/repo",
+		"owner//repo",
+		"owner/repo.git",
+		"owner/.",
+		"owner/..",
+		"owner/re po",
+		"owner/re_po.ts",
+		"x".repeat(100) + "/" + "y".repeat(120),
+		"😀/repo",
+		"owner/😀",
+		"UPPER/REPO",
+		"owner-name/repo_name-1.2",
+		1,
+		null,
+		"",
+	]);
+
 const pairs: { name: string; zod: z.ZodType; twin: v.GenericSchema; input: () => unknown }[] = [
 	{ name: "userText", zod: userText, twin: twin.userText, input: anything },
 	{ name: "issueFilters", zod: issueFilters, twin: twin.issueFilters, input: filters },
@@ -123,6 +149,12 @@ const pairs: { name: string; zod: z.ZodType; twin: v.GenericSchema; input: () =>
 		zod: notificationSettingsPatch,
 		twin: twin.notificationSettingsPatch,
 		input: patch,
+	},
+	{
+		name: "githubRepository",
+		zod: githubRepository,
+		twin: twin.githubRepository,
+		input: repository,
 	},
 ];
 
