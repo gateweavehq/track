@@ -77,6 +77,16 @@ export const commentRoutingFields = z.strictObject({
 });
 
 export const commentRouting = commentRoutingFields
+	// A question or review request may wait on someone outside the workspace, such as an agent
+	// without a member, when the caller says so with `requires_reply: false`. Nobody named means
+	// nobody can answer it with an outcome, so approvals still come only from members.
+	.refine(
+		(input) =>
+			(input.waiting_on?.length ?? 0) > 0 ||
+			(input.type !== "question" && input.type !== "review-request") ||
+			input.requires_reply === false,
+		"A request must name at least one recipient, or set requires_reply to false when it waits on someone outside the workspace.",
+	)
 	.transform((input) => {
 		const waiting_on = [...new Set(input.waiting_on ?? [])].sort();
 		return {
@@ -90,9 +100,7 @@ export const commentRouting = commentRoutingFields
 		};
 	})
 	.refine(
-		(value) =>
-			value.waiting_on.length > 0 ||
-			(!value.requires_reply && value.type !== "question" && value.type !== "review-request"),
+		(value) => value.waiting_on.length > 0 || !value.requires_reply,
 		"A request must name at least one recipient.",
 	)
 	.refine((value) => !value.ack_of || !value.supersedes, "Use only one of ack_of and supersedes.")
