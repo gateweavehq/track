@@ -24,7 +24,7 @@ export const invitationSearch = plain(v.object({ error: lenient(v.string()) }));
 export const inviteSearch = plain(
 	v.object({
 		error: lenient(v.string()),
-		flow: lenient(v.pipe(v.string(), v.maxLength(128))),
+		flow: lenient(v.pipe(v.string(), v.maxCodePoints(128))),
 	}),
 );
 

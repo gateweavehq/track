@@ -22,7 +22,7 @@ export interface WaitingRequests {
 const LIMIT = 50;
 
 /** Which workspace to read or mark, by its slug. */
-export const waitingInput = plain(v.object({ workspace: v.pipe(v.string(), v.minLength(1)) }));
+export const waitingInput = plain(v.object({ workspace: v.pipe(v.string(), v.minCodePoints(1)) }));
 
 /**
  * The requests that wait for the signed-in member's answer, the ones due first at the top. Null

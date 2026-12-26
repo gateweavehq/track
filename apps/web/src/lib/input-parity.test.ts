@@ -97,6 +97,19 @@ const strings = [
 	"https://example.com/push",
 	"http://fcm.googleapis.com/fcm/send/abc",
 	"👩🏽‍💻",
+	// Zod counts a string's length in code points, Valibot's maxLength in UTF-16 units: astral
+	// characters right at each limit, so that the two ways of counting would give different answers.
+	"😀".repeat(128),
+	"😀".repeat(129),
+	`${"😀".repeat(64)}${"x".repeat(64)}`,
+	"😀".repeat(256),
+	"😀".repeat(257),
+	"😀".repeat(16_384),
+	"😀".repeat(16_385),
+	`${PUSH}${"😀".repeat(1024 - PUSH.length)}`,
+	`${PUSH}${"😀".repeat(1025 - PUSH.length)}`,
+	"\ud83d",
+	"\ud83d".repeat(129),
 ];
 const scalars = [null, undefined, 0, 1, true, false, "true", {}, [], [1]];
 const anything = (): unknown => (random() < 0.6 ? pick(strings) : pick(scalars));

@@ -16,13 +16,13 @@ export interface ConsentRequest {
 }
 
 /** An OAuth client's id, as Better Auth issues and stores it. */
-export const clientIdInput = v.pipe(v.string(), v.minLength(1), v.maxLength(256));
+export const clientIdInput = v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(256));
 
 /** What the consent page asks about: the client and the signed query it came with, if any. */
 export const consentRequestInput = plain(
 	v.object({
 		clientId: clientIdInput,
-		oauthQuery: v.nullable(v.pipe(v.string(), v.minLength(1), v.maxLength(16_384))),
+		oauthQuery: v.nullable(v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(16_384))),
 	}),
 );
 

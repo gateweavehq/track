@@ -10,7 +10,7 @@ import { serverInput } from "./server-input";
 
 const endpoint = v.pipe(
 	v.string(),
-	v.maxLength(1024),
+	v.maxCodePoints(1024),
 	v.check(isPushEndpoint, "This server sends push only to browsers' push services"),
 );
 
@@ -28,7 +28,7 @@ export const subscriptionInput = plain(
 );
 
 export const removeSubscriptionInput = plain(
-	v.object({ endpoint: v.pipe(v.string(), v.maxLength(1024)) }),
+	v.object({ endpoint: v.pipe(v.string(), v.maxCodePoints(1024)) }),
 );
 
 /** The key browsers subscribe with, or null where this server sends no push. */
