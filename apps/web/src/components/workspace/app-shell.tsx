@@ -66,7 +66,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 	const pathname = useRouterState({ select: (state) => state.location.pathname });
 
 	// On small screens the sidebar is an overlay; close it once the user has gone somewhere.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: runs on navigation by design.
+	// oxlint-disable-next-line react-hooks/exhaustive-deps -- runs on navigation by design.
 	useEffect(() => setMenuOpen(false), [pathname]);
 
 	// Push turned on in this browser stays tied to the current session (push-device.ts).

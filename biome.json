@@ -33,9 +33,55 @@
 	},
 	"overrides": [
 		{
+			"includes": ["**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
+			"linter": {
+				"domains": {
+					"react": "none",
+					"test": "none",
+					"playwright": "none",
+					"drizzle": "none",
+					"next": "none",
+					"solid": "none",
+					"qwik": "none",
+					"vue": "none",
+					"project": "none",
+					"tailwind": "none",
+					"types": "none",
+					"turborepo": "none"
+				},
+				"rules": {
+					"preset": "none",
+					"a11y": {
+						"noSvgWithoutTitle": "error",
+						"useSemanticElements": "error"
+					},
+					"correctness": {
+						"noVoidTypeReturn": "error",
+						"noStringCaseMismatch": "error",
+						"noComponentHookFactories": "error",
+						"useReactAsyncServerFunction": "error",
+						"noPlaywrightMissingAwait": "error",
+						"usePlaywrightValidDescribeCallback": "error"
+					},
+					"suspicious": {
+						"noImplicitAnyLet": "error",
+						"noDuplicateParameters": "error",
+						"noMisrefactoredShorthandAssign": "error",
+						"noAssignInExpressions": "error",
+						"noDrizzleDeleteWithoutWhere": "error",
+						"noDrizzleUpdateWithoutWhere": "error"
+					}
+				}
+			}
+		},
+		{
 			"includes": ["apps/web/src/**"],
 			"linter": {
-				"rules": { "correctness": { "usePlaywrightValidDescribeCallback": "off" } }
+				"rules": {
+					"correctness": {
+						"usePlaywrightValidDescribeCallback": "off"
+					}
+				}
 			}
 		}
 	],

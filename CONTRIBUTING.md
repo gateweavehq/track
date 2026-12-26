@@ -52,7 +52,7 @@ A bot asks you to sign on your first pull request. To sign, reply with the sente
 ## Before you open a pull request
 
 ```sh
-bun run verify      # Biome check, typecheck, tests and a production build: what CI runs
+bun run verify      # Biome and Oxlint, typecheck, tests and a production build: what CI runs
 ```
 
 `bun run format` fixes most Biome findings. While iterating, scope a command to one package, for

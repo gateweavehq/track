@@ -571,27 +571,27 @@ describe("sealing reply keys", () => {
 		const { workspace, request, key } = await decidedRequest();
 
 		// Rows the wake pass has not backfilled yet are where the fallback reads the stored key.
-		await runInDurableObject(workspace, (_, state) => {
+		await runInDurableObject(workspace, async (_, state) => {
 			drizzle(state.storage, { schema })
 				.update(schema.requesters)
 				.set({ replyKeyHash: null })
 				.where(eq(schema.requesters.issueId, request.id))
 				.run();
-			state.storage.delete("replyKeyBackfill");
+			await state.storage.delete("replyKeyBackfill");
 		});
 		for (const bad of [undefined, "not base64 at all!!!"]) {
 			clearSecretKeys();
 			if (bad) webhookSecretSettings.SECRETS_KEY = bad;
 			const broken = await restartWorkspace(workspace);
 			vi.spyOn(console, "error").mockImplementation(() => {});
-			await runInDurableObject(broken, (_, state) => {
+			await runInDurableObject(broken, async (_, state) => {
 				drizzle(state.storage, { schema })
 					.update(schema.requesters)
 					.set({ replyKeyHash: null })
 					.where(eq(schema.requesters.issueId, request.id))
 					.run();
-				state.storage.delete("replyKeyBackfill");
-				state.storage.delete("replyKeyBackfill");
+				await state.storage.delete("replyKeyBackfill");
+				await state.storage.delete("replyKeyBackfill");
 			});
 			// The legitimate key, with no sealer that opens it: storage fails closed.
 			expect(await broken.replyTarget(key)).toBeNull();
@@ -627,13 +627,13 @@ describe("sealing reply keys", () => {
 		expect(await workspace.replyTarget(missing)).toBeNull();
 		// A sealed row still waiting for its digest misses — repair work, not a scan on the
 		// request — and the next backfill pass repairs it, after which the index answers.
-		await runInDurableObject(workspace, (_, state) => {
+		await runInDurableObject(workspace, async (_, state) => {
 			drizzle(state.storage, { schema })
 				.update(schema.requesters)
 				.set({ replyKeyHash: null })
 				.where(eq(schema.requesters.issueId, ids[41] ?? ""))
 				.run();
-			state.storage.delete("replyKeyBackfill");
+			await state.storage.delete("replyKeyBackfill");
 		});
 		expect(await workspace.replyTarget(known)).toBeNull();
 		await runAlarm(workspace);
@@ -767,7 +767,7 @@ describe("the reply key digest migration", () => {
 			storage.sql.exec("ALTER TABLE requesters ADD reply_key_hash text");
 			storage.sql.exec("CREATE INDEX requesters_reply_key_hash_idx ON requesters (reply_key_hash)");
 			// A workspace from before the backfill carries no completed-pass marker either.
-			state.storage.delete("replyKeyBackfill");
+			await state.storage.delete("replyKeyBackfill");
 		});
 		const after = await storedRequester(workspace, request.id);
 		expect(after?.replyKey).toBe(key);
@@ -859,12 +859,12 @@ describe("the bounded backfill", () => {
 		expect(sent).toHaveLength(12);
 		for (const notice of sent) keys.push(notice.replyKey);
 		// Unwind the backfill, as a workspace from before the migration carries it.
-		await runInDurableObject(workspace, (_, state) => {
+		await runInDurableObject(workspace, async (_, state) => {
 			drizzle(state.storage, { schema })
 				.update(schema.requesters)
 				.set({ replyKeyHash: null })
 				.run();
-			state.storage.delete("replyKeyBackfill");
+			await state.storage.delete("replyKeyBackfill");
 		});
 		// One batch of five: the rest wait, and still resolve through the fallback.
 		const first = await runInDurableObject(workspace, async (_, state) => {

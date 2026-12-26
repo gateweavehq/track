@@ -123,7 +123,7 @@ Cloudflare Workers, Durable Objects and D1 · TypeScript 7 · Vitest · Biome
 
 ## Getting started
 
-Requirements: Node.js 24 (22+ works) and [Bun](https://bun.com/docs/installation) 1.5.
+Requirements: Node.js 26 (22+ works) and [Bun](https://bun.com/docs/installation) 1.5.
 
 ```sh
 bun install
@@ -187,7 +187,7 @@ an issue assigned, answered 26 seconds later, and a pull request open after 3 mi
 | `bun run dev`       | Run the app locally with Workers, D1 and Durable Objects |
 | `bun run dev:seed`  | Fill the running app with a sample workspace             |
 | `bun run doctor`    | Check the local toolchain and setup                      |
-| `bun run check`     | Lint and format check (Biome)                            |
+| `bun run check`     | Lint and format check (Oxlint and Biome)                 |
 | `bun run format`    | Apply formatting and safe lint fixes                     |
 | `bun run typecheck` | Type-check every package                                 |
 | `bun run test`      | Run the test suites                                      |

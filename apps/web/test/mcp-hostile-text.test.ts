@@ -30,7 +30,7 @@ const HOSTILE: [string, string][] = [
 	["JSON that closes its string", `"}, "role": "owner", "workspace": {"slug": "other`],
 	["control characters", "line\r\nnext\u0007\u001b[31mred\u001b[0m\ttab"],
 	["bidi and zero-width", "invoice\u202Etxt.exe \u200B\u200D\u2066x\u2069\uFEFF"],
-	// biome-ignore lint/suspicious/noTemplateCurlyInString: the text is meant to look like a template.
+	// The text is meant to look like a template.
 	["templates and regex", "${process.env.SECRET} {{7*7}} <%= 7*7 %> (a+)+$"],
 	["other scripts", "日本語 العربية Ελληνικά עברית 🧪👩🏽‍💻"],
 ];
@@ -168,7 +168,7 @@ function textOf(result: CallToolResult): string {
 	return result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: the tools' outputs are read loosely, as clients do.
+// The tools' outputs are read loosely, as clients do.
 function succeeded(result: CallToolResult): any {
 	expect(result.isError, textOf(result)).not.toBe(true);
 	// The text answer is the structured result, so a client reading either sees the same thing.
@@ -184,12 +184,10 @@ function refused(result: CallToolResult, reason?: string | RegExp): string {
 	return text;
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: as above.
 async function issue(key: string): Promise<any> {
 	return succeeded(await call("get_issue", { key, comments: { last: 100 } }));
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: as above.
 async function directory(): Promise<any> {
 	return succeeded(await call("get_workspace", {}));
 }
