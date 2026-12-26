@@ -12,6 +12,7 @@
 		"test": "vitest run"
 	},
 	"dependencies": {
+		"valibot": "catalog:",
 		"zod": "catalog:"
 	},
 	"devDependencies": {
