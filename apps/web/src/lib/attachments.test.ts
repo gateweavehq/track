@@ -29,7 +29,18 @@ describe("attachmentName", () => {
 	});
 
 	it("is stable, so the gateway can check a name by cleaning it again", () => {
-		for (const name of ["../x", "a  b", ".hidden", "naïve.txt", "x".repeat(300)]) {
+		for (const name of [
+			"../x",
+			"a  b",
+			".hidden",
+			"naïve.txt",
+			"x".repeat(300),
+			// Taking the dots away bares a space, and a cut can end in one.
+			". \ud800",
+			". . .x",
+			`\ud800${"a".repeat(98)} ${"b".repeat(5)}`,
+			`${"a".repeat(99)} ${"b".repeat(20)}`,
+		]) {
 			const once = attachmentName(name);
 			expect(attachmentName(once)).toBe(once);
 		}
@@ -39,6 +50,12 @@ describe("attachmentName", () => {
 		const long = attachmentName(`${"a".repeat(200)}.png`);
 		expect([...long]).toHaveLength(100);
 		expect(long.endsWith(".png")).toBe(true);
+	});
+
+	it("keeps a name with a lone surrogate encodable", () => {
+		const name = attachmentName("broken \ud83d emoji.png");
+		expect(name).toBe("broken \ufffd emoji.png");
+		expect(() => encodeURIComponent(name)).not.toThrow();
 	});
 
 	it("composes accents, so one name has one spelling", () => {

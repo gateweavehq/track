@@ -277,7 +277,14 @@ class Payloads {
 			payload = {
 				type: event.type,
 				timestamp: this.#timestamp,
-				data: { ...change, comment: toComment(event.comment) },
+				data: {
+					...change,
+					comment: {
+						...toComment(event.comment),
+						// Left out when unset, so receivers of ordinary comments see no difference.
+						...(event.comment.routing && { routing: event.comment.routing }),
+					},
+				},
 			};
 		} else {
 			payload = { type: event.type, timestamp: this.#timestamp, data: change };

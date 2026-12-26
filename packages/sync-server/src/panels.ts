@@ -1,4 +1,4 @@
-import { isAdminRole, SYSTEM_ACTOR_ID } from "@gateweave/track-protocol";
+import { isAdminRole, SYSTEM_ACTOR_ID, userText } from "@gateweave/track-protocol";
 import { and, count, eq, isNull, lte, min, sql } from "drizzle-orm";
 import { z } from "zod";
 import { comments, issues, type MemberRow, members, panelSeats, panels } from "./db/schema";
@@ -25,7 +25,8 @@ export const openPanelInput = z.strictObject({
 });
 export const getPanelInput = z.strictObject({ panelId: z.string().min(1) });
 export const submitPositionInput = getPanelInput.extend({
-	body: z.string().trim().min(1).max(MAX_POSITION_CHARS),
+	// A position is stored as a comment's body is, so it follows the same rule (TRK-79).
+	body: userText.trim().min(1).max(MAX_POSITION_CHARS),
 });
 export type OpenPanelInput = z.infer<typeof openPanelInput>;
 export type SubmitPositionInput = z.infer<typeof submitPositionInput>;

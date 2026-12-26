@@ -17,19 +17,38 @@ const UNSAFE = /[\u0000-\u001f\u007f/\\?#%"<>|:*]+/g;
  * name only when it is already in this form.
  */
 export function attachmentName(name: string): string {
-	const cleaned = name
-		.normalize("NFC")
-		.replace(UNSAFE, "-")
-		.replace(/\s+/g, " ")
-		.trim()
-		.replace(/^\.+/, "");
+	// A lone surrogate would make the path fail to encode, so it becomes U+FFFD first.
+	const cleaned = clean(name.toWellFormed());
 	if (!cleaned) return "file";
 	const chars = [...cleaned];
 	if (chars.length <= MAX_NAME_LENGTH) return cleaned;
 	const dot = cleaned.lastIndexOf(".");
 	const extension = dot > 0 ? [...cleaned.slice(dot)] : [];
-	if (extension.length > 10) return chars.slice(0, MAX_NAME_LENGTH).join("");
-	return chars.slice(0, MAX_NAME_LENGTH - extension.length).join("") + extension.join("");
+	const cut =
+		extension.length > 10
+			? chars.slice(0, MAX_NAME_LENGTH).join("")
+			: chars.slice(0, MAX_NAME_LENGTH - extension.length).join("") + extension.join("");
+	// A cut can end in a space, which cleaning again would drop: the gateway accepts a name only
+	// in its final form. The cut is shorter each time, so this ends.
+	return cut === clean(cut) ? cut : attachmentName(cut);
+}
+
+/**
+ * One name cleaned until it no longer changes: taking leading dots away can bare a space, and
+ * trimming that space can bare more dots.
+ */
+function clean(name: string): string {
+	let current = name;
+	for (;;) {
+		const next = current
+			.normalize("NFC")
+			.replace(UNSAFE, "-")
+			.replace(/\s+/g, " ")
+			.trim()
+			.replace(/^\.+/, "");
+		if (next === current) return next;
+		current = next;
+	}
 }
 
 /** Ids are UUIDs the browser makes, so a link can be written before its file is uploaded. */
