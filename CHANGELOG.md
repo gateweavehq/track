@@ -17,7 +17,7 @@ is no migration, and nothing to do before you update.
 
 - **A waiting recipient can be an email or an exact name.** `add_comment` on MCP takes the member's
   id, email or name in `waiting_on`. What is stored is always the id. An unknown name, or one that two
-  members share, is refused with the list of names that work.
+  members share, is refused with the list of members. When two share a name, use the id or email.
   ([#613](https://github.com/gateweavehq/track/pull/613))
 
 ### If you run your own
