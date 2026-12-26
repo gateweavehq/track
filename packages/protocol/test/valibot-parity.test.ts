@@ -140,7 +140,7 @@ describe("Valibot twins answer as the Zod schemas do", () => {
 				expect(next.success, label).toBe(old.success);
 				if (old.success && next.success) {
 					accepted++;
-					expect(next.output, label).toEqual(old.data);
+					expect(next.output, label).toStrictEqual(old.data);
 				} else if (!old.success && !next.success) {
 					refused++;
 					const ours = old.error.issues
@@ -162,6 +162,36 @@ describe("Valibot twins answer as the Zod schemas do", () => {
 			expect(v.safeParse(pair.twin, []).success, pair.name).toBe(false);
 		}
 		expect(v.safeParse(twin.issueDisplay, { sort: [] }).success).toBe(false);
+	});
+
+	it("answers as Zod for objects that are not plain, and for keys Valibot's record would skip", () => {
+		const nullPrototype = Object.assign(Object.create(null), { issue_assigned: "off" });
+		class Settings {
+			issue_assigned = "off";
+		}
+		const inputs: unknown[] = [
+			new Date(0),
+			new Map([["issue_assigned", "off"]]),
+			new Settings(),
+			nullPrototype,
+			Object.create(null),
+			{ prototype: "off" },
+			{ constructor: "off" },
+			JSON.parse('{"__proto__":"off"}'),
+			JSON.parse('{"__proto__":"off","issue_assigned":"off"}'),
+			{ [Symbol("kind")]: "off" },
+			Object.defineProperty({}, "hidden", { value: "off", enumerable: false }),
+			{ issue_assigned: "off", constructor: "off" },
+		];
+		for (const pair of pairs.slice(1)) {
+			for (const input of inputs) {
+				const old = pair.zod.safeParse(input);
+				const next = v.safeParse(pair.twin, input);
+				const label = `${pair.name} ${String(input?.constructor?.name)} ${JSON.stringify(input)}`;
+				expect(next.success, label).toBe(old.success);
+				if (old.success && next.success) expect(next.output, label).toStrictEqual(old.data);
+			}
+		}
 	});
 });
 
@@ -210,6 +240,26 @@ describe("formatIssues", () => {
 					.split("\n")
 					.filter((line) => line.startsWith("  → at ")),
 		).toEqual(["  → at teamIds", "  → at statuses[0]"]);
+	});
+
+	it("writes every path as z.prettifyError does, an empty key included", () => {
+		const paths: PropertyKey[][] = [
+			[""],
+			["", "a"],
+			["a", ""],
+			["", 0, ""],
+			[0, "a", "b c", 1],
+			["$x", "_y", "é"],
+			[Symbol("s"), "a"],
+		];
+		for (const path of paths) {
+			const issue = {
+				message: "m",
+				path: path.map((key) => ({ key })),
+			} as unknown as v.BaseIssue<unknown>;
+			const zod = new z.ZodError([{ code: "custom", message: "m", path, input: undefined }]);
+			expect(twin.formatIssues([issue]), String(path.map(String))).toBe(z.prettifyError(zod));
+		}
 	});
 
 	it("writes a key that is not a plain name in quotes, and leaves out the path at the top", () => {
