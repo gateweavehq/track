@@ -90,6 +90,8 @@ These are load-bearing. Breaking one breaks users' data or security, usually sil
 - TypeScript is strict, with `noUncheckedIndexedAccess`. Avoid `any` and non-null assertions.
 - Biome formats: tabs, 100 columns, double quotes. Don't hand-format; run `bun run format`.
 - Oxlint lints JavaScript and TypeScript, with type-aware rules (`bun run lint`, `.oxlintrc.json`).
+  `bun run lint` writes the Worker types first (`wrangler types`): the type-aware rules need them,
+  and they are generated, not committed.
   Biome still lints CSS and JSON, plus the few rules Oxlint does not have, listed in the first
   override of `biome.json`. Suppress a finding with `// oxlint-disable-next-line <rule> -- <why>`.
 - Validate untrusted input at the boundary with zod. Inside, trust the types.
