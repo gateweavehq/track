@@ -19,6 +19,7 @@ import {
 import { issueFilters } from "../src/filters";
 import {
 	commentRouting,
+	mutationSchema,
 	ruleActionSchema,
 	ruleConditionSchema,
 	ruleTriggerSchema,
@@ -272,6 +273,281 @@ const textish = () =>
 		[],
 	]);
 
+/** A plausible mutation per variant, sometimes with a field corrupted, dropped or added. */
+const VALID_MUTATIONS: [string, () => Record<string, unknown>][] = [
+	["team.create", () => ({ id: "t1", key: "ENG", name: "Engineering" })],
+	[
+		"team.update",
+		() => ({
+			id: "t1",
+			patch: pick([
+				{ key: "ENG" },
+				{ name: "Engineering" },
+				{ cycles: { weeks: 2, timeZone: "Europe/Berlin", startsOn: "2026-01-05" } },
+				{ cycles: null },
+				{ archiveAfterMonths: 3, closeAfterMonths: 6 },
+				{ intakeForm: true },
+				{},
+				{ key: "bad key!" },
+				{ cycles: { weeks: 0, timeZone: "X", startsOn: "2026-02-30" } },
+			]),
+		}),
+	],
+	[
+		"status.create",
+		() => ({
+			teamId: "t1",
+			key: "in_review",
+			name: "In review",
+			category: pick(["started", "unstarted", "completed", "canceled"]),
+			sortOrder: "a0",
+		}),
+	],
+	[
+		"status.update",
+		() => ({
+			teamId: "t1",
+			key: "in_review",
+			patch: pick([
+				{ name: "Reviewing" },
+				{ color: null },
+				{ color: "#e5484d" },
+				{},
+				{ sortOrder: "a1" },
+			]),
+		}),
+	],
+	["status.delete", () => ({ teamId: "t1", key: "in_review", moveTo: "done" })],
+	[
+		"issue.create",
+		() => ({
+			id: "i1",
+			teamId: "t1",
+			title: "Write the thing",
+			sortOrder: "a0",
+			...(random() < 0.5
+				? {
+						description: "body",
+						priority: 2,
+						assigneeId: null,
+						labelIds: ["l1"],
+						intake: true,
+						createdAt: 946684800000,
+					}
+				: {}),
+		}),
+	],
+	[
+		"issue.update",
+		() => ({
+			id: "i1",
+			baseVersion: 3,
+			patch: pick([
+				{ title: "New title" },
+				{ description: null },
+				{ status: "done" },
+				{ priority: 0 },
+				{ assigneeId: "u1", estimate: 5 },
+				{ startDate: "2026-03-31", dueDate: "2026-02-30" },
+				{},
+				{ estimate: Number.MAX_SAFE_INTEGER + 1 },
+			]),
+		}),
+	],
+	["activity.undo", () => ({ activityId: "a1", issueId: "i1" })],
+	[
+		"activity.undoBatch",
+		() => ({
+			issueId: "i1",
+			activityIds: pick([["a1", "a2"], ["a1"], ["a1", "a1"], [], ["a1", "a2", "a3"]]),
+		}),
+	],
+	["issue.delete", () => ({ id: "i1" })],
+	["issue.archive", () => ({ id: "i1", archived: true })],
+	["issue.accept", () => ({ id: "i1" })],
+	[
+		"issue.decline",
+		() => ({
+			id: "i1",
+			reply: pick([undefined, { id: "c1", body: "No, because" }, { id: "c1", body: "" }]),
+		}),
+	],
+	[
+		"issue.approve",
+		() => ({
+			id: "x1",
+			issueId: "i1",
+			issueVersion: 4,
+			lane: "lane",
+			bindingId: "bind",
+			expiresAt: 1767225600000,
+		}),
+	],
+	["issue.revokeApproval", () => ({ id: "x1" })],
+	[
+		"holds.initialize",
+		() => ({
+			entries: pick([
+				[],
+				[{ id: "h1", label: "v1.0", kind: "release" }],
+				[{ id: "h1", label: "bad label!", kind: "release" }],
+				[{ id: "h1", label: "v1", kind: "bogus" }],
+			]),
+		}),
+	],
+	["holds.set", () => ({ id: "h1", label: "v1.0", kind: "incident" })],
+	["holds.clear", () => ({ id: "h1" })],
+	["issue.addLabel", () => ({ id: "i1", labelId: "l1" })],
+	["issue.removeLabel", () => ({ id: "i1", labelId: "l1" })],
+	["label.create", () => ({ id: "l1", name: "Bug", color: "#e5484d" })],
+	[
+		"label.update",
+		() => ({
+			id: "l1",
+			patch: pick([{ name: "Bug" }, { color: "#123abc" }, {}, { color: "red" }]),
+		}),
+	],
+	["label.delete", () => ({ id: "l1" })],
+	["project.create", () => ({ id: "p1", name: "Project" })],
+	[
+		"project.update",
+		() => ({
+			id: "p1",
+			patch: pick([
+				{ name: "P2" },
+				{ status: "started" },
+				{ leadId: null },
+				{},
+				{ targetDate: "2026-02-30" },
+			]),
+		}),
+	],
+	["project.delete", () => ({ id: "p1" })],
+	[
+		"projectUpdate.create",
+		() => ({ id: "u1", projectId: "p1", health: "onTrack", body: "update" }),
+	],
+	[
+		"projectUpdate.update",
+		() => ({ id: "u1", patch: pick([{ health: "atRisk" }, { body: "x" }, {}]) }),
+	],
+	["projectUpdate.delete", () => ({ id: "u1" })],
+	["cycle.update", () => ({ id: "c1", patch: pick([{ name: "Sprint" }, { name: null }, {}]) })],
+	[
+		"comment.create",
+		() => ({
+			id: "c1",
+			issueId: "i1",
+			body: "hello",
+			...(random() < 0.4
+				? {
+						routing: pick([
+							{ type: "question", waiting_on: ["u1"] },
+							{ waiting_on: ["u2", "u1", "u2"] },
+							{ outcome: "approved" },
+							{ ack_of: "c0", supersedes: "c9" },
+							{},
+							{ type: "question" },
+						]),
+					}
+				: {}),
+			...(random() < 0.2 ? { idempotencyFingerprint: pick(["a".repeat(64), "zz", 1]) } : {}),
+		}),
+	],
+	["comment.update", () => ({ id: "c1", body: "edited" })],
+	["comment.delete", () => ({ id: "c1" })],
+	[
+		"relation.create",
+		() => ({
+			id: "r1",
+			type: pick(["blocks", "duplicate", "related", "bogus"]),
+			issueId: "i1",
+			relatedIssueId: "i2",
+		}),
+	],
+	["relation.delete", () => ({ id: "r1" })],
+	[
+		"view.create",
+		() => ({
+			id: "v1",
+			name: "My view",
+			layout: pick(["list", "board", "bogus"]),
+			filters: pick([{}, { teamIds: ["t1"] }]),
+		}),
+	],
+	[
+		"view.update",
+		() => ({ id: "v1", patch: pick([{ name: "V" }, { personal: true }, { display: null }, {}]) }),
+	],
+	["view.delete", () => ({ id: "v1" })],
+	["template.create", () => ({ id: "tp1", teamId: "t1", name: "Bug template" })],
+	[
+		"template.update",
+		() => ({
+			id: "tp1",
+			patch: pick([
+				{ name: "T" },
+				{ title: " Bug: " },
+				{ repeat: { every: 2, unit: "week", startsOn: "2026-01-05", timeZone: "Europe/Berlin" } },
+				{ repeat: null },
+				{ repeat: { every: 0, unit: "bogus", startsOn: "x", timeZone: "Y" } },
+				{},
+			]),
+		}),
+	],
+	["template.delete", () => ({ id: "tp1" })],
+	[
+		"agent.update",
+		() => ({ id: "ag1", patch: pick([{ proposes: ["issue.create"] }, { proposes: [] }, {}]) }),
+	],
+	["proposal.accept", () => ({ id: "pr1" })],
+	["proposal.dismiss", () => ({ id: "pr1" })],
+	["issue.subscribe", () => ({ issueId: "i1", subscribed: false })],
+	["team.followIntake", () => ({ teamId: "t1", following: true })],
+	[
+		"rule.create",
+		() => ({
+			id: "ru1",
+			name: "Auto triage",
+			trigger: pick([
+				{ kind: "issue.created" },
+				{ kind: "issue.updated", fields: ["status"] },
+				{ kind: "bogus" },
+			]),
+			conditions: [],
+			actions: pick([
+				[{ kind: "setStatus", status: "triage" }],
+				[],
+				[{ kind: "assign", memberId: null }],
+			]),
+		}),
+	],
+	["rule.update", () => ({ id: "ru1", patch: pick([{ enabled: false }, { name: "R" }, {}]) })],
+	["rule.delete", () => ({ id: "ru1" })],
+	[
+		"inbox.update",
+		() => ({
+			items: pick([[{ issueId: "i1", seen: 1 }], [], [{ issueId: "i1", seen: -1 }]]),
+			patch: pick([{ read: true }, { snoozedUntil: null }, { snoozedUntil: 1767225600000 }, {}]),
+		}),
+	],
+];
+const mutationInput = objectOr(() => {
+	if (random() < 0.04)
+		return pick([
+			{ name: "bogus", args: {} },
+			{ name: "issue.delete" },
+			{ args: {} },
+			[],
+			{ name: 1 },
+		]);
+	const entry = pick(VALID_MUTATIONS);
+	const args = entry[1]();
+	if (random() < 0.15) args.extra = pick([1, "x", undefined]);
+	if (random() < 0.1 && "id" in args) args.id = pick(["", 1, null]);
+	return { name: entry[0], args };
+});
+
 const pairs: { name: string; zod: z.ZodType; twin: v.GenericSchema; input: () => unknown }[] = [
 	{ name: "userText", zod: userText, twin: twin.userText, input: anything },
 	{ name: "issueFilters", zod: issueFilters, twin: twin.issueFilters, input: filters },
@@ -433,6 +709,12 @@ const pairs: { name: string; zod: z.ZodType; twin: v.GenericSchema; input: () =>
 				{ kind: "assign", memberId: "u1", extra: 1 },
 			]),
 		),
+	},
+	{
+		name: "mutationSchema",
+		zod: mutationSchema,
+		twin: twin.mutationSchema,
+		input: mutationInput,
 	},
 ];
 

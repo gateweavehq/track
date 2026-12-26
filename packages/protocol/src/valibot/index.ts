@@ -20,6 +20,7 @@ export {
 	id,
 	labelColor,
 	labelName,
+	mutationSchema,
 	priority,
 	projectHealth,
 	projectName,

@@ -1,17 +1,24 @@
 import * as v from "valibot";
-import { MAX_CYCLE_WEEKS } from "../cycles";
+import { isTimeZone, MAX_CYCLE_WEEKS } from "../cycles";
 import {
+	AGENT_CHANGE_KINDS,
+	ISSUE_LAYOUTS,
 	ISSUE_PRIORITIES,
+	MAX_ACTIVE_HOLDS,
 	MAX_AUTOMATION_MONTHS,
+	MAX_LABELS_PER_ISSUE,
 	MEMBER_ROLES,
 	PROJECT_HEALTHS,
 	PROJECT_STATUSES,
 	RELATION_TYPES,
 } from "../domain";
+import { MAX_REPEAT_EVERY, REPEAT_UNITS } from "../repeat";
 import { MAX_RULE_ACTIONS, MAX_RULE_CONDITIONS, RULE_TRIGGER_FIELDS } from "../rules";
 import { STATUS_CATEGORIES, STATUS_KEY_PATTERN } from "../statuses";
 import { isWellFormedText, MALFORMED_TEXT } from "../text";
 import { isoDateTimeOffset } from "./datetime";
+import { issueDisplay } from "./display";
+import { issueFilters } from "./filters";
 import { plain } from "./issues";
 import { maxChars, minChars } from "./length";
 
@@ -274,3 +281,563 @@ export const ruleFields = {
 	conditions: v.pipe(v.array(ruleCondition), v.maxLength(MAX_RULE_CONDITIONS)),
 	actions: v.pipe(v.array(ruleAction), v.minLength(1), v.maxLength(MAX_RULE_ACTIONS)),
 };
+
+/** At most this many activities one `activity.undoBatch` reverses, as `../mutations` has it. */
+const MAX_BATCH_UNDO_ACTIVITIES = 20;
+/** Inbox items one `inbox.update` changes at most, as `../mutations` has it. */
+const MAX_INBOX_BATCH = 500;
+
+const intIn = (min: number, max?: number) =>
+	max === undefined
+		? v.pipe(
+				v.number(),
+				v.integer(),
+				v.check((input: number) => Number.isSafeInteger(input)),
+				v.minValue(min),
+			)
+		: v.pipe(
+				v.number(),
+				v.integer(),
+				v.check((input: number) => Number.isSafeInteger(input)),
+				v.minValue(min),
+				v.maxValue(max),
+			);
+
+const nonEmptyPatch = <T extends v.ObjectEntries>(entries: T) =>
+	v.pipe(
+		v.partial(v.object(entries)),
+		v.check((input) => Object.keys(input as object).length > 0, "Empty patch"),
+	);
+
+const commentBodyTwin = text(MAX_COMMENT_BODY_LENGTH, 1);
+
+/** When it was first written in the tracker it is imported from, as `importedCreatedAt` in `../mutations`. */
+const importedCreatedAt = v.optional(intIn(Date.UTC(2000, 0, 1)));
+
+const timeZone = v.pipe(
+	v.string(),
+	minChars(1),
+	maxChars(64),
+	v.check(isTimeZone, "Not a time zone"),
+);
+
+const templateTitle = v.pipe(v.string(), v.check(isWellFormedText, MALFORMED_TEXT), maxChars(512));
+
+const templateRepeat = plain(
+	v.object({
+		every: intIn(1, MAX_REPEAT_EVERY),
+		unit: v.picklist(REPEAT_UNITS),
+		startsOn: calendarDate,
+		timeZone,
+	}),
+);
+
+const templateFieldsTwin = {
+	name: text(64, 1),
+	title: templateTitle,
+	description,
+	priority,
+	labelIds: v.pipe(v.array(id), v.maxLength(MAX_LABELS_PER_ISSUE)),
+	assigneeId: v.nullable(id),
+	repeat: v.nullable(templateRepeat),
+};
+
+const cycleNameTwin = text(64, 1);
+
+const cycleSettings = plain(
+	v.object({
+		weeks: intIn(1, MAX_CYCLE_WEEKS),
+		timeZone,
+		startsOn: calendarDate,
+	}),
+);
+
+const laneText = v.pipe(v.string(), minChars(1), maxChars(128));
+
+const holdLabel = v.pipe(v.string(), v.regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/), maxChars(128));
+
+/** What `effectiveCommentRouting` makes of a routing in `../mutations`: the default is no routing at all. */
+const effectiveRouting = <
+	T extends {
+		type: string;
+		waiting_on: string[];
+		requires_reply: boolean;
+		due_at?: string;
+		supersedes?: string;
+		ack_of?: string;
+	},
+>(
+	value: T,
+): T | undefined =>
+	value.type === "status" &&
+	value.waiting_on.length === 0 &&
+	!value.requires_reply &&
+	!value.due_at &&
+	!value.ack_of &&
+	!value.supersedes
+		? undefined
+		: value;
+
+const routingOptional = v.optional(v.pipe(commentRouting, v.transform(effectiveRouting)));
+
+const sortOrderTwin = sortOrder;
+
+/** The variants of `mutationSchema` in `../mutations`, twin for twin. */
+export const mutationSchema = v.variant("name", [
+	v.object({
+		name: v.literal("team.create"),
+		args: plain(v.object({ id, key: teamKey, name: teamName })),
+	}),
+	v.object({
+		name: v.literal("team.update"),
+		args: plain(
+			v.object({
+				id,
+				patch: nonEmptyPatch({
+					key: teamKey,
+					name: teamName,
+					cycles: v.nullable(cycleSettings),
+					archiveAfterMonths: v.nullable(automationMonths),
+					closeAfterMonths: v.nullable(automationMonths),
+					intakeForm: v.boolean(),
+					intakeEmail: v.boolean(),
+				}),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("status.create"),
+		args: plain(
+			v.object({
+				teamId: id,
+				key: statusKey,
+				name: statusName,
+				category: statusCategory,
+				color: v.optional(v.nullable(labelColor), null),
+				sortOrder: sortOrderTwin,
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("status.update"),
+		args: plain(
+			v.object({
+				teamId: id,
+				key: statusKey,
+				patch: nonEmptyPatch({
+					name: statusName,
+					category: statusCategory,
+					color: v.nullable(labelColor),
+					sortOrder: sortOrderTwin,
+				}),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("status.delete"),
+		args: plain(v.object({ teamId: id, key: statusKey, moveTo: statusKey })),
+	}),
+	v.object({
+		name: v.literal("issue.create"),
+		args: plain(
+			v.object({
+				id,
+				teamId: id,
+				title,
+				description: v.optional(description, null),
+				status: v.optional(statusKey),
+				priority: v.optional(priority, 0),
+				assigneeId: v.optional(v.nullable(id), null),
+				projectId: v.optional(v.nullable(id), null),
+				cycleId: v.optional(v.nullable(id), null),
+				parentId: v.optional(v.nullable(id), null),
+				startDate: v.optional(v.nullable(calendarDate), null),
+				dueDate: v.optional(v.nullable(calendarDate), null),
+				estimate: v.optional(v.nullable(estimate), null),
+				labelIds: v.optional(v.pipe(v.array(id), v.maxLength(MAX_LABELS_PER_ISSUE)), []),
+				sortOrder: sortOrderTwin,
+				createdAt: importedCreatedAt,
+				intake: v.optional(v.boolean()),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("issue.update"),
+		args: plain(
+			v.object({
+				id,
+				baseVersion: intIn(0),
+				patch: nonEmptyPatch({
+					title,
+					description,
+					status: statusKey,
+					priority,
+					assigneeId: v.nullable(id),
+					projectId: v.nullable(id),
+					cycleId: v.nullable(id),
+					parentId: v.nullable(id),
+					startDate: v.nullable(calendarDate),
+					dueDate: v.nullable(calendarDate),
+					estimate: v.nullable(estimate),
+					sortOrder: sortOrderTwin,
+				}),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("activity.undo"),
+		args: plain(v.strictObject({ activityId: id, issueId: id })),
+	}),
+	v.object({
+		name: v.literal("activity.undoBatch"),
+		args: plain(
+			v.strictObject({
+				issueId: id,
+				activityIds: v.pipe(
+					v.array(id),
+					v.minLength(2),
+					v.maxLength(MAX_BATCH_UNDO_ACTIVITIES),
+					v.check((ids) => new Set(ids).size === ids.length, "Select each activity once"),
+				),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("issue.delete"),
+		args: plain(v.object({ id })),
+	}),
+	v.object({
+		name: v.literal("issue.archive"),
+		args: plain(v.object({ id, archived: v.boolean() })),
+	}),
+	v.object({
+		name: v.literal("issue.accept"),
+		args: plain(v.object({ id, status: v.optional(statusKey) })),
+	}),
+	v.object({
+		name: v.literal("issue.decline"),
+		args: plain(
+			v.object({
+				id,
+				reply: v.optional(plain(v.object({ id, body: commentBodyTwin }))),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("issue.approve"),
+		args: plain(
+			v.object({
+				id,
+				issueId: id,
+				issueVersion: intIn(1),
+				lane: laneText,
+				bindingId: laneText,
+				expiresAt: intIn(1),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("issue.revokeApproval"),
+		args: plain(v.object({ id })),
+	}),
+	v.object({
+		name: v.literal("holds.initialize"),
+		args: plain(
+			v.object({
+				entries: v.pipe(
+					v.array(
+						plain(
+							v.object({
+								id,
+								label: holdLabel,
+								kind: v.picklist(["release", "incident"]),
+							}),
+						),
+					),
+					v.maxLength(MAX_ACTIVE_HOLDS),
+				),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("holds.set"),
+		args: plain(
+			v.object({
+				id,
+				label: holdLabel,
+				kind: v.picklist(["release", "incident"]),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("holds.clear"),
+		args: plain(v.object({ id })),
+	}),
+	v.object({
+		name: v.literal("issue.addLabel"),
+		args: plain(v.object({ id, labelId: id })),
+	}),
+	v.object({
+		name: v.literal("issue.removeLabel"),
+		args: plain(v.object({ id, labelId: id })),
+	}),
+	v.object({
+		name: v.literal("label.create"),
+		args: plain(v.object({ id, name: labelName, color: labelColor })),
+	}),
+	v.object({
+		name: v.literal("label.update"),
+		args: plain(
+			v.object({
+				id,
+				patch: nonEmptyPatch({ name: labelName, color: labelColor }),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("label.delete"),
+		args: plain(v.object({ id })),
+	}),
+	v.object({
+		name: v.literal("project.create"),
+		args: plain(
+			v.object({
+				id,
+				name: projectName,
+				description: v.optional(description, null),
+				status: v.optional(projectStatus, "planned"),
+				leadId: v.optional(v.nullable(id), null),
+				targetDate: v.optional(v.nullable(calendarDate), null),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("project.update"),
+		args: plain(
+			v.object({
+				id,
+				patch: nonEmptyPatch({
+					name: projectName,
+					description,
+					status: projectStatus,
+					leadId: v.nullable(id),
+					targetDate: v.nullable(calendarDate),
+				}),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("project.delete"),
+		args: plain(v.object({ id })),
+	}),
+	v.object({
+		name: v.literal("projectUpdate.create"),
+		args: plain(
+			v.object({
+				id,
+				projectId: id,
+				health: projectHealth,
+				body: commentBodyTwin,
+				createdAt: importedCreatedAt,
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("projectUpdate.update"),
+		args: plain(
+			v.object({
+				id,
+				patch: nonEmptyPatch({ health: projectHealth, body: commentBodyTwin }),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("projectUpdate.delete"),
+		args: plain(v.object({ id })),
+	}),
+	v.object({
+		name: v.literal("cycle.update"),
+		args: plain(
+			v.object({
+				id,
+				patch: nonEmptyPatch({ name: v.nullable(cycleNameTwin) }),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("comment.create"),
+		args: plain(
+			v.object({
+				id,
+				issueId: id,
+				body: commentBodyTwin,
+				routing: routingOptional,
+				createdAt: importedCreatedAt,
+				idempotencyFingerprint: v.optional(v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/))),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("comment.update"),
+		args: plain(v.object({ id, body: commentBodyTwin })),
+	}),
+	v.object({
+		name: v.literal("comment.delete"),
+		args: plain(v.object({ id })),
+	}),
+	v.object({
+		name: v.literal("relation.create"),
+		args: plain(
+			v.object({
+				id,
+				type: v.picklist(RELATION_TYPES),
+				issueId: id,
+				relatedIssueId: id,
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("relation.delete"),
+		args: plain(v.object({ id })),
+	}),
+	v.object({
+		name: v.literal("view.create"),
+		args: plain(
+			v.object({
+				id,
+				name: viewName,
+				personal: v.optional(v.boolean(), false),
+				layout: v.picklist(ISSUE_LAYOUTS),
+				filters: issueFilters,
+				display: v.nullish(issueDisplay),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("view.update"),
+		args: plain(
+			v.object({
+				id,
+				patch: nonEmptyPatch({
+					name: viewName,
+					personal: v.boolean(),
+					layout: v.picklist(ISSUE_LAYOUTS),
+					filters: issueFilters,
+					display: v.nullable(issueDisplay),
+				}),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("view.delete"),
+		args: plain(v.object({ id })),
+	}),
+	v.object({
+		name: v.literal("template.create"),
+		args: plain(
+			v.object({
+				id,
+				teamId: id,
+				name: templateFieldsTwin.name,
+				title: v.optional(templateFieldsTwin.title, ""),
+				description: v.optional(description, null),
+				priority: v.optional(priority, 0),
+				labelIds: v.optional(templateFieldsTwin.labelIds, []),
+				assigneeId: v.optional(v.nullable(id), null),
+				repeat: v.optional(v.nullable(templateRepeat), null),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("template.update"),
+		args: plain(
+			v.object({
+				id,
+				patch: nonEmptyPatch(templateFieldsTwin),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("template.delete"),
+		args: plain(v.object({ id })),
+	}),
+	v.object({
+		name: v.literal("agent.update"),
+		args: plain(
+			v.object({
+				id,
+				patch: nonEmptyPatch({
+					proposes: v.pipe(
+						v.array(v.picklist(AGENT_CHANGE_KINDS)),
+						v.maxLength(AGENT_CHANGE_KINDS.length),
+					),
+				}),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("proposal.accept"),
+		args: plain(v.object({ id })),
+	}),
+	v.object({
+		name: v.literal("proposal.dismiss"),
+		args: plain(v.object({ id })),
+	}),
+	v.object({
+		name: v.literal("issue.subscribe"),
+		args: plain(v.object({ issueId: id, subscribed: v.boolean() })),
+	}),
+	v.object({
+		name: v.literal("team.followIntake"),
+		args: plain(v.object({ teamId: id, following: v.boolean() })),
+	}),
+	v.object({
+		name: v.literal("rule.create"),
+		args: plain(
+			v.object({
+				id,
+				name: ruleName,
+				enabled: v.optional(v.boolean(), true),
+				trigger: ruleTrigger,
+				conditions: v.pipe(v.array(ruleCondition), v.maxLength(MAX_RULE_CONDITIONS)),
+				actions: v.pipe(v.array(ruleAction), v.minLength(1), v.maxLength(MAX_RULE_ACTIONS)),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("rule.update"),
+		args: plain(
+			v.object({
+				id,
+				patch: nonEmptyPatch({
+					name: ruleName,
+					enabled: v.boolean(),
+					trigger: ruleTrigger,
+					conditions: v.pipe(v.array(ruleCondition), v.maxLength(MAX_RULE_CONDITIONS)),
+					actions: v.pipe(v.array(ruleAction), v.minLength(1), v.maxLength(MAX_RULE_ACTIONS)),
+				}),
+			}),
+		),
+	}),
+	v.object({
+		name: v.literal("rule.delete"),
+		args: plain(v.object({ id })),
+	}),
+	v.object({
+		name: v.literal("inbox.update"),
+		args: plain(
+			v.object({
+				items: v.pipe(
+					v.array(plain(v.object({ issueId: id, seen: intIn(0) }))),
+					v.minLength(1),
+					v.maxLength(MAX_INBOX_BATCH),
+				),
+				patch: nonEmptyPatch({
+					read: v.boolean(),
+					archived: v.boolean(),
+					snoozedUntil: v.nullable(intIn(0)),
+				}),
+			}),
+		),
+	}),
+]);
