@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { githubRepository, RUN_STATES, RUN_WAIT_REASONS } from "./sources";
-import { userText } from "./text";
+import { RUN_STATES, RUN_WAIT_REASONS, WORK_RUN_EXECUTORS } from "./source-limits";
+import { githubRepository } from "./sources";
+import { userText } from "./text-schema";
 
 const issue = z
 	.string()
@@ -10,12 +11,6 @@ const issue = z
 const id = z.uuid().toLowerCase();
 const attemptId = id;
 const REPORT_URL_MAX = 1024;
-/**
- * Who may claim a registered work request. The registration names one, and a claim from another
- * is refused, so work registered for a cloud run never quietly runs on the local host.
- */
-export const WORK_RUN_EXECUTORS = ["local-runner", "cloud"] as const;
-export type WorkRunExecutor = (typeof WORK_RUN_EXECUTORS)[number];
 const executor = z.enum(WORK_RUN_EXECUTORS).default("local-runner");
 export const workRunToken = z.string().regex(/^gwh_[A-Za-z0-9_-]{43}$/);
 export const workRunTokenHash = z.string().regex(/^[a-f0-9]{64}$/);

@@ -1,4 +1,5 @@
-import { z } from "zod";
+// Plain functions only: `userText`, the schema, lives in text-schema.ts, so the browser loads no Zod
+// for these.
 
 /**
  * Why a text was refused. NUL characters and lone surrogates are invisible, so the message names
@@ -32,6 +33,3 @@ export function cutText(text: string, max: number): string {
 	const splits = last >= 0xd800 && last <= 0xdbff && text.length > max;
 	return text.slice(0, splits ? max - 1 : max);
 }
-
-/** A string of user text. Every free-text field of the protocol starts from it. */
-export const userText = z.string().refine(isWellFormedText, MALFORMED_TEXT);

@@ -3,30 +3,11 @@ import type { Comment, Issue, IssueRelation, Project, ProjectUpdate, Proposal } 
 import type { CommentRouting } from "./mutations";
 import type { Signal, Source } from "./sources";
 import type { StatusCategory } from "./statuses";
+import { WEBHOOK_EVENTS, type WebhookEventType } from "./webhook-events";
 
-/**
- * Webhooks tell other services, such as an agent's trigger, about changes as they happen. Each
- * delivery is a POST signed per the Standard Webhooks spec (https://www.standardwebhooks.com):
- * `webhook-id`, `webhook-timestamp` and `webhook-signature` headers, with a `whsec_` secret.
- */
-export const WEBHOOK_EVENTS = [
-	"issue.created",
-	"issue.updated",
-	"issue.deleted",
-	"comment.created",
-	"comment.updated",
-	"comment.deleted",
-	"proposal.created",
-	"proposal.updated",
-	"proposal.accepted",
-	"proposal.dismissed",
-	"relation.created",
-	"relation.deleted",
-	"project_update.created",
-	"project_update.updated",
-	"project_update.deleted",
-] as const;
-export type WebhookEventType = (typeof WEBHOOK_EVENTS)[number];
+// Webhooks tell other services, such as an agent's trigger, about changes as they happen. Each
+// delivery is a POST signed per the Standard Webhooks spec (https://www.standardwebhooks.com):
+// `webhook-id`, `webhook-timestamp` and `webhook-signature` headers, with a `whsec_` secret.
 
 /** Sent only when an admin asks for a test delivery, whatever the webhook subscribes to. */
 export const WEBHOOK_TEST_EVENT = "webhook.test";
