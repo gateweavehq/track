@@ -1,12 +1,51 @@
 import type { Comment, Member } from "@gateweave/track-protocol";
 
+/** The kind word after a seat header, such as `question` or `review-request`. */
+const KIND = /^\s*([a-z][a-z-]*)/;
+
 /**
- * A first line such as `[Codex → Claude Orchestrator Local, cc Product] question · TRK-1 · …`:
+ * Reads a first line such as `[Codex → Claude Orchestrator Local, cc Product] question · TRK-1 · …`:
  * how the agents' seats address each other. They write through a person's connection, so the
- * author alone does not tell their comments from that person's own. Both names must be there,
- * and a bracket that opens a Markdown link (`[Design → checkout](…)`) is a person's text.
+ * author alone does not tell their comments from that person's own.
+ *
+ * Read by position, never by a pattern that can backtrack, so a long line costs one pass. The
+ * header is the first bracket, which must close on the same line and hold one arrow with a name
+ * on each side. A bracket that is a Markdown link is a person's text: inline (`[a → b](…)`), by
+ * reference (`[a → b][ref]`, `[a → b][]`), a reference definition (`[a → b]: …`), or a shortcut
+ * reference whose definition is in the comment.
  */
-const SEAT_HEADER = /^\[([^\]→]*\S[^\]→]*)→([^\]→]*\S[^\]→]*)\](?!\()\s*([a-z][a-z-]*)?/;
+function seatHeader(firstLine: string, body: string): { to: string; kind: string } | null {
+	if (!firstLine.startsWith("[")) return null;
+	const close = firstLine.indexOf("]");
+	if (close < 0) return null;
+	const inside = firstLine.slice(1, close);
+	const arrow = inside.indexOf("→");
+	if (arrow < 0 || inside.indexOf("→", arrow + 1) >= 0) return null;
+	const from = inside.slice(0, arrow);
+	const to = inside.slice(arrow + 1);
+	if (!from.trim() || !to.trim()) return null;
+	const next = firstLine[close + 1];
+	if (next === "(" || next === "[" || next === ":") return null;
+	if (definesReference(body, inside)) return null;
+	return { to, kind: KIND.exec(firstLine.slice(close + 1))?.[1] ?? "" };
+}
+
+/** Whether `body` defines a Markdown reference `[label]: …`, labels compared as Markdown does. */
+function definesReference(body: string, label: string): boolean {
+	const wanted = referenceLabel(label);
+	for (const line of body.split("\n")) {
+		const start = line.length - line.trimStart().length;
+		if (start > 3 || line[start] !== "[") continue;
+		const close = line.indexOf("]", start);
+		if (close < 0 || line[close + 1] !== ":") continue;
+		if (referenceLabel(line.slice(start + 1, close)) === wanted) return true;
+	}
+	return false;
+}
+
+function referenceLabel(label: string): string {
+	return label.trim().split(/\s+/).join(" ").toLowerCase();
+}
 
 /** A line that says who a request waits for, such as `waiting on: Maya, then a reviewer`. */
 const WAITING_ON = /^waiting on:(.*)$/im;
@@ -34,12 +73,11 @@ export function inAgentLog(
 ): boolean {
 	const body = comment.body.trimStart();
 	const firstLine = body.split("\n", 1)[0] ?? "";
-	const header = SEAT_HEADER.exec(firstLine);
+	const header = seatHeader(firstLine, body);
 	if (!header) return author?.role === "agent";
-	const type = header[3] ?? "";
-	if (type === DECISION) return false;
-	if (REQUESTS.has(type)) {
-		const addressed = [header[2] ?? "", WAITING_ON.exec(body)?.[1] ?? ""].join(" ");
+	if (header.kind === DECISION) return false;
+	if (REQUESTS.has(header.kind)) {
+		const addressed = [header.to, WAITING_ON.exec(body)?.[1] ?? ""].join(" ");
 		return !people.some((name) => names(addressed, name));
 	}
 	return true;

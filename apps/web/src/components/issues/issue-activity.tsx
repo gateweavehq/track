@@ -144,6 +144,7 @@ function ActivitySection({
 			comments.filter((comment) => !inLog.has(comment.id)),
 		);
 	}, [issue, activity, comments, logged]);
+	const edits = useCommentEdits();
 	const role = useMyRole();
 	const canUndo = !readOnly && issue.archivedAt === null && role !== "agent";
 	const reverted = useMemo(
@@ -313,7 +314,7 @@ function ActivitySection({
 						}
 					>
 						{entry.kind === "comment" ? (
-							<CommentItem comment={entry.comment} readOnly={readOnly} />
+							<CommentItem comment={entry.comment} readOnly={readOnly} edits={edits} />
 						) : (
 							<HistoryItem
 								teamId={issue.teamId}
@@ -381,8 +382,37 @@ function ActivitySection({
 				))}
 			</ol>
 			{!readOnly && <CommentComposer issueId={issue.id} />}
-			{logged.length > 0 && <AgentLog comments={logged} readOnly={readOnly} />}
+			{logged.length > 0 && <AgentLog comments={logged} readOnly={readOnly} edits={edits} />}
 		</section>
+	);
+}
+
+/**
+ * Which comments are being edited, and the text typed so far, kept by the card rather than by each
+ * comment. A comment leaves the page while the agent log is closed, and moves between the log and
+ * the comments when the members it names change; an edit and its unsaved text survive both.
+ */
+interface CommentEdits {
+	editing: ReadonlySet<string>;
+	drafts: Map<string, string>;
+	start(id: string): void;
+	stop(id: string): void;
+}
+
+function useCommentEdits(): CommentEdits {
+	const [editing, setEditing] = useState<ReadonlySet<string>>(() => new Set());
+	const drafts = useRef(new Map<string, string>());
+	return useMemo(
+		() => ({
+			editing,
+			drafts: drafts.current,
+			start: (id) => setEditing((ids) => new Set(ids).add(id)),
+			stop: (id) => {
+				drafts.current.delete(id);
+				setEditing((ids) => new Set([...ids].filter((other) => other !== id)));
+			},
+		}),
+		[editing],
 	);
 }
 
@@ -401,7 +431,15 @@ function commentInHash(hash: string): string | null {
  * The comments agents wrote to each other, closed until someone opens it. A link to a comment in
  * it (`#comment-<id>`) opens it and scrolls there, so nothing an agent wrote is out of reach.
  */
-function AgentLog({ comments, readOnly }: { comments: Comment[]; readOnly: boolean }) {
+function AgentLog({
+	comments,
+	readOnly,
+	edits,
+}: {
+	comments: Comment[];
+	readOnly: boolean;
+	edits: CommentEdits;
+}) {
 	const [open, setOpen] = useState(false);
 	const listId = useId();
 	const ids = useMemo(() => new Set(comments.map((comment) => comment.id)), [comments]);
@@ -410,20 +448,23 @@ function AgentLog({ comments, readOnly }: { comments: Comment[]; readOnly: boole
 	// Going to any other address forgets it, so coming back to the same link follows it again.
 	const followed = useRef<string | null>(null);
 	const seen = useRef<string | null>(null);
+	// The comment a followed link should bring into view, scrolled to once its row is on the page.
+	// Going to another address drops it, so an older link never scrolls over a newer one.
+	const [target, setTarget] = useState<string | null>(null);
 	useEffect(() => {
 		function follow() {
 			const hash = window.location.hash;
 			if (hash !== seen.current) {
 				seen.current = hash;
 				followed.current = null;
+				setTarget(null);
 			}
 			if (hash === followed.current) return;
 			const id = commentInHash(hash);
 			if (!id || !ids.has(id)) return;
 			followed.current = hash;
 			setOpen(true);
-			// After the list has rendered.
-			requestAnimationFrame(() => document.getElementById(`comment-${id}`)?.scrollIntoView());
+			setTarget(id);
 		}
 		follow();
 		window.addEventListener("hashchange", follow);
@@ -433,6 +474,14 @@ function AgentLog({ comments, readOnly }: { comments: Comment[]; readOnly: boole
 			window.removeEventListener("popstate", follow);
 		};
 	}, [ids]);
+	// After the render that put the row on the page, whether the log was closed or already open.
+	useEffect(() => {
+		if (!target || !open) return;
+		const row = document.getElementById(`comment-${target}`);
+		if (!row) return;
+		row.scrollIntoView();
+		setTarget(null);
+	}, [target, open, comments]);
 	return (
 		<div className="border-t pt-4">
 			<Button
@@ -450,7 +499,7 @@ function AgentLog({ comments, readOnly }: { comments: Comment[]; readOnly: boole
 				{open &&
 					comments.map((comment) => (
 						<li key={comment.id} id={`comment-${comment.id}`}>
-							<CommentItem comment={comment} readOnly={readOnly} />
+							<CommentItem comment={comment} readOnly={readOnly} edits={edits} />
 						</li>
 					))}
 			</ol>
@@ -885,15 +934,24 @@ function Strong({ children, title }: { children: ReactNode; title?: string }) {
 	);
 }
 
-function CommentItem({ comment, readOnly }: { comment: Comment; readOnly: boolean }) {
+function CommentItem({
+	comment,
+	readOnly,
+	edits,
+}: {
+	comment: Comment;
+	readOnly: boolean;
+	edits: CommentEdits;
+}) {
 	const client = useSyncClient();
 	const { userId } = useWorkspace();
 	const role = useMyRole();
 	const members = useMembersById();
 	const rules = useRulesById();
 	const author = members.get(comment.authorId);
-	const [editing, setEditing] = useState(false);
 	const [confirmDelete, setConfirmDelete] = useState(false);
+	const editing = edits.editing.has(comment.id);
+	const setEditing = (on: boolean) => (on ? edits.start(comment.id) : edits.stop(comment.id));
 	const mine = comment.authorId === userId;
 	const canDelete = !readOnly && (mine || isAdmin(role));
 	// A requester's reply by email is by Email, as the request is.
@@ -951,7 +1009,8 @@ function CommentItem({ comment, readOnly }: { comment: Comment; readOnly: boolea
 			</header>
 			{editing ? (
 				<CommentForm
-					initial={comment.body}
+					initial={edits.drafts.get(comment.id) ?? comment.body}
+					onDraft={(body) => edits.drafts.set(comment.id, body)}
 					submitLabel="Save"
 					label="Edit comment"
 					autoFocus
@@ -1006,6 +1065,7 @@ function CommentForm({
 	autoFocus,
 	onSubmit,
 	onCancel,
+	onDraft,
 }: {
 	initial?: string;
 	submitLabel: string;
@@ -1014,8 +1074,13 @@ function CommentForm({
 	autoFocus?: boolean;
 	onSubmit: (body: string) => boolean;
 	onCancel?: () => void;
+	/** Hears every change to the text, so an unsaved edit can outlive this box. */
+	onDraft?: (body: string) => void;
 }) {
 	const [body, setBody] = useState(initial);
+	useEffect(() => {
+		onDraft?.(body);
+	}, [body, onDraft]);
 	const textarea = useRef<HTMLTextAreaElement>(null);
 	const files = useAttachFiles(textarea, setBody);
 	const mentions = useMentions(textarea, setBody);

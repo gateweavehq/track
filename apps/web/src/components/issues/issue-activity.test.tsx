@@ -403,6 +403,77 @@ describe("the agent log", () => {
 		expect(page.getByRole("button", { name: "Agent log (3)" })).toBeTruthy();
 	});
 
+	/** Opens the edit box of the owner's comment `id` and types `text` into it. */
+	function editTo(page: ReturnType<typeof renderActivity>, id: string, text: string) {
+		const row = page.container.querySelector(`#comment-${id}`) as HTMLElement;
+		const more = within(row).getByRole("button", { name: /More for the comment/ });
+		fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
+		fireEvent.click(page.getByRole("menuitem", { name: "Edit" }));
+		fireEvent.change(page.getByRole("textbox", { name: "Edit comment" }), {
+			target: { value: text },
+		});
+	}
+
+	it("keeps an unsaved edit when the log closes and opens again", () => {
+		seed();
+		const page = renderActivity(issue);
+		const toggle = () => page.getByRole("button", { name: /Agent log/ });
+		fireEvent.click(toggle());
+		editTo(page, "seat", "[Codex → Product] status · rewritten, not saved");
+		fireEvent.click(toggle());
+		expect(page.queryByRole("textbox", { name: "Edit comment" })).toBeNull();
+		fireEvent.click(toggle());
+		const box = page.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
+		expect(box.value).toBe("[Codex → Product] status · rewritten, not saved");
+		expect(mutate).not.toHaveBeenCalled();
+	});
+
+	it("keeps an unsaved edit when the comment moves out of the log", () => {
+		seed();
+		comments = [
+			...comments,
+			comment("maya", "owner", "[Product → Maya] question · TRK-1 · which font?", 7_000),
+		];
+		const page = renderActivity(issue);
+		// Maya is not in the directory yet, so nobody the question names is a person here.
+		fireEvent.click(page.getByRole("button", { name: "Agent log (3)" }));
+		editTo(page, "maya", "[Product → Maya] question · which font, serif or not?");
+		members = new Map([...members, ["maya", member("maya", "Maya", "member")]]);
+		page.rerender(activityPage(issue));
+		expect(page.getByRole("button", { name: "Agent log (2)" })).toBeTruthy();
+		const box = page.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
+		expect(box.value).toBe("[Product → Maya] question · which font, serif or not?");
+	});
+
+	it("scrolls to a linked comment once its row is on the page, closed log or open", () => {
+		const scrolled: string[] = [];
+		const spy = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(function (
+			this: HTMLElement,
+		) {
+			scrolled.push(this.id);
+		});
+		try {
+			seed();
+			window.location.hash = "#comment-seat";
+			const page = renderActivity(issue);
+			expect(scrolled).toEqual(["comment-seat"]);
+			act(() => {
+				window.location.hash = "#comment-agent";
+				window.dispatchEvent(new HashChangeEvent("hashchange"));
+			});
+			expect(page.getByRole("button", { name: /Agent log/ }).getAttribute("aria-expanded")).toBe(
+				"true",
+			);
+			expect(scrolled).toEqual(["comment-seat", "comment-agent"]);
+			// A sync that adds a comment scrolls nowhere: the link was followed.
+			comments = [...comments, comment("later", "owner", "One more thing.", 6_000)];
+			page.rerender(activityPage(issue));
+			expect(scrolled).toEqual(["comment-seat", "comment-agent"]);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
 	it("stays closed for a link to a comment in sight, and is absent without agent talk", () => {
 		seed();
 		window.location.hash = "#comment-person";

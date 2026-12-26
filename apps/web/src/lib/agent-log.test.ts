@@ -87,3 +87,39 @@ it("finds a Turkish name in capitals, and any i the name was typed with", () => 
 	const english = personNames([{ name: "Ivan Ilić", role: "member" }]);
 	expect(inAgentLog(comment("[Codex → IVAN] question · x"), person, english)).toBe(false);
 });
+
+it("reads a long line without a header in one pass", () => {
+	// A pattern that backtracked took seconds on these (track#620 review).
+	for (const body of [
+		`[${"a".repeat(20_000)}→${"b".repeat(20_000)}`,
+		`[${"a ".repeat(20_000)}→${" b".repeat(20_000)}`,
+		`[${"→".repeat(20_000)}]`,
+	]) {
+		const started = performance.now();
+		expect(inAgentLog(comment(body), person)).toBe(false);
+		expect(performance.now() - started).toBeLessThan(50);
+	}
+});
+
+it("ends the header at its first closing bracket", () => {
+	// A later bracket is no part of the recipient, so the kind is still read.
+	expect(inAgentLog(comment("[Agent → Product] decision · approved [done]"), person)).toBe(false);
+	expect(
+		inAgentLog(comment("[Agent → Maya] question · choose [red] or [blue]"), person, ["Maya"]),
+	).toBe(false);
+	expect(inAgentLog(comment("[Agent → Product] status · see [done]"), person)).toBe(true);
+});
+
+it("keeps a person's reference links in sight", () => {
+	for (const body of [
+		"[Design → checkout][ref] Please review this.\n\n[ref]: https://example.com",
+		"[Design → checkout][] Please review this.\n\n[design → checkout]: https://example.com",
+		"[Design → checkout] Please review this.\n\n[DESIGN  →  checkout]: https://example.com",
+		"[Design → checkout]: https://example.com",
+	])
+		expect(inAgentLog(comment(body), person), body).toBe(false);
+	// A definition of some other label does not make a seat header a link.
+	expect(
+		inAgentLog(comment("[Codex → Product] status · x\n\n[ref]: https://example.com"), person),
+	).toBe(true);
+});
