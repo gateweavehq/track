@@ -19,9 +19,6 @@ beforeAll(async () => {
 	({ d1: real, dispose } = await migratedD1("session-of-test"));
 	// As the Worker tests do, so that a test can make people at will.
 	await real.prepare("UPDATE deployment SET sign_up = 'open' WHERE id = 1").run();
-});
-
-beforeAll(async () => {
 	invitationFixture = await invitationReadFixture();
 });
 

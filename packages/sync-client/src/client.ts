@@ -233,7 +233,7 @@ export class SyncClient {
 
 		this.#replica.addPending(...pending);
 		// One message per mutation, as for one at a time, which a tab of an earlier build still reads.
-		this.#write(
+		void this.#write(
 			(p) => p.addPending(...pending),
 			pending.map((each): TabMessage => ({ type: "mutation", pending: each })),
 		);
@@ -528,13 +528,13 @@ export class SyncClient {
 				return;
 			case "ack": {
 				const { id, version } = message;
-				this.#write((p) => p.removePending(id), { type: "ack", id, version });
+				void this.#write((p) => p.removePending(id), { type: "ack", id, version });
 				this.#settle(id, version);
 				return;
 			}
 			case "reject": {
 				const { id } = message;
-				this.#write((p) => p.removePending(id), message);
+				void this.#write((p) => p.removePending(id), message);
 				this.#rejected(id, message.reason, message.message);
 				return;
 			}
@@ -552,13 +552,17 @@ export class SyncClient {
 			return;
 		}
 		const version = this.#replica.version;
-		this.#write((p) => p.applyOps(ops, version), { type: "delta", from, to, ops }, { state: true });
+		void this.#write(
+			(p) => p.applyOps(ops, version),
+			{ type: "delta", from, to, ops },
+			{ state: true },
+		);
 	}
 
 	#applySnapshot(snapshot: Snapshot): void {
 		this.#replica.reset(snapshot);
 		this.#setStatus({ loaded: true });
-		this.#write((p) => p.replace(snapshot), { type: "reload" }, { state: true });
+		void this.#write((p) => p.replace(snapshot), { type: "reload" }, { state: true });
 	}
 
 	/** The server cannot catch this replica up incrementally: start over from a snapshot. */
@@ -679,7 +683,7 @@ export class SyncClient {
 				continue;
 			}
 			const { id } = pending;
-			this.#write((p) => p.removePending(id), {
+			void this.#write((p) => p.removePending(id), {
 				type: "reject",
 				id,
 				reason: "expired",

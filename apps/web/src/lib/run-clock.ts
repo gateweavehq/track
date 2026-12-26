@@ -9,7 +9,7 @@ import { isUnfinishedRun, type RunSignal } from "./runs";
 export function useRunClock(runs: readonly RunSignal[]): number {
 	const live = runs.some((run) => isUnfinishedRun(run.state));
 	const [tick, setTick] = useState(0);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the clock is read again whenever the runs change or the timer fires.
+	// oxlint-disable-next-line react-hooks/exhaustive-deps -- the clock is read again whenever the runs change or the timer fires.
 	const now = useMemo(() => Date.now(), [runs, tick]);
 	useEffect(() => {
 		if (!live) return;

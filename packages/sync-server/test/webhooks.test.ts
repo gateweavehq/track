@@ -17,7 +17,7 @@ import type { MemberProfile, WebhookResult, WorkspaceLink } from "../src";
 import { advanceCycles } from "../src/cycles";
 import * as schema from "../src/db/schema";
 import { fromBase64, sealedKeyId, toBase64, webhookSealer } from "../src/webhook-secrets";
-import { RETRY_DELAYS_MS } from "../src/webhooks";
+import { pruneDeliveries, RETRY_DELAYS_MS } from "../src/webhooks";
 import { freshWorkspace, type Workspace } from "./client";
 import { webhookSecretSettings } from "./worker";
 
@@ -156,6 +156,17 @@ async function deliver(workspace: Workspace) {
 			if (unsettled.length > 0) throw new Error(`${unsettled.length} deliveries are unsettled`);
 		},
 		{ timeout: 5000, interval: 10 },
+	);
+}
+
+/** The bodies the workspace's deliveries hold, which no answer of the object shows. */
+function storedBodies(workspace: Workspace): Promise<string[]> {
+	return runInDurableObject(workspace, (_, state) =>
+		drizzle(state.storage, { schema })
+			.select({ payload: schema.webhookDeliveries.payload })
+			.from(schema.webhookDeliveries)
+			.all()
+			.map((row) => row.payload),
 	);
 }
 
@@ -931,6 +942,63 @@ describe("delivery", () => {
 		]);
 	});
 
+	it("keeps a delivery's body only while it may still be sent", async () => {
+		const received = receiver((count) => (count === 1 ? 500 : 200));
+		const workspace = await workspaceWithTeams();
+		await createHook(workspace);
+		await createIssue(workspace, owner, "issue-1");
+
+		await deliver(workspace);
+		// The retry needs it.
+		expect(await storedBodies(workspace)).toEqual([received[0]?.body]);
+
+		await skipBackoff(workspace);
+		await deliver(workspace);
+		expect(received[1]?.body).toBe(received[0]?.body);
+		expect(await deliveries(workspace)).toMatchObject([
+			{ status: "delivered", event: "issue.created", attempts: 2, responseStatus: 200 },
+		]);
+		expect(await storedBodies(workspace)).toEqual([""]);
+	});
+
+	it("keeps no body of a delivery it gave up on", async () => {
+		receiver(() => 503);
+		const workspace = await workspaceWithTeams();
+		await createHook(workspace);
+		await createIssue(workspace, owner, "issue-1");
+		for (const _ of [...RETRY_DELAYS_MS, "the first try"]) {
+			await skipBackoff(workspace);
+			await deliver(workspace);
+		}
+		expect(await deliveries(workspace)).toMatchObject([
+			{ status: "failed", error: "The receiver answered 503" },
+		]);
+		expect(await storedBodies(workspace)).toEqual([""]);
+	});
+
+	it("takes the bodies out of deliveries that finished before it did so", async () => {
+		const received = receiver(() => 500);
+		const workspace = await workspaceWithTeams();
+		await createHook(workspace);
+		await createIssue(workspace, owner, "issue-1");
+		await deliver(workspace);
+		await runInDurableObject(workspace, (_, state) => {
+			const db = drizzle(state.storage, { schema });
+			const [waiting] = db.select().from(schema.webhookDeliveries).all();
+			if (!waiting) throw new Error("Nothing was queued");
+			const finished = { ...waiting, nextAttemptAt: null, updatedAt: Date.now() };
+			db.insert(schema.webhookDeliveries)
+				.values([
+					{ ...finished, id: "old-delivered", status: "delivered" },
+					{ ...finished, id: "old-failed", status: "failed" },
+				])
+				.run();
+			pruneDeliveries(db, Date.now());
+		});
+		expect((await storedBodies(workspace)).sort()).toEqual(["", "", received[0]?.body]);
+		expect(await deliveries(workspace)).toHaveLength(3);
+	});
+
 	it("counts an unreachable receiver as a failure", async () => {
 		vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Network connection lost"));
 		const workspace = await workspaceWithTeams();
@@ -1042,6 +1110,7 @@ describe("filters", () => {
 		expect(await deliveries(workspace)).toMatchObject([
 			{ status: "failed", error: "Webhook paused" },
 		]);
+		expect(await storedBodies(workspace)).toEqual([""]);
 	});
 
 	it("drops what was waiting about a team the webhook no longer hears", async () => {

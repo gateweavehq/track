@@ -133,11 +133,11 @@ describe("sealing team intake keys", () => {
 			intake_form_key: FORM_KEY,
 			intake_form_key_hash: null,
 		});
-		await runInDurableObject(workspace, (_, state) => {
+		await runInDurableObject(workspace, async (_, state) => {
 			state.storage.sql.exec(
 				`update teams set intake_form_key_hash = null where id = '${TEAM_ID}'`,
 			);
-			state.storage.delete("intakeKeyBackfill");
+			await state.storage.delete("intakeKeyBackfill");
 		});
 
 		expect(await workspace.intakeForm(FORM_KEY)).toEqual({
@@ -268,7 +268,7 @@ describe("sealing team intake keys", () => {
 		webhookSecretSettings.SECRETS_KEY = KEY_A;
 		const { workspace } = await setup();
 		// 105 plaintext legacy rows over as many teams, planted whole and synthetic.
-		await runInDurableObject(workspace, (_, state) => {
+		await runInDurableObject(workspace, async (_, state) => {
 			for (let n = 0; n < 105; n++) {
 				const key = (n + 4096).toString(16).padStart(32, "0");
 				state.storage.sql.exec(
@@ -276,7 +276,7 @@ describe("sealing team intake keys", () => {
 					 values ('planted-${n}', 'K${n}', 'Team ${n}', '${key}', '[]', 0, 1, 1)`,
 				);
 			}
-			state.storage.delete("intakeKeyBackfill");
+			await state.storage.delete("intakeKeyBackfill");
 		});
 
 		// The wake pass covers the first page and no more; the object's own alarm continues it.

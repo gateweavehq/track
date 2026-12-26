@@ -76,8 +76,14 @@ const HOUR = 60 * MINUTE;
 /** The waits before each retry, so a delivery gets one attempt more than there are delays. */
 export const RETRY_DELAYS_MS = [5_000, 5 * MINUTE, 30 * MINUTE, 2 * HOUR, 5 * HOUR, 10 * HOUR];
 
-/** Finished deliveries are kept this long, for settings to show. */
+/** Finished deliveries are kept this long, without their bodies, for settings to show. */
 export const DELIVERY_RETENTION_MS = 7 * 24 * HOUR;
+
+/**
+ * What a finished delivery holds for a body. Nothing sends or shows it again, and a comment's
+ * holds the comment and its whole issue, so a week of them outgrew the comments themselves.
+ */
+const NO_BODY = "";
 
 const RECENT_DELIVERIES = 10;
 const BATCH_SIZE = 50;
@@ -659,7 +665,7 @@ function dropUnwanted(db: Db, webhook: schema.WebhookRow, now: number): void {
 	for (const [error, ids] of dropped) {
 		for (let start = 0; start < ids.length; start += ID_CHUNK) {
 			db.update(d)
-				.set({ status: "failed", error, nextAttemptAt: null, updatedAt: now })
+				.set({ status: "failed", error, payload: NO_BODY, nextAttemptAt: null, updatedAt: now })
 				.where(and(inArray(d.id, ids.slice(start, start + ID_CHUNK)), eq(d.status, "pending")))
 				.run();
 		}
@@ -769,13 +775,25 @@ export function nextDeliveryAt(db: Db): number | null {
 	return row?.at ?? null;
 }
 
-/** Drops finished deliveries past their retention. Runs with compaction. */
+/**
+ * Drops finished deliveries past their retention, and the bodies of those that finished before
+ * bodies went with the last attempt. Runs with compaction.
+ */
 export function pruneDeliveries(db: Db, now: number): void {
 	db.delete(schema.webhookDeliveries)
 		.where(
 			and(
 				ne(schema.webhookDeliveries.status, "pending"),
 				lt(schema.webhookDeliveries.updatedAt, now - DELIVERY_RETENTION_MS),
+			),
+		)
+		.run();
+	db.update(schema.webhookDeliveries)
+		.set({ payload: NO_BODY })
+		.where(
+			and(
+				ne(schema.webhookDeliveries.status, "pending"),
+				ne(schema.webhookDeliveries.payload, NO_BODY),
 			),
 		)
 		.run();
@@ -889,6 +907,7 @@ function recordOutcome(db: Db, claim: Claim, outcome: Outcome, now: number): voi
 	db.update(schema.webhookDeliveries)
 		.set({
 			status,
+			...(status !== "pending" && { payload: NO_BODY }),
 			attempts: claim.attempts,
 			responseStatus: outcome.responseStatus,
 			error: outcome.error,

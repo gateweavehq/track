@@ -7,7 +7,7 @@
  */
 export { issueDisplay } from "./display";
 export { issueFilters } from "./filters";
-export { formatIssues, plain } from "./issues";
+export { formatIssues, plain, plainRecord } from "./issues";
 export { maxChars, minChars } from "./length";
 export { notificationSettingsPatch } from "./notifications";
 export { userText } from "./text";

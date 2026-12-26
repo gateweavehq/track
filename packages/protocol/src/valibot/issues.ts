@@ -14,17 +14,21 @@ export function plain<TSchema extends v.GenericSchema>(schema: TSchema) {
 	return v.lazy((input) => (Array.isArray(input) ? notAnArray : schema));
 }
 
-/** A path as `z.prettifyError` writes it: `statuses[0]`, `sort.column`, `labels["a b"]`. */
+/** A path as `z.prettifyError` writes it: `statuses[0]`, `sort.column`, `labels["a b"]`, even an empty key. */
 function pathText(issue: v.BaseIssue<unknown>): string {
-	let text = "";
+	// Segments are counted, not the text so far: an empty key writes nothing but still takes a dot.
+	const segments: string[] = [];
 	for (const item of issue.path ?? []) {
 		const key: unknown = item.key;
-		if (typeof key === "number") text += `[${key}]`;
+		if (typeof key === "number") segments.push(`[${key}]`);
 		else if (typeof key !== "string" || /[^\w$]/.test(key))
-			text += `[${JSON.stringify(String(key))}]`;
-		else text += text ? `.${key}` : key;
+			segments.push(`[${JSON.stringify(String(key))}]`);
+		else {
+			if (segments.length) segments.push(".");
+			segments.push(key);
+		}
 	}
-	return text;
+	return segments.join("");
 }
 
 /**
@@ -37,8 +41,45 @@ export function formatIssues(issues: readonly v.BaseIssue<unknown>[]): string {
 	const sorted = [...issues].sort((a, b) => (a.path?.length ?? 0) - (b.path?.length ?? 0));
 	for (const issue of sorted) {
 		lines.push(`✖ ${issue.message}`);
-		const path = pathText(issue);
-		if (path) lines.push(`  → at ${path}`);
+		if (issue.path?.length) lines.push(`  → at ${pathText(issue)}`);
 	}
 	return lines.join("\n");
+}
+
+/** Zod's `isPlainObject`: an object made by `{}` or `Object.create(null)`, not a Date, a Map or a class's own. */
+function isPlainObject(input: unknown): input is Record<PropertyKey, unknown> {
+	if (typeof input !== "object" || input === null || Array.isArray(input)) return false;
+	const ctor: unknown = (input as { constructor?: unknown }).constructor;
+	if (ctor === undefined || typeof ctor !== "function") return true;
+	const prototype: unknown = ctor.prototype;
+	if (typeof prototype !== "object" || prototype === null || Array.isArray(prototype)) return false;
+	return Object.hasOwn(prototype, "isPrototypeOf");
+}
+
+const notAPlainObject = v.custom<never>(
+	() => false,
+	(issue) => `Invalid type: Expected Object but received ${issue.received}`,
+);
+
+/**
+ * A record as Zod's `record` and `partialRecord` read one. Valibot's `record` takes any object, so
+ * `new Date(0)` would pass as `{}`, and it skips the keys `constructor` and `prototype` where Zod
+ * checks them like any other. So this takes only a plain object, as Zod does, and holds every own
+ * enumerable key to `key` first, leaving out `__proto__`, which Zod leaves out too.
+ */
+export function plainRecord<
+	TKey extends v.GenericSchema<string, string | number | symbol>,
+	TValue extends v.GenericSchema,
+>(key: TKey, value: TValue) {
+	const record = v.record(key, value);
+	const badKey = v.custom<never>(() => false, "Invalid key");
+	return v.lazy((input) => {
+		if (!isPlainObject(input)) return notAPlainObject;
+		for (const name of Reflect.ownKeys(input)) {
+			if (name === "__proto__" || !Object.prototype.propertyIsEnumerable.call(input, name))
+				continue;
+			if (typeof name !== "string" || !v.is(key, name)) return badKey;
+		}
+		return record;
+	});
 }
