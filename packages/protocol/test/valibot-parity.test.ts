@@ -50,10 +50,25 @@ const strings = [
 	"broken \ud83d",
 	"\udc00",
 	"👩🏽‍💻",
+	// Lengths straddling a limit where code points and UTF-16 units differ: Zod counts code points.
+	"😀".repeat(64),
+	"😀".repeat(65),
+	`${"😀".repeat(32)}${"x".repeat(32)}`,
+	`${"😀".repeat(32)}${"x".repeat(33)}`,
+	"👩🏽‍💻".repeat(16),
+	"👩🏽‍💻".repeat(17),
+	"e\u0301".repeat(32),
+	"e\u0301".repeat(33),
+	"\ud83d".repeat(64),
 	"current",
 	"next",
 	" padded ",
 ];
+// Values that pass, so that filters with several properties are still accepted often enough.
+const ids = ["eng", "a", "x".repeat(64), "😀".repeat(64), "👩🏽‍💻".repeat(16)];
+const keys = ["review", "a", "in_progress"];
+const id = () => (random() < 0.5 ? pick(ids) : pick(strings));
+const key = () => (random() < 0.5 ? pick(keys) : pick(strings));
 const scalars = [null, undefined, 0, 1, 4, 5, -1, 1.5, true, "1", {}, [], [1]];
 const anything = (): unknown => (random() < 0.6 ? pick(strings) : pick(scalars));
 const list = (item: () => unknown, max: number): unknown => {
@@ -65,13 +80,13 @@ const objectOr = (make: () => unknown) => () => (random() < 0.05 ? pick(scalars)
 const extra = () => (random() < 0.1 ? { extra: anything() } : {});
 
 const filters = objectOr(() => ({
-	teamIds: maybe(() => list(() => pick(strings), 50)),
-	statuses: maybe(() => list(() => pick(strings), 100)),
+	teamIds: maybe(() => list(id, 50)),
+	statuses: maybe(() => list(key, 100)),
 	priorities: maybe(() => list(() => pick([0, 1, 2, 3, 4, 5, "1", null]), 5)),
-	assigneeIds: maybe(() => list(() => (random() < 0.3 ? null : pick(strings)), 100)),
-	projectIds: maybe(() => list(() => (random() < 0.3 ? null : pick(strings)), 100)),
-	cycles: maybe(() => list(() => (random() < 0.3 ? null : pick(strings)), 100)),
-	labelIds: maybe(() => list(() => pick(strings), 50)),
+	assigneeIds: maybe(() => list(() => (random() < 0.3 ? null : id()), 100)),
+	projectIds: maybe(() => list(() => (random() < 0.3 ? null : id()), 100)),
+	cycles: maybe(() => list(() => (random() < 0.3 ? null : id()), 100)),
+	labelIds: maybe(() => list(id, 50)),
 	due: maybe(() => pick(["overdue", "week", "none", "soon", null, 1])),
 	...extra(),
 }));
@@ -147,6 +162,29 @@ describe("Valibot twins answer as the Zod schemas do", () => {
 			expect(v.safeParse(pair.twin, []).success, pair.name).toBe(false);
 		}
 		expect(v.safeParse(twin.issueDisplay, { sort: [] }).success).toBe(false);
+	});
+});
+
+describe("string lengths", () => {
+	it("count code points, as Zod does, so an emoji counts once", () => {
+		const zod = z.string().min(1).max(64);
+		const twin64 = v.pipe(v.string(), twin.minChars(1), twin.maxChars(64));
+		for (const text of [
+			"😀".repeat(64),
+			"😀".repeat(65),
+			"👩🏽‍💻".repeat(16),
+			"👩🏽‍💻".repeat(17),
+			"",
+			"x",
+		]) {
+			expect(v.safeParse(twin64, text).success, JSON.stringify(text)).toBe(
+				zod.safeParse(text).success,
+			);
+		}
+		const result = v.safeParse(twin64, "😀".repeat(65));
+		expect(!result.success && result.issues[0]?.message).toBe(
+			"Invalid length: Expected <=64 but received 65",
+		);
 	});
 });
 
