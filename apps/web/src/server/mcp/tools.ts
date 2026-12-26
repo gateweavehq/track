@@ -1423,6 +1423,9 @@ export function createTrackServer(
 			description: "Comments on an issue as you. Everyone in the workspace sees it at once.",
 			inputSchema: strictInput("add_comment", {
 				...commentRoutingFields.shape,
+				waiting_on: commentRoutingFields.shape.waiting_on.describe(
+					"Who answers, each as the member's id, email or exact name as the directory shows it. An unknown or ambiguous name is refused with the names that work.",
+				),
 				workspace: workspaceInput,
 				key: keyInput,
 				body: z.string().trim().min(1).max(100_000).describe(MENTION_HELP),
