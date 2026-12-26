@@ -1,19 +1,23 @@
 import {
 	GROUP_BYS,
+	githubRepository,
 	ISSUE_LAYOUTS,
 	issueDisplay,
 	issueFilters,
 	ORDER_BYS,
+	RUN_EXECUTORS,
 	RUN_STATES,
 	WORK_RUN_EXECUTORS,
 } from "@gateweave/track-protocol";
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { inboxSearch } from "./inbox";
 import { clientIdInput, consentRequestInput } from "./oauth";
 import { removeSubscriptionInput, subscriptionInput } from "./push";
 import { isPushEndpoint } from "./push-services";
 import * as search from "./route-search";
+import { runsOverviewSearch } from "./runs-overview";
 import { serverInput } from "./server-input";
 import { issuePageSearch } from "./views";
 import { waitingInput } from "./waiting";
@@ -79,6 +83,13 @@ const was = {
 		columns: issueDisplay.shape.columns.catch(undefined),
 		// A column and a direction, such as `dueDate.desc`.
 		sort: z.string().max(40).optional().catch(undefined),
+	}),
+	inboxSearch: z.object({
+		tab: z.enum(["snoozed", "archived"]).optional().catch(undefined),
+	}),
+	runsOverviewSearch: z.object({
+		executor: z.enum(RUN_EXECUTORS).optional().catch(undefined),
+		repository: githubRepository.optional().catch(undefined),
 	}),
 	workRunApproval: z.object({
 		requestId: z.string(),
@@ -227,6 +238,31 @@ const pairs: { name: keyof typeof was; next: v.GenericSchema; input: () => unkno
 			props: maybe(() => (random() < 0.6 ? ["status", "priority"] : anything())),
 			columns: maybe(() => (random() < 0.6 ? ["title", "status"] : anything())),
 			sort: maybe(() => pick(["dueDate.desc", "title.asc", "x".repeat(41), "😀".repeat(41), 1])),
+		})),
+	},
+	{
+		name: "inboxSearch",
+		next: inboxSearch,
+		input: objectOr(() => ({
+			tab: maybe(() => pick(["snoozed", "archived", "inbox", 1, null])),
+		})),
+	},
+	{
+		name: "runsOverviewSearch",
+		next: runsOverviewSearch,
+		input: objectOr(() => ({
+			executor: maybe(() => pick([...RUN_EXECUTORS, "bogus", 1])),
+			repository: maybe(() =>
+				pick([
+					"Acme/Site",
+					"acme/site",
+					"not a repository",
+					"a/b/c",
+					"",
+					7,
+					"x".repeat(201) + "/y",
+				]),
+			),
 		})),
 	},
 	{
