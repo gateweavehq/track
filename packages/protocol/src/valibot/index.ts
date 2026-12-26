@@ -5,6 +5,8 @@
  * schemas go, and these take their names, once `mutations.ts` has its twin too, because a Valibot
  * schema cannot sit inside a Zod one.
  */
+
+export { isoDateTimeOffset } from "./datetime";
 export { issueDisplay, issueDisplayEntries } from "./display";
 export { email } from "./email";
 export { issueFilterEntries, issueFilters } from "./filters";

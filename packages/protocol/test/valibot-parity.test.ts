@@ -928,6 +928,34 @@ describe("Valibot twins answer as the Zod schemas do", () => {
 		});
 	}
 
+	it("takes a question or review request that names nobody only with requires_reply: false (#615)", () => {
+		for (const type of ["question", "review-request"]) {
+			for (const requires_reply of [true, false, undefined]) {
+				const input = {
+					type,
+					waiting_on: [],
+					...(requires_reply === undefined ? {} : { requires_reply }),
+				};
+				const zodAnswer = commentRouting.safeParse(input);
+				const twinAnswer = v.safeParse(twin.commentRouting, input);
+				expect(twinAnswer.success, `${type} requires_reply ${requires_reply}`).toBe(
+					zodAnswer.success,
+				);
+				if (zodAnswer.success && twinAnswer.success)
+					expect(twinAnswer.output).toStrictEqual(zodAnswer.data);
+			}
+		}
+		// The named cases: nobody, both types.
+		expect(commentRouting.safeParse({ type: "question", requires_reply: false }).success).toBe(
+			true,
+		);
+		expect(
+			v.safeParse(twin.commentRouting, { type: "question", requires_reply: false }).success,
+		).toBe(true);
+		expect(commentRouting.safeParse({ type: "question" }).success).toBe(false);
+		expect(v.safeParse(twin.commentRouting, { type: "question" }).success).toBe(false);
+	});
+
 	it("refuses an array where an object belongs, as Zod does", () => {
 		for (const pair of pairs.slice(1)) {
 			expect(pair.zod.safeParse([]).success, pair.name).toBe(false);

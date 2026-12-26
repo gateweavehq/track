@@ -158,6 +158,19 @@ type RoutingInput = {
 	outcome?: "approved" | "declined" | "blocked";
 };
 
+// The pre-transform rule of #615 on the raw input: a question or review request with nobody
+// named passes only when the caller wrote requires_reply: false with their own hand. undefined
+// is not false here, though the normalization later defaults both to false.
+const routingPreRulePasses = (input: RoutingInput) =>
+	(input.waiting_on?.length ?? 0) > 0 ||
+	(input.type !== "question" && input.type !== "review-request") ||
+	input.requires_reply === false;
+
+const PRE_RULE_MESSAGE =
+	"A request must name at least one recipient, or set requires_reply to false when it waits on someone outside the workspace.";
+
+const PRE_RULE_FAILED = Symbol("routing-pre-rule-failed");
+
 const normalizeRouting = (input: RoutingInput) => {
 	const waiting_on = [...new Set(input.waiting_on ?? [])].sort();
 	return {
@@ -173,10 +186,7 @@ const normalizeRouting = (input: RoutingInput) => {
 
 const routingRuleMessages = (value: ReturnType<typeof normalizeRouting>): string[] => {
 	const messages: string[] = [];
-	if (
-		value.waiting_on.length === 0 &&
-		!(!value.requires_reply && value.type !== "question" && value.type !== "review-request")
-	)
+	if (value.waiting_on.length === 0 && value.requires_reply)
 		messages.push("A request must name at least one recipient.");
 	if (value.ack_of && value.supersedes) messages.push("Use only one of ack_of and supersedes.");
 	if (value.outcome && !value.ack_of)
@@ -193,7 +203,16 @@ const routingPipe = (extraKeys: string[]) =>
 			const clean = { ...input } as Record<string, unknown>;
 			for (const key of Object.keys(clean))
 				if (ROUTING_KEYS.has(key) && clean[key] === undefined) delete clean[key];
-			return { ...clean, ...normalizeRouting(input) };
+			const out = { ...clean, ...normalizeRouting(input) } as Record<string, unknown>;
+			// The raw input's requires_reply is unreadable after the normalization, so the
+			// pre-transform rule's answer rides along hidden; the raw check reads it and deletes it.
+			if (!routingPreRulePasses(input))
+				Object.defineProperty(out, PRE_RULE_FAILED, {
+					value: true,
+					configurable: true,
+					writable: true,
+				});
+			return out as ReturnType<typeof normalizeRouting> & typeof clean;
 		}),
 		v.rawCheck((context) => {
 			// Strict keys first, then the refinements, both after the transform, as Zod reports
@@ -204,7 +223,16 @@ const routingPipe = (extraKeys: string[]) =>
 			const input = context.dataset.value;
 			if (!input || typeof input !== "object" || Array.isArray(input)) return;
 			// The normalization is idempotent, so it is computed here whether the transform ran or
-			// was skipped: the same messages either way.
+			// was skipped: the same messages either way. When the transform ran, the hidden mark
+			// says the raw input failed the pre-transform rule; when it was skipped, the value here
+			// is the raw input itself, so the rule is computed on it directly.
+			const preFailed =
+				PRE_RULE_FAILED in input
+					? true
+					: !routingPreRulePasses(input as Parameters<typeof routingPreRulePasses>[0]);
+			if (PRE_RULE_FAILED in input)
+				delete (input as Record<string | symbol, unknown>)[PRE_RULE_FAILED];
+			if (preFailed) context.addIssue({ message: PRE_RULE_MESSAGE });
 			const value = normalizeRouting(input as Parameters<typeof normalizeRouting>[0]);
 			for (const message of routingRuleMessages(value)) context.addIssue({ message });
 		}),

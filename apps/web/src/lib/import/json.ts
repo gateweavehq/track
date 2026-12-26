@@ -12,7 +12,11 @@ import {
 	STATUS_CATEGORIES,
 	statusId,
 } from "@gateweave/track-protocol";
-import { exportedSource, restoredSignal } from "@gateweave/track-protocol/valibot";
+import {
+	exportedSource,
+	isoDateTimeOffset,
+	restoredSignal,
+} from "@gateweave/track-protocol/valibot";
 import * as v from "valibot";
 import { EXPORT_FORMAT, EXPORT_VERSION } from "#/lib/export";
 import type {
@@ -71,7 +75,7 @@ const wholeArchivedIssue = v.object({
 /** What the import reads of an export. Unknown fields are ignored; later versions may add some. */
 const exportFile = v.object({
 	// Restored sources order their senders' events after it. Only they need it.
-	exportedAt: v.fallback(v.optional(v.pipe(v.string(), v.isoTimestamp())), undefined),
+	exportedAt: v.fallback(v.optional(isoDateTimeOffset), undefined),
 	workspace: v.optional(v.partial(v.object({ name: v.string() }))),
 	teams: v.array(v.object({ id: ref, key: v.string(), name: v.string() })),
 	// Exports made before teams had their own statuses have none: their keys are the built-in ones.
