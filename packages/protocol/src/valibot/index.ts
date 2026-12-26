@@ -9,6 +9,7 @@ export { issueDisplay, issueDisplayEntries } from "./display";
 export { issueFilterEntries, issueFilters } from "./filters";
 export { formatIssues, plain, plainRecord } from "./issues";
 export { maxChars, minChars } from "./length";
+export { archivedIssuesPage } from "./messages";
 export {
 	automationMonths,
 	calendarDate,

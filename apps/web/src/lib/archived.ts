@@ -2,13 +2,14 @@ import {
 	type Activity,
 	type ArchivedIssues,
 	type ArchivedIssuesPage,
-	archivedIssuesPage,
 	type Comment,
 	type Issue,
 	type IssueDetails,
 } from "@gateweave/track-protocol";
+import { archivedIssuesPage } from "@gateweave/track-protocol/valibot";
 import { useSyncStatus } from "@gateweave/track-sync-client/react";
 import { useCallback, useEffect, useState } from "react";
+import * as v from "valibot";
 
 // The replica holds an archived issue slim (see "Archive" in docs/architecture.md). These ask the
 // workspace's server for the rest, when there is a connection, and hand it to whoever asked: a
@@ -100,13 +101,14 @@ export async function fetchArchivedIssues(
 		// v0.21.0 asks for it.
 		if (after === null) query.set("page", "1");
 		else query.set("after", after);
-		const checked = archivedIssuesPage.safeParse(
+		const checked = v.safeParse(
+			archivedIssuesPage,
 			await read<unknown>(`${base(slug)}/archive?${query}`, signal),
 		);
 		// Not a page, such as a server from before pages, whose answer has no `next`: reading on
 		// would ask for `after=undefined` again and again.
 		if (!checked.success) throw new Error("The server's answer is not a page of the archive");
-		const page = checked.data as unknown as ArchivedIssuesPage;
+		const page = checked.output as unknown as ArchivedIssuesPage;
 		for (const issue of page.issues) issues.set(issue.id, issue);
 		for (const comment of page.comments) comments.set(comment.id, comment);
 		for (const activity of page.activities) activities.set(activity.id, activity);
