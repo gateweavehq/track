@@ -8,6 +8,36 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.60.0] - 2026-12-26
+
+Webhooks now say whom a comment waits for, and only the repository's own people move issues with an
+open pull request. There is no sync protocol change (it stays at 38), no migration, and nothing to do
+before you update.
+
+### Added
+
+- **Comment webhooks carry the comment's routing.** `comment.created`, `comment.updated` and
+  `comment.deleted` now send `data.comment.routing` when the comment has one, with the same fields
+  `list_changes` returns. A receiver can see whom a request waits for without reading the change feed.
+  An ordinary comment has no such key.
+  ([#599](https://github.com/gateweavehq/track/pull/599))
+
+### Fixed
+
+- **A stranger's pull request no longer moves an issue.** On a public repository anybody can open a
+  pull request whose title names an issue. It is still linked, but only one by an owner, member or
+  collaborator changes the issue's status. Merging still closes what it closes.
+  ([#598](https://github.com/gateweavehq/track/pull/598))
+- **Text with characters that cannot be stored is refused or cleaned openly.** A panel position with
+  one used to be changed without a word; it is now refused with a clear code. A file name with one
+  stopped the upload; it now gets a safe character, and its cleaned name no longer changes when it is
+  cleaned again. ([#599](https://github.com/gateweavehq/track/pull/599))
+
+### Changed
+
+- **The quickstart says how to turn on the MCP endpoint** of a self-hosted copy.
+  ([#597](https://github.com/gateweavehq/track/pull/597))
+
 ## [0.59.1] - 2026-12-25
 
 A browser tab no longer keeps the name of a page you have left. There is no sync protocol change (it
