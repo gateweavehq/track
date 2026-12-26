@@ -287,6 +287,15 @@ describe("issues", () => {
 	it("search_issues refuses search text one character over its limit", async () => {
 		refused(await call("search_issues", { text: "x".repeat(201) }), /text/);
 	});
+
+	it("search_issues finds by a status named 99 times, more than the 100 values SQL binds", async () => {
+		// With the team, the limit and the offset, each name a bound value of its own was 103.
+		const { status } = await issue("ENG-1");
+		const found = succeeded(
+			await call("search_issues", { team: "ENG", status: Array(99).fill(status), limit: 200 }),
+		);
+		expect(found.issues.map((one: { key: string }) => one.key)).toContain("ENG-1");
+	});
 });
 
 describe("comments", () => {

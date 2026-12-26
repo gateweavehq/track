@@ -51,9 +51,11 @@ import {
 	type WebhookPatch,
 	workRunTokenHash,
 } from "@gateweave/track-protocol";
+import { formatIssues } from "@gateweave/track-protocol/valibot";
 import { eq, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
+import * as v from "valibot";
 import { z } from "zod";
 import migrations from "../drizzle/migrations";
 import { findArchivedIssues, findArchivedIssuesPage, findIssueDetails } from "./archive";
@@ -1372,17 +1374,17 @@ export class WorkspaceDO extends DurableObject {
 	#panel<T>(
 		member: MemberProfile,
 		input: unknown,
-		shape: z.ZodType<T>,
+		shape: v.GenericSchema<unknown, T>,
 		fn: (row: schema.MemberRow, data: T) => PanelView,
 	): WebhookResult<PanelView> {
 		if (this.#move) return { ok: false, reason: "conflict", message: MOVING_MESSAGE };
 		const profile = memberProfile.safeParse(member);
-		const parsed = shape.safeParse(input);
+		const parsed = v.safeParse(shape, input);
 		if (!profile.success || !parsed.success)
 			return {
 				ok: false,
 				reason: "invalid",
-				message: parsed.error ? z.prettifyError(parsed.error) : "Invalid member profile",
+				message: parsed.issues ? formatIssues(parsed.issues) : "Invalid member profile",
 			};
 		// A delayed panel request cannot re-admit a member removed since the gateway lookup.
 		const existing = this.#db
@@ -1395,7 +1397,7 @@ export class WorkspaceDO extends DurableObject {
 		const row = activeMember(this.#db, profile.data.id);
 		if (!row) return { ok: false, reason: "forbidden", message: "Not a workspace member" };
 		try {
-			return { ok: true, value: fn(row, parsed.data) };
+			return { ok: true, value: fn(row, parsed.output) };
 		} catch (error) {
 			if (!(error instanceof MutationRejected)) throw error;
 			return { ok: false, reason: error.reason, message: error.message };
@@ -1498,8 +1500,8 @@ export class WorkspaceDO extends DurableObject {
 	 * stores anything. Writes nothing.
 	 */
 	intakeDelivered(deliveryId: string): boolean {
-		const parsed = emailDeliveryId.safeParse(deliveryId);
-		return parsed.success && wasDelivered(this.#db, parsed.data);
+		const parsed = v.safeParse(emailDeliveryId, deliveryId);
+		return parsed.success && wasDelivered(this.#db, parsed.output);
 	}
 
 	/**
@@ -1507,9 +1509,9 @@ export class WorkspaceDO extends DurableObject {
 	 * filed already is taken again and files nothing.
 	 */
 	async fileRequest(input: unknown): Promise<boolean> {
-		const parsed = intakeRequest.safeParse(input);
+		const parsed = v.safeParse(intakeRequest, input);
 		if (!parsed.success) return false;
-		const request = parsed.data;
+		const request = parsed.output;
 		const { deliveryId } = request;
 		if (deliveryId && wasDelivered(this.#db, deliveryId)) return true;
 		// The key resolves beside the transaction, since its digest is asynchronous. What the
@@ -1559,9 +1561,9 @@ export class WorkspaceDO extends DurableObject {
 	 * filed already is taken again and files nothing.
 	 */
 	async fileReply(input: unknown): Promise<boolean> {
-		const parsed = requesterReply.safeParse(input);
+		const parsed = v.safeParse(requesterReply, input);
 		if (!parsed.success) return false;
-		const reply = parsed.data;
+		const reply = parsed.output;
 		const { deliveryId } = reply;
 		if (deliveryId && wasDelivered(this.#db, deliveryId)) return true;
 		// The key resolves beside the transaction, since opening seals is asynchronous. What the
@@ -1718,8 +1720,8 @@ export class WorkspaceDO extends DurableObject {
 		const session = socketSession.safeParse(parseJson(request.headers.get(SESSION_HEADER)));
 		if (!session.success) return new Response("Missing session", { status: 400 });
 
-		const link = workspaceLink.safeParse(parseJson(request.headers.get(LINK_HEADER)));
-		if (link.success) this.ctx.storage.transactionSync(() => saveLink(this.#db, link.data));
+		const link = v.safeParse(workspaceLink, parseJson(request.headers.get(LINK_HEADER)));
+		if (link.success) this.ctx.storage.transactionSync(() => saveLink(this.#db, link.output));
 
 		const { 0: client, 1: server } = new WebSocketPair();
 		this.ctx.acceptWebSocket(server);

@@ -1,11 +1,11 @@
 import {
 	INTAKE_EMAIL_ACTOR_ID,
 	INTAKE_FORM_ACTOR_ID,
-	userText,
 	type WebhookActor,
 } from "@gateweave/track-protocol";
+import { email, maxChars, minChars, userText } from "@gateweave/track-protocol/valibot";
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { z } from "zod";
+import * as v from "valibot";
 import * as schema from "./db/schema";
 import { emailDeliveryId } from "./email-deliveries";
 import { notifyOfRequest } from "./inbox";
@@ -57,26 +57,32 @@ export type IntakeChannel = keyof typeof CHANNELS;
  * form, a rate limit for email. The gateway also picks where it goes in the manual order, as
  * MCP's tools do.
  */
-export const intakeRequest = z.object({
-	via: z.enum(["form", "email"]),
-	key: z.string().max(64),
-	title: userText.trim().min(1).max(512),
-	description: userText.max(100_000).nullable(),
-	sortOrder: z.string().min(1).max(64),
+export const intakeRequest = v.object({
+	via: v.picklist(["form", "email"]),
+	key: v.pipe(v.string(), maxChars(64)),
+	title: v.pipe(userText, v.trim(), minChars(1), maxChars(512)),
+	/** Null for none; left out, the request is refused, as before. */
+	description: v.nullable(v.pipe(userText, maxChars(100_000))),
+	sortOrder: v.pipe(v.string(), minChars(1), maxChars(64)),
 	/**
 	 * Whoever filed it, to tell of the decision on it, if they left an address; with the
 	 * workspace's id, which the gateway checked in D1, for the email to name it.
 	 */
-	requester: z
-		.object({ workspaceId: z.string().min(1).max(64), email: z.email().max(254) })
-		.nullable()
-		.default(null),
+	requester: v.optional(
+		v.nullable(
+			v.object({
+				workspaceId: v.pipe(v.string(), minChars(1), maxChars(64)),
+				email: v.pipe(email(), maxChars(254)),
+			}),
+		),
+		null,
+	),
 	/** For email, which mail it is, so one delivered again files nothing more. */
-	deliveryId: emailDeliveryId.nullable().default(null),
+	deliveryId: v.optional(v.nullable(emailDeliveryId), null),
 	/** Server-side intake channels set this for respondent feedback that outbound webhooks must not copy. */
-	outboundExcluded: z.boolean().optional(),
+	outboundExcluded: v.optional(v.boolean()),
 });
-export type IntakeRequest = z.infer<typeof intakeRequest>;
+export type IntakeRequest = v.InferOutput<typeof intakeRequest>;
 
 export interface IntakeTarget {
 	teamId: string;

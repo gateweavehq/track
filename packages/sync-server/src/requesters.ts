@@ -1,6 +1,7 @@
-import { INTAKE_EMAIL_ACTOR_ID, userText, type WebhookActor } from "@gateweave/track-protocol";
+import { INTAKE_EMAIL_ACTOR_ID, type WebhookActor } from "@gateweave/track-protocol";
+import { email, maxChars, minChars, userText } from "@gateweave/track-protocol/valibot";
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
-import { z } from "zod";
+import * as v from "valibot";
 import * as schema from "./db/schema";
 import { emailDeliveryId } from "./email-deliveries";
 import { notifyOfReply } from "./inbox";
@@ -201,16 +202,16 @@ export function writeRequesterNotices(
 }
 
 /** A reply to a decision, as the email gateway passes it on, once its address checks out. */
-export const requesterReply = z.object({
-	key: z.string().max(64),
+export const requesterReply = v.object({
+	key: v.pipe(v.string(), maxChars(64)),
 	/** Who sent it, which must be whom the decision went to. */
-	from: z.email().max(254),
-	/** The reply's own text, quotes taken out, as Markdown. */
-	body: userText.trim().min(1).max(100_000),
-	/** Which mail it is, so one delivered again files nothing more. */
-	deliveryId: emailDeliveryId.nullable().default(null),
+	from: v.pipe(email(), maxChars(254)),
+	/** The reply's own text, quotes taken out, as Markdown, trimmed before its length counts. */
+	body: v.pipe(userText, v.trim(), minChars(1), maxChars(100_000)),
+	/** Which mail it is, so one delivered again files nothing more. Left out, null. */
+	deliveryId: v.optional(v.nullable(emailDeliveryId), null),
 });
-export type RequesterReply = z.infer<typeof requesterReply>;
+export type RequesterReply = v.InferOutput<typeof requesterReply>;
 
 /** Who may reply where: a reply key and the address the reply came from. */
 export interface ReplyAddress {

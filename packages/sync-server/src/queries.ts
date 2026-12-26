@@ -20,10 +20,10 @@ import {
 import {
 	and,
 	asc,
+	type Column,
 	count,
 	desc,
 	eq,
-	inArray,
 	isNotNull,
 	isNull,
 	max,
@@ -173,6 +173,11 @@ export function findIssuePage(db: Db, query: IssueQuery): IssuePage {
 	};
 }
 
+/** Whether the column holds one of these values, given as one bound JSON array. */
+function isOneOf(column: Column, values: readonly string[]): SQL {
+	return sql`${column} in (select value from json_each(${JSON.stringify([...new Set(values)])}))`;
+}
+
 function findIssueRows(
 	db: Db,
 	query: IssueQuery,
@@ -181,7 +186,9 @@ function findIssueRows(
 ): schema.IssueRow[] {
 	const filters: SQL[] = [isNull(schema.issues.deletedAt)];
 	if (query.teamId !== undefined) filters.push(eq(schema.issues.teamId, query.teamId));
-	if (query.statuses?.length) filters.push(inArray(schema.issues.status, [...query.statuses]));
+	// Each list is one bound value: SQL in a Durable Object takes at most 100, and 100 statuses
+	// with 100 cycles, the limit and the offset are more.
+	if (query.statuses?.length) filters.push(isOneOf(schema.issues.status, query.statuses));
 	if (query.assigneeId === null) filters.push(isNull(schema.issues.assigneeId));
 	else if (query.assigneeId !== undefined) {
 		filters.push(eq(schema.issues.assigneeId, query.assigneeId));
@@ -189,7 +196,7 @@ function findIssueRows(
 	if (query.projectId !== undefined) filters.push(eq(schema.issues.projectId, query.projectId));
 	if (query.cycleIds !== undefined) {
 		filters.push(
-			query.cycleIds.length > 0 ? inArray(schema.issues.cycleId, [...query.cycleIds]) : sql`0`,
+			query.cycleIds.length > 0 ? isOneOf(schema.issues.cycleId, query.cycleIds) : sql`0`,
 		);
 	}
 	if (query.parentId !== undefined) filters.push(eq(schema.issues.parentId, query.parentId));
