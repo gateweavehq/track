@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { renderMarkdown } from "./markdown-render";
 import fixtures from "./markdown-render.fixtures.json";
 import { MarkdownView } from "./markdown-view";
 
@@ -19,4 +20,30 @@ describe("renderMarkdown", () => {
 			expect(renderToStaticMarkup(<MarkdownView source={source} members={members} />)).toBe(html);
 		},
 	);
+});
+
+describe("what the fixtures did not have", () => {
+	it("keeps a footnote that only another footnote refers to", () => {
+		const html = renderToStaticMarkup(
+			<MarkdownView
+				source={"Text[^a]\n\n[^a]: First, see [^b].\n[^b]: Second."}
+				members={members}
+			/>,
+		);
+		expect(html).toContain("First, see ");
+		expect(html).toContain("Second.");
+		expect(html.match(/<li[ >]/g)).toHaveLength(2);
+	});
+
+	it("tells React that a box is not checked, so a changed page does not keep the old mark", () => {
+		const seen: unknown[] = [];
+		const input = (props: { checked?: boolean }) => {
+			seen.push(props.checked);
+			return null;
+		};
+		for (const source of ["- [x] done", "- [ ] done"]) {
+			renderToStaticMarkup(<div>{renderMarkdown(source, { input }, (url) => url)}</div>);
+		}
+		expect(seen).toEqual([true, false]);
+	});
 });
