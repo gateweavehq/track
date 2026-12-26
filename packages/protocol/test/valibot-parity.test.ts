@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { MAX_CYCLE_WEEKS } from "../src/cycles";
 import {
 	GROUP_BYS,
 	ISSUE_PROPERTIES,
@@ -9,6 +10,12 @@ import {
 	SORT_COLUMNS,
 	TABLE_COLUMNS,
 } from "../src/display";
+import {
+	ISSUE_PRIORITIES,
+	MAX_AUTOMATION_MONTHS,
+	PROJECT_HEALTHS,
+	PROJECT_STATUSES,
+} from "../src/domain";
 import { issueFilters } from "../src/filters";
 import {
 	NOTIFICATION_KINDS,
@@ -16,6 +23,7 @@ import {
 	notificationSettingsPatch,
 } from "../src/notifications";
 import { githubRepository } from "../src/sources";
+import { STATUS_CATEGORIES, STATUS_KEY_PATTERN } from "../src/statuses";
 import { MALFORMED_TEXT, userText } from "../src/text";
 import * as twin from "../src/valibot";
 import { formatIssues, plainRecord } from "../src/valibot";
@@ -140,6 +148,114 @@ const repository = () =>
 		"",
 	]);
 
+// The leaves of `../src/mutations` are not exported; these copies are word for word from it.
+const wasLeaves = {
+	id: z.string().min(1).max(64),
+	teamKey: z
+		.string()
+		.regex(/^[A-Z][A-Z0-9]{0,6}$/, "1-7 uppercase letters or digits, starting with a letter"),
+	teamName: userText.trim().min(1).max(64),
+	title: userText.trim().min(1).max(512),
+	statusName: userText.trim().min(1).max(32),
+	labelName: userText.trim().min(1).max(64),
+	projectName: userText.trim().min(1).max(64),
+	viewName: userText.trim().min(1).max(80),
+	description: userText.max(100_000).nullable(),
+	sortOrder: z.string().min(1).max(128),
+	statusKey: z
+		.string()
+		.regex(STATUS_KEY_PATTERN, "Lowercase letters, digits and underscores, starting with a letter"),
+	statusCategory: z.enum(STATUS_CATEGORIES),
+	projectStatus: z.enum(PROJECT_STATUSES),
+	projectHealth: z.enum(PROJECT_HEALTHS),
+	priority: z.literal(ISSUE_PRIORITIES),
+	labelColor: z.string().regex(/^#[0-9a-f]{6}$/, "A lowercase hex color, like #e5484d"),
+	estimate: z.number().int().min(0).max(1000),
+	automationMonths: z.number().int().min(1).max(MAX_AUTOMATION_MONTHS),
+	cycleWeeks: z.number().int().min(1).max(MAX_CYCLE_WEEKS),
+	calendarDate: z
+		.string()
+		.regex(/^\d{4}-\d{2}-\d{2}$/, "A date like 2026-03-31")
+		.refine((value) => {
+			const date = new Date(`${value}T00:00:00Z`);
+			return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
+		}, "Not a real calendar date"),
+};
+
+const numberish = () =>
+	pick([
+		0,
+		1,
+		5,
+		500,
+		1000,
+		1001,
+		-1,
+		1.5,
+		Number.NaN,
+		2 ** 53,
+		2 ** 53 + 1,
+		null,
+		"5",
+		undefined,
+		12,
+	]);
+const dateish = () =>
+	pick([
+		"2026-03-31",
+		"2026-02-28",
+		"2026-02-30",
+		"2024-02-29",
+		"2023-02-29",
+		"2026-13-01",
+		"2026-00-10",
+		"2026-1-5",
+		"not-a-date",
+		"",
+		1,
+		null,
+		"2026-12-31",
+		"0000-01-01",
+		"9999-12-31",
+	]);
+const keyish = () =>
+	pick(["ENG", "A", "AB1234", "AB12345", "AB123456", "eng", "1ENG", "ENG-1", "", "A1", 1, null]);
+const colorish = () =>
+	pick(["#e5484d", "#E5484D", "#fff", "#ffffff", "red", "#12345g", "", 1, null, "#a1b2c3"]);
+const priorityish = () => pick([...ISSUE_PRIORITIES, "urgent", 0, 1, null, [], ["urgent"]]);
+const textish = () =>
+	pick([
+		"",
+		"a",
+		"  padded  ",
+		"   ",
+		"x".repeat(31),
+		"x".repeat(32),
+		"x".repeat(33),
+		"x".repeat(63),
+		"x".repeat(64),
+		"x".repeat(65),
+		"x".repeat(80),
+		"x".repeat(81),
+		"x".repeat(128),
+		"x".repeat(129),
+		"x".repeat(512),
+		"x".repeat(513),
+		"x".repeat(100_000),
+		"x".repeat(100_001),
+		"😀".repeat(32),
+		"😀".repeat(33),
+		"\ud83d lone",
+		"has\0nul",
+		"😀".repeat(64),
+		"😀".repeat(65),
+		"  😀".repeat(40),
+		1,
+		null,
+		undefined,
+		[],
+	]);
+
 const pairs: { name: string; zod: z.ZodType; twin: v.GenericSchema; input: () => unknown }[] = [
 	{ name: "userText", zod: userText, twin: twin.userText, input: anything },
 	{ name: "issueFilters", zod: issueFilters, twin: twin.issueFilters, input: filters },
@@ -155,6 +271,51 @@ const pairs: { name: string; zod: z.ZodType; twin: v.GenericSchema; input: () =>
 		zod: githubRepository,
 		twin: twin.githubRepository,
 		input: repository,
+	},
+	{ name: "leaf:id", zod: wasLeaves.id, twin: twin.id, input: textish },
+	{ name: "leaf:teamKey", zod: wasLeaves.teamKey, twin: twin.teamKey, input: keyish },
+	{ name: "leaf:teamName", zod: wasLeaves.teamName, twin: twin.teamName, input: textish },
+	{ name: "leaf:title", zod: wasLeaves.title, twin: twin.title, input: textish },
+	{ name: "leaf:statusName", zod: wasLeaves.statusName, twin: twin.statusName, input: textish },
+	{ name: "leaf:labelName", zod: wasLeaves.labelName, twin: twin.labelName, input: textish },
+	{ name: "leaf:projectName", zod: wasLeaves.projectName, twin: twin.projectName, input: textish },
+	{ name: "leaf:viewName", zod: wasLeaves.viewName, twin: twin.viewName, input: textish },
+	{ name: "leaf:description", zod: wasLeaves.description, twin: twin.description, input: textish },
+	{ name: "leaf:sortOrder", zod: wasLeaves.sortOrder, twin: twin.sortOrder, input: textish },
+	{ name: "leaf:statusKey", zod: wasLeaves.statusKey, twin: twin.statusKey, input: textish },
+	{
+		name: "leaf:statusCategory",
+		zod: wasLeaves.statusCategory,
+		twin: twin.statusCategory,
+		input: () => pick([...STATUS_CATEGORIES, "done", 1, null]),
+	},
+	{
+		name: "leaf:projectStatus",
+		zod: wasLeaves.projectStatus,
+		twin: twin.projectStatus,
+		input: () => pick([...PROJECT_STATUSES, "done", 1, null]),
+	},
+	{
+		name: "leaf:projectHealth",
+		zod: wasLeaves.projectHealth,
+		twin: twin.projectHealth,
+		input: () => pick([...PROJECT_HEALTHS, "done", 1, null]),
+	},
+	{ name: "leaf:priority", zod: wasLeaves.priority, twin: twin.priority, input: priorityish },
+	{ name: "leaf:labelColor", zod: wasLeaves.labelColor, twin: twin.labelColor, input: colorish },
+	{ name: "leaf:estimate", zod: wasLeaves.estimate, twin: twin.estimate, input: numberish },
+	{
+		name: "leaf:automationMonths",
+		zod: wasLeaves.automationMonths,
+		twin: twin.automationMonths,
+		input: numberish,
+	},
+	{ name: "leaf:cycleWeeks", zod: wasLeaves.cycleWeeks, twin: twin.cycleWeeks, input: numberish },
+	{
+		name: "leaf:calendarDate",
+		zod: wasLeaves.calendarDate,
+		twin: twin.calendarDate,
+		input: dateish,
 	},
 ];
 
