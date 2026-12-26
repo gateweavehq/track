@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { z } from "zod";
+import * as v from "valibot";
 import * as schema from "./db/schema";
 import type { Db } from "./state";
 
@@ -10,7 +10,7 @@ import type { Db } from "./state";
  * and for as long. Recorded, it is longer than any client's mutation id may be, so no client can
  * claim one first.
  */
-export const emailDeliveryId = z.string().regex(/^[0-9a-f]{64}$/);
+export const emailDeliveryId = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/));
 
 const CLIENT_ID = "email";
 
