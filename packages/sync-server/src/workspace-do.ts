@@ -51,6 +51,7 @@ import {
 	type WebhookPatch,
 	workRunTokenHash,
 } from "@gateweave/track-protocol";
+import { formatIssues } from "@gateweave/track-protocol/valibot";
 import { eq, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
@@ -1373,17 +1374,17 @@ export class WorkspaceDO extends DurableObject {
 	#panel<T>(
 		member: MemberProfile,
 		input: unknown,
-		shape: z.ZodType<T>,
+		shape: v.GenericSchema<unknown, T>,
 		fn: (row: schema.MemberRow, data: T) => PanelView,
 	): WebhookResult<PanelView> {
 		if (this.#move) return { ok: false, reason: "conflict", message: MOVING_MESSAGE };
 		const profile = memberProfile.safeParse(member);
-		const parsed = shape.safeParse(input);
+		const parsed = v.safeParse(shape, input);
 		if (!profile.success || !parsed.success)
 			return {
 				ok: false,
 				reason: "invalid",
-				message: parsed.error ? z.prettifyError(parsed.error) : "Invalid member profile",
+				message: parsed.issues ? formatIssues(parsed.issues) : "Invalid member profile",
 			};
 		// A delayed panel request cannot re-admit a member removed since the gateway lookup.
 		const existing = this.#db
@@ -1396,7 +1397,7 @@ export class WorkspaceDO extends DurableObject {
 		const row = activeMember(this.#db, profile.data.id);
 		if (!row) return { ok: false, reason: "forbidden", message: "Not a workspace member" };
 		try {
-			return { ok: true, value: fn(row, parsed.data) };
+			return { ok: true, value: fn(row, parsed.output) };
 		} catch (error) {
 			if (!(error instanceof MutationRejected)) throw error;
 			return { ok: false, reason: error.reason, message: error.message };
