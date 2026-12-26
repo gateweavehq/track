@@ -1,6 +1,8 @@
+import { plain } from "@gateweave/track-protocol/valibot";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
-import { z } from "zod";
+import * as v from "valibot";
+import { serverInput } from "./server-input";
 
 /** A comment that asks a member for an answer nobody has given yet. */
 export interface WaitingRequest {
@@ -19,12 +21,15 @@ export interface WaitingRequests {
 
 const LIMIT = 50;
 
+/** Which workspace to read or mark, by its slug. */
+export const waitingInput = plain(v.object({ workspace: v.pipe(v.string(), v.minLength(1)) }));
+
 /**
  * The requests that wait for the signed-in member's answer, the ones due first at the top. Null
  * for non-members. It names comments and issues only: their text is in the member's own replica.
  */
 export const getWaitingRequests = createServerFn({ method: "GET" })
-	.validator(z.object({ workspace: z.string().min(1) }))
+	.validator(serverInput(waitingInput))
 	.handler(async ({ data }): Promise<WaitingRequests | null> => {
 		const { webhookAccess } = await import("#/server/webhooks");
 		const found = await webhookAccess(data.workspace, getRequest());
@@ -63,7 +68,7 @@ export interface BetweenAgentsRequests {
  * non-members. Ids and times only: nothing here is beyond what the member's own replica holds.
  */
 export const getWaitingBetweenAgents = createServerFn({ method: "GET" })
-	.validator(z.object({ workspace: z.string().min(1) }))
+	.validator(serverInput(waitingInput))
 	.handler(async ({ data }): Promise<BetweenAgentsRequests | null> => {
 		const { webhookAccess } = await import("#/server/webhooks");
 		const found = await webhookAccess(data.workspace, getRequest());

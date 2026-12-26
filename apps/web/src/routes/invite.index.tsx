@@ -1,6 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { z } from "zod";
 import {
 	InvitationCard,
 	type InvitationPreviewResult,
@@ -16,14 +15,11 @@ import {
 	readPendingInvitationForFlow,
 	rememberPendingInvitation,
 } from "#/lib/pending-invitation";
+import { inviteSearch } from "#/lib/route-search";
 import { getLegalLinks } from "#/lib/session";
 
 export const Route = createFileRoute("/invite/")({
-	// A verification link that failed sends the browser back here with an error code.
-	validateSearch: z.object({
-		error: z.string().optional().catch(undefined),
-		flow: z.string().max(128).optional().catch(undefined),
-	}),
+	validateSearch: inviteSearch,
 	loader: () => getLegalLinks(),
 	component: FragmentInvitePage,
 });

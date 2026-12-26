@@ -1,7 +1,6 @@
 import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { z } from "zod";
 import { AuthPage } from "#/components/auth-page";
 import { LegalLinks } from "#/components/legal-links";
 import { LiveButton } from "#/components/live-button";
@@ -10,21 +9,10 @@ import { Label } from "#/components/ui/label";
 import { authClient, inAuthorizationFlow } from "#/lib/auth-client";
 import type { LegalLinks as LegalLinksType } from "#/lib/legal";
 import { safeRedirect } from "#/lib/redirect";
+import { loginSearch } from "#/lib/route-search";
 import { getAuthOptions, getSession } from "#/lib/session";
 import { signInRefusal } from "#/lib/sign-in-refusal";
 import { useOpenDemo } from "#/lib/use-open-demo";
-
-// Loose, so the parameters of an agent's authorization request stay in the URL. The OAuth client
-// plugin reads them from there when signing in.
-const loginSearch = z.looseObject({
-	/** Where to go once signed in, such as the invitation that sent the user here. */
-	redirect: z.string().optional().catch(undefined),
-	/** Prefills the email field, for example with the address an invitation was sent to. */
-	email: z.string().optional().catch(undefined),
-	mode: z.enum(["sign-in", "sign-up"]).optional().catch(undefined),
-	/** Why a sign-in through GitHub or another provider came back here. */
-	error: z.string().optional().catch(undefined),
-});
 
 // The router parses search values when navigating in the app. Approval needs the original query.
 function afterSignIn(value: string | undefined) {

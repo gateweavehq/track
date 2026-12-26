@@ -1,6 +1,8 @@
+import { plain } from "@gateweave/track-protocol/valibot";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
-import { z } from "zod";
+import * as v from "valibot";
+import { serverInput } from "./server-input";
 
 export interface ConsentRequest {
 	/** The app asking for access, as it named itself when it registered. */
@@ -13,14 +15,20 @@ export interface ConsentRequest {
 	externalResource: string | null;
 }
 
+/** An OAuth client's id, as Better Auth issues and stores it. */
+export const clientIdInput = v.pipe(v.string(), v.minLength(1), v.maxLength(256));
+
+/** What the consent page asks about: the client and the signed query it came with, if any. */
+export const consentRequestInput = plain(
+	v.object({
+		clientId: clientIdInput,
+		oauthQuery: v.nullable(v.pipe(v.string(), v.minLength(1), v.maxLength(16_384))),
+	}),
+);
+
 /** What the consent page shows. Null when the client does not exist or was disabled. */
 export const getConsentRequest = createServerFn({ method: "GET" })
-	.validator(
-		z.object({
-			clientId: z.string().min(1).max(256),
-			oauthQuery: z.string().min(1).max(16_384).nullable(),
-		}),
-	)
+	.validator(serverInput(consentRequestInput))
 	.handler(async ({ data: { clientId, oauthQuery } }): Promise<ConsentRequest | null> => {
 		const { externalMcpResource, externalWorkspaceNameOf, getAuth } = await import("#/server/auth");
 		const auth = getAuth();
@@ -113,7 +121,7 @@ export const getAssistantGrants = createServerFn({ method: "GET" }).handler(
 
 /** Ends the signed-in person's grant to one app at once. Not found for anyone else's or an unknown one. */
 export const takeBackAssistant = createServerFn({ method: "POST" })
-	.validator(z.string().min(1).max(256))
+	.validator(serverInput(clientIdInput))
 	.handler(async ({ data: clientId }): Promise<{ ok: boolean }> => {
 		const { db, getAuth } = await import("#/server/auth");
 		const { takeBack } = await import("#/server/auth/grants");

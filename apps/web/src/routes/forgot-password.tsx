@@ -1,11 +1,11 @@
 import { createFileRoute, Link, useLocation } from "@tanstack/react-router";
 import { type FormEvent, useRef, useState } from "react";
-import { z } from "zod";
 import { AuthPage } from "#/components/auth-page";
 import { LiveButton } from "#/components/live-button";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { authClient } from "#/lib/auth-client";
+import { forgotPasswordSearch } from "#/lib/route-search";
 import { getAuthOptions } from "#/lib/session";
 import { useDocumentTitle } from "#/lib/title";
 
@@ -17,7 +17,7 @@ declare module "@tanstack/react-router" {
 }
 
 export const Route = createFileRoute("/forgot-password")({
-	validateSearch: z.object({ email: z.string().optional().catch(undefined) }),
+	validateSearch: forgotPasswordSearch,
 	loader: () => getAuthOptions(),
 	component: ForgotPasswordPage,
 });
