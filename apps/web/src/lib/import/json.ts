@@ -1,6 +1,5 @@
 import {
 	DEFAULT_STATUSES,
-	exportedSourceSchema,
 	fitsRestoreOrigins,
 	ISSUE_PRIORITIES,
 	PROJECT_HEALTHS,
@@ -8,13 +7,13 @@ import {
 	RELATION_TYPES,
 	RESTORE_SIGNAL_BYTES,
 	RESTORE_SIGNALS,
-	restoredSignalSchema,
 	restoreSignalBytes,
 	type SourceRestore,
 	STATUS_CATEGORIES,
 	statusId,
 } from "@gateweave/track-protocol";
-import { z } from "zod";
+import { exportedSource, restoredSignal } from "@gateweave/track-protocol/valibot";
+import * as v from "valibot";
 import { EXPORT_FORMAT, EXPORT_VERSION } from "#/lib/export";
 import type {
 	ImportedComment,
@@ -30,119 +29,128 @@ import type {
 // come along archived. History stays behind: activity belongs to the people who made it, and an
 // import is the importer's.
 
-const ref = z.string().min(1);
-const issueReference = z.object({ id: ref });
-const signalReference = z.object({
+// Zod's `catch` is Valibot's `fallback`: a row that fails one field keeps the rest.
+const ref = v.pipe(v.string(), v.minLength(1));
+const issueReference = v.object({ id: ref });
+const signalReference = v.object({
 	sourceId: ref,
-	issueId: z.string().optional().catch(undefined),
+	issueId: v.fallback(v.optional(v.string()), undefined),
 });
-const nullableRef = ref.nullable().catch(null);
+const nullableRef = v.fallback(v.nullable(ref), null);
 
-const exportedIssue = z.object({
+const exportedIssueEntries = {
 	id: ref,
 	teamId: ref,
-	key: z.string().optional(),
-	title: z.string(),
-	description: z.string().nullable().catch(null),
-	status: z.string().catch("backlog"),
-	priority: z.literal(ISSUE_PRIORITIES).catch(0),
+	key: v.optional(v.string()),
+	title: v.string(),
+	description: v.fallback(v.nullable(v.string()), null),
+	status: v.fallback(v.string(), "backlog"),
+	priority: v.fallback(v.picklist(ISSUE_PRIORITIES), 0),
 	assigneeId: nullableRef,
 	projectId: nullableRef,
 	parentId: nullableRef,
-	startDate: z.string().nullable().catch(null),
-	dueDate: z.string().nullable().catch(null),
-	estimate: z.number().nullable().catch(null),
-	labelIds: z.array(z.string()).catch([]),
-	createdAt: z.number().nullable().catch(null),
-});
+	startDate: v.fallback(v.nullable(v.string()), null),
+	dueDate: v.fallback(v.nullable(v.string()), null),
+	estimate: v.fallback(v.nullable(v.number()), null),
+	labelIds: v.fallback(v.array(v.string()), []),
+	createdAt: v.fallback(v.nullable(v.number()), null),
+};
+const exportedIssue = v.object(exportedIssueEntries);
 
 /**
  * An archived issue as exports write it now, whole. Exports made before it held only a slim row
  * of one (key, title, status and a few links), without these fields, and those stay behind.
  */
-const wholeArchivedIssue = exportedIssue.extend({
-	priority: z.number(),
-	labelIds: z.array(z.string()),
-	createdAt: z.number(),
+const wholeArchivedIssue = v.object({
+	...exportedIssueEntries,
+	priority: v.number(),
+	labelIds: v.array(v.string()),
+	createdAt: v.number(),
 });
 
 /** What the import reads of an export. Unknown fields are ignored; later versions may add some. */
-const exportFile = z.object({
+const exportFile = v.object({
 	// Restored sources order their senders' events after it. Only they need it.
-	exportedAt: z.iso.datetime({ offset: true }).optional().catch(undefined),
-	workspace: z.object({ name: z.string() }).partial().optional(),
-	teams: z.array(z.object({ id: ref, key: z.string(), name: z.string() })),
+	exportedAt: v.fallback(v.optional(v.pipe(v.string(), v.isoTimestamp())), undefined),
+	workspace: v.optional(v.partial(v.object({ name: v.string() }))),
+	teams: v.array(v.object({ id: ref, key: v.string(), name: v.string() })),
 	// Exports made before teams had their own statuses have none: their keys are the built-in ones.
-	statuses: z
-		.array(
-			z.object({
+	statuses: v.fallback(
+		v.array(
+			v.object({
 				teamId: ref,
-				key: z.string(),
-				name: z.string(),
-				category: z.enum(STATUS_CATEGORIES),
-				color: z.string().nullable().catch(null),
-				sortOrder: z.string().catch("a0"),
-				removedAt: z.number().nullable().catch(null),
+				key: v.string(),
+				name: v.string(),
+				category: v.picklist(STATUS_CATEGORIES),
+				color: v.fallback(v.nullable(v.string()), null),
+				sortOrder: v.fallback(v.string(), "a0"),
+				removedAt: v.fallback(v.nullable(v.number()), null),
 			}),
-		)
-		.catch([]),
-	members: z.array(z.object({ id: ref, name: z.string(), email: z.string() })),
-	labels: z.array(z.object({ id: ref, name: z.string(), color: z.string() })),
-	projects: z.array(
-		z.object({
+		),
+		[],
+	),
+	members: v.array(v.object({ id: ref, name: v.string(), email: v.string() })),
+	labels: v.array(v.object({ id: ref, name: v.string(), color: v.string() })),
+	projects: v.array(
+		v.object({
 			id: ref,
-			name: z.string(),
-			description: z.string().nullable().catch(null),
-			status: z.enum(PROJECT_STATUSES).catch("planned"),
+			name: v.string(),
+			description: v.fallback(v.nullable(v.string()), null),
+			status: v.fallback(v.picklist(PROJECT_STATUSES), "planned"),
 			leadId: nullableRef,
-			targetDate: z.string().nullable().catch(null),
+			targetDate: v.fallback(v.nullable(v.string()), null),
 		}),
 	),
 	// Exports made before project updates have none. One with a health this version does not
 	// know is left out rather than guessed.
-	projectUpdates: z
-		.array(
-			z
-				.object({
-					id: ref,
-					projectId: ref,
-					authorId: z.string(),
-					health: z.enum(PROJECT_HEALTHS),
-					body: z.string(),
-					createdAt: z.number().nullable().catch(null),
-				})
-				.nullable()
-				.catch(null),
-		)
-		.catch([]),
-	sources: z.array(exportedSourceSchema).default([]),
-	signals: z.array(z.unknown()).default([]),
-	issues: z.array(exportedIssue),
-	comments: z
-		.array(
-			z.object({
+	projectUpdates: v.fallback(
+		v.array(
+			v.fallback(
+				v.nullable(
+					v.object({
+						id: ref,
+						projectId: ref,
+						authorId: v.string(),
+						health: v.picklist(PROJECT_HEALTHS),
+						body: v.string(),
+						createdAt: v.fallback(v.nullable(v.number()), null),
+					}),
+				),
+				null,
+			),
+		),
+		[],
+	),
+	sources: v.optional(v.array(exportedSource), []),
+	signals: v.optional(v.array(v.unknown()), []),
+	issues: v.array(exportedIssue),
+	comments: v.fallback(
+		v.array(
+			v.object({
 				id: ref,
 				issueId: ref,
-				authorId: z.string(),
-				body: z.string(),
-				createdAt: z.number().nullable().catch(null),
+				authorId: v.string(),
+				body: v.string(),
+				createdAt: v.fallback(v.nullable(v.number()), null),
 			}),
-		)
-		.catch([]),
-	activities: z.array(z.unknown()).catch([]),
+		),
+		[],
+	),
+	activities: v.fallback(v.array(v.unknown()), []),
 	// Whole since archived issues come from the server; slim rows in exports made before that.
-	archivedIssues: z.array(z.unknown()).catch([]),
+	archivedIssues: v.fallback(v.array(v.unknown()), []),
 	// Exports made before relations existed have none.
-	relations: z
-		.array(
-			z.object({
+	relations: v.fallback(
+		v.array(
+			v.object({
 				id: ref,
-				type: z.enum(RELATION_TYPES),
+				type: v.picklist(RELATION_TYPES),
 				issueId: ref,
 				relatedIssueId: ref,
 			}),
-		)
-		.catch([]),
+		),
+		[],
+	),
 });
 
 const sourceId = (id: string) => `track:${id}`;
@@ -155,22 +163,25 @@ export function readJsonImport(text: string): { source: ImportSource; notes: str
 	} catch {
 		throw new Error("This file is not valid JSON.");
 	}
-	const header = z.object({ format: z.string(), version: z.number() }).safeParse(data);
-	if (!header.success || header.data.format !== EXPORT_FORMAT) {
+	const header = v.safeParse(v.object({ format: v.string(), version: v.number() }), data);
+	if (!header.success || header.output.format !== EXPORT_FORMAT) {
 		throw new Error("This JSON file is not a Gateweave Track export.");
 	}
-	if (header.data.version > EXPORT_VERSION) {
+	if (header.output.version > EXPORT_VERSION) {
 		throw new Error("This export was made by a newer version of Track. Update this one first.");
 	}
-	const parsed = exportFile.safeParse(data);
+	const parsed = v.safeParse(exportFile, data);
 	if (!parsed.success) {
-		const where = parsed.error.issues[0]?.path.join(".") || "the file";
+		const first = parsed.issues[0];
+		const where =
+			(first?.path ?? []).map((part) => (typeof part === "object" ? part.key : part)).join(".") ||
+			"the file";
 		throw new Error(`This export could not be read: ${where} is not as Track writes it.`);
 	}
-	const file = parsed.data;
+	const file = parsed.output;
 	const archivedIssues = file.archivedIssues.flatMap((row) => {
-		const whole = wholeArchivedIssue.safeParse(row);
-		return whole.success ? [exportedIssue.parse(row)] : [];
+		const whole = v.safeParse(wholeArchivedIssue, row);
+		return whole.success ? [v.parse(exportedIssue, row)] : [];
 	});
 	const archivedIds = new Set(archivedIssues.map((issue) => issue.id));
 	const slimArchived = file.archivedIssues.length - archivedIssues.length;
@@ -233,29 +244,29 @@ export function readJsonImport(text: string): { source: ImportSource; notes: str
 	const seen = new Set<string>();
 	const ambiguous = new Set<string>();
 	for (const row of [...file.issues, ...file.archivedIssues]) {
-		const issue = issueReference.safeParse(row);
+		const issue = v.safeParse(issueReference, row);
 		if (!issue.success) continue;
-		const form = issue.data.id.toWellFormed();
+		const form = issue.output.id.toWellFormed();
 		if (seen.has(form)) ambiguous.add(form);
 		seen.add(form);
 	}
 	const signalBytes = new Map<string, number>();
 	const linked = new Set<string>();
 	for (const raw of file.signals) {
-		const owner = signalReference.safeParse(raw);
-		const restore = owner.success && sources.get(owner.data.sourceId);
+		const owner = v.safeParse(signalReference, raw);
+		const restore = owner.success && sources.get(owner.output.sourceId);
 		if (!restore) throw new Error("This export contains a signal with no source.");
 		if (restore.settingsTooLarge) continue;
-		if (owner.data?.issueId && ambiguous.has(owner.data.issueId.toWellFormed())) {
+		if (owner.output?.issueId && ambiguous.has(owner.output.issueId.toWellFormed())) {
 			restore.drops.repeatedIssue++;
 			continue;
 		}
-		const parsed = restoredSignalSchema.safeParse(raw);
+		const parsed = v.safeParse(restoredSignal, raw);
 		if (!parsed.success) {
 			restore.drops.invalid++;
 			continue;
 		}
-		const signal = parsed.data;
+		const signal = parsed.output;
 		if (!signal.issueId || !issueTeams.has(signal.issueId)) restore.drops.outsideFile++;
 		else if (issueTeams.get(signal.issueId) !== restore.source.teamId) restore.drops.otherTeam++;
 		else if (linked.has(signal.issueId)) restore.drops.alreadyLinked++;

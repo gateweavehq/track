@@ -8,7 +8,8 @@ import {
 	type StatusCategory,
 	type WorkflowStatus,
 } from "@gateweave/track-protocol";
-import { z } from "zod";
+import * as v from "valibot";
+import { lenient } from "./server-input";
 import { type StatusMap, statusOf, teamStatuses } from "./statuses";
 
 // Insights into a team's or a project's issues, worked out from the local copy: nothing here asks the server, so they show
@@ -25,12 +26,12 @@ export type InsightRange = (typeof INSIGHT_RANGES)[number];
  * (twelve weeks unless it says), and optionally only the issues with a label or an assignee
  * (`none` for unassigned ones). Anything it does not understand is dropped, not refused.
  */
-export const insightSearch = z.object({
-	weeks: z.literal(INSIGHT_RANGES).optional().catch(undefined),
-	label: z.string().min(1).max(64).optional().catch(undefined),
-	assignee: z.string().min(1).max(64).optional().catch(undefined),
+export const insightSearch = v.object({
+	weeks: lenient(v.picklist(INSIGHT_RANGES)),
+	label: lenient(v.pipe(v.string(), v.minLength(1), v.maxLength(64))),
+	assignee: lenient(v.pipe(v.string(), v.minLength(1), v.maxLength(64))),
 });
-export type InsightSearch = z.infer<typeof insightSearch>;
+export type InsightSearch = v.InferOutput<typeof insightSearch>;
 
 /** The assignee filter's value for issues assigned to no one. */
 export const UNASSIGNED = "none";
