@@ -1526,6 +1526,49 @@ function submittedRouting(routing: schema.CommentRow["routing"]) {
 	return { ...rest, ack_of: rejected_ack_of };
 }
 
+/** The active members' names, for the refusal that says who a recipient could be. */
+function memberNames(db: Db): string {
+	return db
+		.select({ name: schema.members.name })
+		.from(schema.members)
+		.where(isNull(schema.members.removedAt))
+		.all()
+		.map((row) => row.name)
+		.sort()
+		.join(", ");
+}
+
+/**
+ * A waiting recipient as written — the member's id, email or exact name, case aside — becomes
+ * the member's id, which is what a stored comment keeps. An unknown or ambiguous entry is
+ * refused with the names that work.
+ */
+function resolveWaitingRecipient(db: Db, entry: string): string {
+	if (activeMember(db, entry)) return entry;
+	const folded = entry.toLowerCase();
+	const matches = db
+		.select()
+		.from(schema.members)
+		.where(
+			and(
+				isNull(schema.members.removedAt),
+				sql`lower(${schema.members.email}) = ${folded} or lower(${schema.members.name}) = ${folded}`,
+			),
+		)
+		.all();
+	if (matches.length === 1) return matches[0]?.userId ?? entry;
+	if (matches.length > 1) {
+		throw new MutationRejected(
+			"invalid",
+			`'${entry}' names more than one member; use the member's id or email. The members are: ${memberNames(db)}`,
+		);
+	}
+	throw new MutationRejected(
+		"invalid",
+		`Unknown waiting recipient '${entry}'. The members are: ${memberNames(db)}`,
+	);
+}
+
 function createComment(
 	db: Db,
 	changes: ChangeSet,
@@ -1533,6 +1576,14 @@ function createComment(
 	args: MutationArgs<"comment.create">,
 ) {
 	if (!findLiveIssue(db, args.issueId)) throw new MutationRejected("not_found", "Issue not found");
+	// Recipients come as ids, emails or exact names; what is stored is always ids. Resolving before
+	// the idempotency comparison keeps a retry in the recipient's own spelling equal to the first
+	// try, and two spellings of one member collapse here as the input's duplicates did in the schema.
+	let inputRouting: schema.CommentRow["routing"] = args.routing ?? null;
+	if (inputRouting) {
+		const resolved = inputRouting.waiting_on.map((entry) => resolveWaitingRecipient(db, entry));
+		inputRouting = { ...inputRouting, waiting_on: [...new Set(resolved)].sort() };
+	}
 	const existing = db.select().from(schema.comments).where(eq(schema.comments.id, args.id)).get();
 	if (existing) {
 		if (args.idempotencyFingerprint === undefined) {
@@ -1543,7 +1594,7 @@ function createComment(
 			existing.authorId === actor.member.userId &&
 			existing.issueId === args.issueId &&
 			existing.idempotencyFingerprint === args.idempotencyFingerprint &&
-			JSON.stringify(submittedRouting(existing.routing)) === JSON.stringify(args.routing ?? null) &&
+			JSON.stringify(submittedRouting(existing.routing)) === JSON.stringify(inputRouting) &&
 			existing.body === args.body
 		)
 			return;
@@ -1553,11 +1604,8 @@ function createComment(
 		);
 	}
 
-	let routing: schema.CommentRow["routing"] = args.routing ?? null;
+	let routing = inputRouting;
 	if (routing) {
-		for (const id of routing.waiting_on) {
-			if (!activeMember(db, id)) throw new MutationRejected("invalid", "Unknown waiting recipient");
-		}
 		const targetId = routing.ack_of ?? routing.supersedes;
 		if (targetId) {
 			const target = findLiveComment(db, targetId);

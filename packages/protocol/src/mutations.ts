@@ -59,9 +59,11 @@ export const REQUEST_OUTCOMES = ["approved", "declined", "blocked"] as const;
 export type RequestOutcome = (typeof REQUEST_OUTCOMES)[number];
 /** The request types an outcome may answer; a status or design note has nothing to decide. */
 export const DECIDABLE_REQUEST_TYPES = ["question", "decision", "review-request"] as const;
+/** A waiting recipient as written: the member's id, email or exact name. The server resolves names and emails to ids, so an entry can be as long as an address. */
+const waitingRecipient = userText.trim().min(1).max(254);
 export const commentRoutingFields = z.strictObject({
 	type: z.enum(["question", "decision", "ack", "status", "design", "review-request"]).optional(),
-	waiting_on: z.array(id).max(100).optional(),
+	waiting_on: z.array(waitingRecipient).max(100).optional(),
 	requires_reply: z.boolean().optional(),
 	due_at: z.iso.datetime({ offset: true }).optional(),
 	supersedes: id.optional(),

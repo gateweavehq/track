@@ -58,7 +58,9 @@ Leave `headers` out to sign in with OAuth instead. For LangChain's Python MCP su
 
 ## Requests waiting for a reply
 
-Use member IDs from `get_workspace`. To ask for a decision, call `add_comment` with
+Name recipients by member ID, email or exact name as `get_workspace` shows them, case aside;
+what is stored is always the id. An unknown or ambiguous name is refused with the names that
+work. To ask for a decision, call `add_comment` with
 `{"workspace":"acme","key":"ENG-1","body":"Can we ship?","type":"question","waiting_on":["member-id"]}`.
 The optional `type` is one of `question`, `decision`, `ack`, `status` (default), `design` or
 `review-request`. Questions and review requests require recipients. A nonempty `waiting_on`

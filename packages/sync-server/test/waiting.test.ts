@@ -161,6 +161,47 @@ describe("waiting for an answer", () => {
 		expect(await w.waiting("absent")).toBeNull();
 	});
 
+	it("resolves a recipient's email or exact name to the member's id, and keeps ids", async () => {
+		const { w, send } = await setup();
+		await send(owner, add("byname", { waiting_on: ["Alice"] }));
+		await send(owner, add("bymail", { waiting_on: ["BOB@example.com"] }));
+		await send(owner, add("mixed", { waiting_on: ["alice", "alice@example.com", "Bob"] }));
+		const rows = await w.comments("one");
+		const byname = rows.find((row) => row.id === "byname");
+		const bymail = rows.find((row) => row.id === "bymail");
+		const mixed = rows.find((row) => row.id === "mixed");
+		// Stored data keeps ids: the lower-case name is Alice's id in this workspace.
+		expect(byname?.routing?.waiting_on).toEqual(["alice"]);
+		expect(bymail?.routing?.waiting_on).toEqual(["bob"]);
+		expect(mixed?.routing?.waiting_on).toEqual(["alice", "bob"]);
+		expect((await w.waiting(alice.id))?.items.map((r) => r.commentId).sort()).toEqual([
+			"byname",
+			"mixed",
+		]);
+		expect((await w.waiting(bob.id))?.items.map((r) => r.commentId).sort()).toEqual([
+			"bymail",
+			"mixed",
+		]);
+	});
+
+	it("refuses an unknown or ambiguous recipient with the names that work", async () => {
+		const { w, send } = await setup();
+		await expect(send(owner, add("unknown", { waiting_on: ["Nobody"] }))).rejects.toThrow(
+			"Unknown waiting recipient 'Nobody'. The members are: Alice, Bob, Owner",
+		);
+		await w.syncMember({ ...owner, id: "alice2", name: "alice", email: "second@example.com" });
+		await expect(send(owner, add("ambiguous", { waiting_on: ["Alice"] }))).rejects.toThrow(
+			"'Alice' names more than one member",
+		);
+		// The email still picks one member, and the exact id always does.
+		await send(owner, add("picked", { waiting_on: ["second@example.com", "alice"] }));
+		const rows = await w.comments("one");
+		expect(rows.find((row) => row.id === "picked")?.routing?.waiting_on).toEqual([
+			"alice",
+			"alice2",
+		]);
+	});
+
 	it("gives explicit fields precedence over a contradictory header", async () => {
 		const { w, send } = await setup();
 		const start = await w.changes();
