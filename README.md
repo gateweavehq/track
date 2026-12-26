@@ -123,7 +123,7 @@ Cloudflare Workers, Durable Objects and D1 · TypeScript 7 · Vitest · Biome
 
 ## Getting started
 
-Requirements: Node.js 24 (22+ works) and [Bun](https://bun.com/docs/installation) 1.5.
+Requirements: Node.js 26 (22+ works) and [Bun](https://bun.com/docs/installation) 1.5.
 
 ```sh
 bun install
