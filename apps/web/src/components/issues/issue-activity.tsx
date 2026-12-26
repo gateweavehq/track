@@ -15,6 +15,7 @@ import {
 	Archive,
 	ArchiveRestore,
 	Ban,
+	Bot,
 	CalendarClock,
 	CalendarDays,
 	CircleUserRound,
@@ -48,6 +49,7 @@ import { Textarea } from "#/components/ui/textarea";
 import { ConfirmDialog } from "#/components/workspace/confirm-dialog";
 import { isAdmin, useMyRole, useWorkspace } from "#/components/workspace/context";
 import { actorName } from "#/lib/actors";
+import { inAgentLog } from "#/lib/agent-log";
 import { cycleName } from "#/lib/cycles";
 import { formatDateTime, formatDay, formatRelative } from "#/lib/dates";
 import { MOD_LABEL } from "#/lib/hotkeys";
@@ -127,7 +129,21 @@ function ActivitySection({
 	comments: Comment[];
 	readOnly?: boolean;
 }) {
-	const entries = useMemo(() => timeline(issue, activity, comments), [issue, activity, comments]);
+	const members = useMembersById();
+	// The agents' talk goes into a closed log, so a card opens with the work and what waits for
+	// people. Nothing is hidden for good: the log opens with a click, or by itself for a link.
+	const logged = useMemo(
+		() => comments.filter((comment) => inAgentLog(comment, members.get(comment.authorId))),
+		[comments, members],
+	);
+	const entries = useMemo(() => {
+		const inLog = new Set(logged.map((comment) => comment.id));
+		return timeline(
+			issue,
+			activity,
+			comments.filter((comment) => !inLog.has(comment.id)),
+		);
+	}, [issue, activity, comments, logged]);
 	const role = useMyRole();
 	const canUndo = !readOnly && issue.archivedAt === null && role !== "agent";
 	const reverted = useMemo(
@@ -286,7 +302,16 @@ function ActivitySection({
 			)}
 			<ol className="space-y-3">
 				{entries.map((entry) => (
-					<li key={entry.key} id={entry.kind === "activity" ? `activity-${entry.key}` : undefined}>
+					<li
+						key={entry.key}
+						id={
+							entry.kind === "activity"
+								? `activity-${entry.key}`
+								: entry.kind === "comment"
+									? `comment-${entry.key}`
+									: undefined
+						}
+					>
 						{entry.kind === "comment" ? (
 							<CommentItem comment={entry.comment} readOnly={readOnly} />
 						) : (
@@ -356,7 +381,53 @@ function ActivitySection({
 				))}
 			</ol>
 			{!readOnly && <CommentComposer issueId={issue.id} />}
+			{logged.length > 0 && <AgentLog comments={logged} readOnly={readOnly} />}
 		</section>
+	);
+}
+
+/**
+ * The comments agents wrote to each other, closed until someone opens it. A link to a comment in
+ * it (`#comment-<id>`) opens it and scrolls there, so nothing an agent wrote is out of reach.
+ */
+function AgentLog({ comments, readOnly }: { comments: Comment[]; readOnly: boolean }) {
+	const [open, setOpen] = useState(false);
+	const listId = useId();
+	const ids = useMemo(() => new Set(comments.map((comment) => comment.id)), [comments]);
+	useEffect(() => {
+		function follow() {
+			const id = decodeURIComponent(window.location.hash).match(/^#comment-(.+)$/)?.[1];
+			if (!id || !ids.has(id)) return;
+			setOpen(true);
+			// After the list has rendered.
+			requestAnimationFrame(() => document.getElementById(`comment-${id}`)?.scrollIntoView());
+		}
+		follow();
+		window.addEventListener("hashchange", follow);
+		return () => window.removeEventListener("hashchange", follow);
+	}, [ids]);
+	return (
+		<div className="border-t pt-4">
+			<Button
+				variant="ghost"
+				size="sm"
+				aria-expanded={open}
+				aria-controls={listId}
+				onClick={() => setOpen((value) => !value)}
+				className="-ml-2 text-muted-foreground"
+			>
+				<Bot aria-hidden />
+				Agent log ({comments.length})
+			</Button>
+			<ol id={listId} hidden={!open} className="mt-3 space-y-3">
+				{open &&
+					comments.map((comment) => (
+						<li key={comment.id} id={`comment-${comment.id}`}>
+							<CommentItem comment={comment} readOnly={readOnly} />
+						</li>
+					))}
+			</ol>
+		</div>
 	);
 }
 
