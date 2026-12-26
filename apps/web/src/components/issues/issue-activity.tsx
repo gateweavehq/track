@@ -49,7 +49,7 @@ import { Textarea } from "#/components/ui/textarea";
 import { ConfirmDialog } from "#/components/workspace/confirm-dialog";
 import { isAdmin, useMyRole, useWorkspace } from "#/components/workspace/context";
 import { actorName } from "#/lib/actors";
-import { inAgentLog } from "#/lib/agent-log";
+import { inAgentLog, personNames } from "#/lib/agent-log";
 import { cycleName } from "#/lib/cycles";
 import { formatDateTime, formatDay, formatRelative } from "#/lib/dates";
 import { MOD_LABEL } from "#/lib/hotkeys";
@@ -132,10 +132,10 @@ function ActivitySection({
 	const members = useMembersById();
 	// The agents' talk goes into a closed log, so a card opens with the work and what waits for
 	// people. Nothing is hidden for good: the log opens with a click, or by itself for a link.
-	const logged = useMemo(
-		() => comments.filter((comment) => inAgentLog(comment, members.get(comment.authorId))),
-		[comments, members],
-	);
+	const logged = useMemo(() => {
+		const people = personNames(members.values());
+		return comments.filter((comment) => inAgentLog(comment, members.get(comment.authorId), people));
+	}, [comments, members]);
 	const entries = useMemo(() => {
 		const inLog = new Set(logged.map((comment) => comment.id));
 		return timeline(
@@ -386,6 +386,17 @@ function ActivitySection({
 	);
 }
 
+/** The comment id in an address such as `#comment-<id>`; null for any other or a malformed one. */
+function commentInHash(hash: string): string | null {
+	const raw = hash.match(/^#comment-(.+)$/)?.[1];
+	if (!raw) return null;
+	try {
+		return decodeURIComponent(raw);
+	} catch {
+		return null;
+	}
+}
+
 /**
  * The comments agents wrote to each other, closed until someone opens it. A link to a comment in
  * it (`#comment-<id>`) opens it and scrolls there, so nothing an agent wrote is out of reach.
@@ -394,10 +405,16 @@ function AgentLog({ comments, readOnly }: { comments: Comment[]; readOnly: boole
 	const [open, setOpen] = useState(false);
 	const listId = useId();
 	const ids = useMemo(() => new Set(comments.map((comment) => comment.id)), [comments]);
+	// The address a link brought is followed once: when it is new, or when its comment arrives
+	// with a later sync. After that, closing the log or scrolling away holds while comments sync.
+	const followed = useRef<string | null>(null);
 	useEffect(() => {
 		function follow() {
-			const id = decodeURIComponent(window.location.hash).match(/^#comment-(.+)$/)?.[1];
+			const hash = window.location.hash;
+			if (hash === followed.current) return;
+			const id = commentInHash(hash);
 			if (!id || !ids.has(id)) return;
+			followed.current = hash;
 			setOpen(true);
 			// After the list has rendered.
 			requestAnimationFrame(() => document.getElementById(`comment-${id}`)?.scrollIntoView());

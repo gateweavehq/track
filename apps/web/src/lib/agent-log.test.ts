@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { inAgentLog } from "./agent-log";
+import { inAgentLog, personNames } from "./agent-log";
 
 const person = { role: "member" as const };
 const agent = { role: "agent" as const };
@@ -27,12 +27,45 @@ it("puts a seat's comment in the log by its first line, whoever's connection wro
 		expect(inAgentLog(comment(body), person), body).toBe(true);
 });
 
-it("keeps a decision, a question and a review request in sight, whoever wrote them", () => {
-	for (const type of ["decision", "question", "review-request"]) {
-		const body = `[Claude Orchestrator Local → Product] ${type} · AGT-1 · what now? · reply: yes`;
-		expect(inAgentLog(comment(body), person), type).toBe(false);
-		expect(inAgentLog(comment(body), agent), type).toBe(false);
+it("keeps a decision in sight, whoever wrote it", () => {
+	const body = "[Claude Orchestrator Local → Product] decision · AGT-1 · ship it · reply: no";
+	expect(inAgentLog(comment(body), person)).toBe(false);
+	expect(inAgentLog(comment(body), agent)).toBe(false);
+});
+
+it("keeps a request in sight when its header or waiting line names a person", () => {
+	const people = personNames([
+		{ name: "Yiğit Tanrıverdi", role: "owner" },
+		{ name: "Maya Chen", role: "member" },
+		{ name: "Coder", role: "agent" },
+	]);
+	for (const type of ["question", "review-request"]) {
+		const toPerson = `[Product → Yiğit] ${type} · AGT-1 · which colour? · reply: yes`;
+		expect(inAgentLog(comment(toPerson), person, people), toPerson).toBe(false);
+		const waiting = `[Product → Claude Orchestrator Local] ${type} · AGT-1 · x\nwaiting on: Maya Chen, by Monday`;
+		expect(inAgentLog(comment(waiting), person, people), waiting).toBe(false);
+		const between = `[Product → Claude Orchestrator Local, for a Devin seat] ${type} · AGT-1 · x\nwaiting on: Claude Orchestrator Local`;
+		expect(inAgentLog(comment(between), person, people), between).toBe(true);
+		const toAgent = `[Product → Coder] ${type} · AGT-1 · x\nwaiting on: Coder`;
+		expect(inAgentLog(comment(toAgent), person, people), toAgent).toBe(true);
 	}
+	// A name inside a word is not that person.
+	const inWord = "[Product → Mayapple bot] question · x\nwaiting on: nobody";
+	expect(inAgentLog(comment(inWord), person, people)).toBe(true);
+	// Only the recipients count, not who asks.
+	const fromPerson =
+		"[Maya → Claude Orchestrator Local] question · x\nwaiting on: Claude Orchestrator Local";
+	expect(inAgentLog(comment(fromPerson), person, people)).toBe(true);
+});
+
+it("keeps a person's Markdown link and a header without names in sight", () => {
+	for (const body of [
+		"[Design → checkout](https://example.com) Please review this.",
+		"[ → Product] status · x",
+		"[Codex → ] status · x",
+		"[→] status",
+	])
+		expect(inAgentLog(comment(body), person), body).toBe(false);
 });
 
 it("reads only a header at the very start, with an arrow", () => {

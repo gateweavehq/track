@@ -3,24 +3,66 @@ import type { Comment, Member } from "@gateweave/track-protocol";
 /**
  * A first line such as `[Codex → Claude Orchestrator Local, cc Product] question · TRK-1 · …`:
  * how the agents' seats address each other. They write through a person's connection, so the
- * author alone does not tell their comments from that person's own.
+ * author alone does not tell their comments from that person's own. Both names must be there,
+ * and a bracket that opens a Markdown link (`[Design → checkout](…)`) is a person's text.
  */
-const SEAT_HEADER = /^\[[^\]\n]*→[^\]\n]*\]\s*([a-z][a-z-]*)?/;
+const SEAT_HEADER = /^\[([^\]→]*\S[^\]→]*)→([^\]→]*\S[^\]→]*)\](?!\()\s*([a-z][a-z-]*)?/;
 
-/** What a person may have to act on stays in sight even when an agent wrote it. */
-const FOR_PEOPLE = new Set(["decision", "question", "review-request"]);
+/** A line that says who a request waits for, such as `waiting on: Maya, then a reviewer`. */
+const WAITING_ON = /^waiting on:(.*)$/im;
+
+/** What a person decides stays in sight even when an agent wrote it. */
+const DECISION = "decision";
+
+/** Requests stay in sight when they wait for a person; between agents they are the log's. */
+const REQUESTS = new Set(["question", "review-request"]);
 
 /**
- * Whether a comment belongs in a card's closed "Agent log" rather than among its comments: one an
- * agent member wrote, or one that starts with a seat header, unless it is a decision, a question
- * or a review request. Everything else, and so every comment a person writes in the app, stays
- * in sight: when in doubt, a comment is shown.
+ * Whether a comment belongs in a card's closed "Agent log" rather than among its comments.
+ *
+ * - A comment with a seat header goes there, unless it is a decision, or a question or review
+ *   request whose recipients or "waiting on" line name one of `people`.
+ * - Without a header, a comment by an agent member goes there.
+ *
+ * Everything else, and so every comment a person writes in the app, stays in sight: when in
+ * doubt, a comment is shown.
  */
 export function inAgentLog(
 	comment: Pick<Comment, "body">,
 	author: Pick<Member, "role"> | undefined,
-) {
-	const header = SEAT_HEADER.exec(comment.body.trimStart());
-	if (header) return !FOR_PEOPLE.has(header[1] ?? "");
-	return author?.role === "agent";
+	people: readonly string[] = [],
+): boolean {
+	const body = comment.body.trimStart();
+	const firstLine = body.split("\n", 1)[0] ?? "";
+	const header = SEAT_HEADER.exec(firstLine);
+	if (!header) return author?.role === "agent";
+	const type = header[3] ?? "";
+	if (type === DECISION) return false;
+	if (REQUESTS.has(type)) {
+		const addressed = [header[2] ?? "", WAITING_ON.exec(body)?.[1] ?? ""].join(" ");
+		return !people.some((name) => names(addressed, name));
+	}
+	return true;
+}
+
+/**
+ * The names a request can call a person of the workspace by: the full name, and the first name
+ * when it has three letters or more. Agent members are left out: they are the log's.
+ */
+export function personNames(members: Iterable<Pick<Member, "name" | "role">>): string[] {
+	const out = new Set<string>();
+	for (const member of members) {
+		if (member.role === "agent") continue;
+		const full = member.name.trim();
+		if (!full) continue;
+		out.add(full);
+		const first = full.split(/\s+/)[0] ?? "";
+		if (first.length >= 3) out.add(first);
+	}
+	return [...out];
+}
+
+function names(text: string, name: string): boolean {
+	const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "iu").test(text);
 }

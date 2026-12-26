@@ -326,6 +326,62 @@ describe("the agent log", () => {
 		expect(page.container.querySelector("#comment-seat")?.textContent).toContain("tests pass");
 	});
 
+	it("follows a link once, so closing the log holds while comments sync", () => {
+		seed();
+		window.location.hash = "#comment-seat";
+		const page = renderActivity(issue);
+		const toggle = () => page.getByRole("button", { name: /Agent log/ });
+		expect(toggle().getAttribute("aria-expanded")).toBe("true");
+		fireEvent.click(toggle());
+		expect(toggle().getAttribute("aria-expanded")).toBe("false");
+		comments = [...comments, comment("later", "owner", "One more thing.", 6_000)];
+		page.rerender(activityPage(issue));
+		expect(page.getByText("One more thing.")).toBeTruthy();
+		expect(toggle().getAttribute("aria-expanded")).toBe("false");
+	});
+
+	it("opens when the linked comment arrives with a later sync", () => {
+		seed();
+		const linked = comments.find((row) => row.id === "seat");
+		comments = comments.filter((row) => row.id !== "seat");
+		window.location.hash = "#comment-seat";
+		const page = renderActivity(issue);
+		expect(page.getByRole("button", { name: "Agent log (1)" }).getAttribute("aria-expanded")).toBe(
+			"false",
+		);
+		if (linked) comments = [...comments, linked];
+		page.rerender(activityPage(issue));
+		expect(page.getByRole("button", { name: "Agent log (2)" }).getAttribute("aria-expanded")).toBe(
+			"true",
+		);
+	});
+
+	it("ignores a malformed link", () => {
+		seed();
+		window.location.hash = "#comment-%E0%A4%A";
+		const page = renderActivity(issue);
+		expect(page.getByRole("button", { name: "Agent log (2)" }).getAttribute("aria-expanded")).toBe(
+			"false",
+		);
+	});
+
+	it("puts a request between agents in the log, and keeps one for a person in sight", () => {
+		seed();
+		comments = [
+			...comments,
+			comment(
+				"between",
+				"owner",
+				"[Product → Claude Orchestrator Local] review-request · TRK-1 · x\nwaiting on: Claude Orchestrator Local",
+				7_000,
+			),
+		];
+		const page = renderActivity(issue);
+		// "ask" is addressed to Owner, a person of the workspace; "between" names no person.
+		expect(page.getByText(/which colour\?/)).toBeTruthy();
+		expect(page.getByRole("button", { name: "Agent log (3)" })).toBeTruthy();
+	});
+
 	it("stays closed for a link to a comment in sight, and is absent without agent talk", () => {
 		seed();
 		window.location.hash = "#comment-person";
