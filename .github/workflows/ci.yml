@@ -86,6 +86,11 @@ jobs:
       - name: Test
         if: needs.changes.outputs.code == 'true'
         run: bun run test
+      # AGT-391: for one week the tests that need no Workers runtime also run under `bun test`;
+      # then Vitest is dropped there. The list of files is scripts/bun-test.mjs.
+      - name: Test under bun test (trial)
+        if: needs.changes.outputs.code == 'true'
+        run: bun run test:bun
       - name: Build
         if: needs.changes.outputs.code == 'true'
         run: bun run build
