@@ -73,3 +73,17 @@ it("reads only a header at the very start, with an arrow", () => {
 	expect(inAgentLog(comment("[For Orchestrator / Codex] Flow · request"), person)).toBe(false);
 	expect(inAgentLog(comment("Note\n[Codex → Product] status"), person)).toBe(false);
 });
+
+it("finds a Turkish name in capitals, and any i the name was typed with", () => {
+	const people = personNames([{ name: "Yiğit Tanrıverdi", role: "owner" }]);
+	for (const to of ["YİĞİT", "Yiğit", "yiğit", "YIĞIT", "YİĞİT TANRIVERDİ", "Yiğit Tanrıverdi"]) {
+		const body = `[Codex → ${to}] question · x`;
+		expect(inAgentLog(comment(body), person, people), to).toBe(false);
+		const waiting = `[Codex → Claude Orchestrator Local] review-request · x\nwaiting on: ${to}`;
+		expect(inAgentLog(comment(waiting), person, people), waiting).toBe(false);
+	}
+	// Folding does not join a name to a longer word.
+	expect(inAgentLog(comment("[Codex → YİĞİTLER] question · x"), person, people)).toBe(true);
+	const english = personNames([{ name: "Ivan Ilić", role: "member" }]);
+	expect(inAgentLog(comment("[Codex → IVAN] question · x"), person, english)).toBe(false);
+});

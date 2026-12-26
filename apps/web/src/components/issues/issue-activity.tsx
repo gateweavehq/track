@@ -407,10 +407,16 @@ function AgentLog({ comments, readOnly }: { comments: Comment[]; readOnly: boole
 	const ids = useMemo(() => new Set(comments.map((comment) => comment.id)), [comments]);
 	// The address a link brought is followed once: when it is new, or when its comment arrives
 	// with a later sync. After that, closing the log or scrolling away holds while comments sync.
+	// Going to any other address forgets it, so coming back to the same link follows it again.
 	const followed = useRef<string | null>(null);
+	const seen = useRef<string | null>(null);
 	useEffect(() => {
 		function follow() {
 			const hash = window.location.hash;
+			if (hash !== seen.current) {
+				seen.current = hash;
+				followed.current = null;
+			}
 			if (hash === followed.current) return;
 			const id = commentInHash(hash);
 			if (!id || !ids.has(id)) return;
@@ -421,7 +427,11 @@ function AgentLog({ comments, readOnly }: { comments: Comment[]; readOnly: boole
 		}
 		follow();
 		window.addEventListener("hashchange", follow);
-		return () => window.removeEventListener("hashchange", follow);
+		window.addEventListener("popstate", follow);
+		return () => {
+			window.removeEventListener("hashchange", follow);
+			window.removeEventListener("popstate", follow);
+		};
 	}, [ids]);
 	return (
 		<div className="border-t pt-4">

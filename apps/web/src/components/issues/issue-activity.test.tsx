@@ -340,6 +340,27 @@ describe("the agent log", () => {
 		expect(toggle().getAttribute("aria-expanded")).toBe("false");
 	});
 
+	it("follows the same link again after going to another address", () => {
+		seed();
+		window.location.hash = "#comment-seat";
+		const page = renderActivity(issue);
+		const toggle = () => page.getByRole("button", { name: /Agent log/ });
+		expect(toggle().getAttribute("aria-expanded")).toBe("true");
+		fireEvent.click(toggle());
+		expect(toggle().getAttribute("aria-expanded")).toBe("false");
+		act(() => {
+			window.location.hash = "#comment-person";
+			window.dispatchEvent(new HashChangeEvent("hashchange"));
+		});
+		expect(toggle().getAttribute("aria-expanded")).toBe("false");
+		act(() => {
+			window.location.hash = "#comment-seat";
+			window.dispatchEvent(new HashChangeEvent("hashchange"));
+		});
+		expect(toggle().getAttribute("aria-expanded")).toBe("true");
+		expect(page.container.querySelector("#comment-seat")).toBeTruthy();
+	});
+
 	it("opens when the linked comment arrives with a later sync", () => {
 		seed();
 		const linked = comments.find((row) => row.id === "seat");

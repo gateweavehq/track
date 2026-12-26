@@ -62,7 +62,20 @@ export function personNames(members: Iterable<Pick<Member, "name" | "role">>): s
 	return [...out];
 }
 
+/**
+ * Text folded for comparing names: composed, lower case, and every i the same. A case-insensitive
+ * pattern does not take Turkish `İ` for `i`, and `toLowerCase` turns it into `i` with a dot above,
+ * so `YİĞİT` would not name Yiğit; dotless `ı` is folded too, whichever way a name was typed.
+ */
+function fold(text: string): string {
+	return text
+		.normalize("NFC")
+		.replace(/[İIı]/g, "i")
+		.toLowerCase()
+		.replace(/i\u0307/g, "i");
+}
+
 function names(text: string, name: string): boolean {
-	const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "iu").test(text);
+	const escaped = fold(name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "u").test(fold(text));
 }
