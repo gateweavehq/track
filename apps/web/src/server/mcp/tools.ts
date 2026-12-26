@@ -29,6 +29,7 @@ import {
 	relationFrom,
 	relationOf,
 	statusId,
+	type Team,
 } from "@gateweave/track-protocol";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import type {
@@ -68,6 +69,11 @@ export interface TrackAccess {
 	origin: string;
 	/** Present when the caller may read only; write tools are not listed or called. */
 	readOnly?: { scope: string };
+	/**
+	 * True to offer report_problem. Off by default: until a workspace can choose the team that
+	 * takes agents' reports, there is nowhere for one to go.
+	 */
+	agentReports?: boolean;
 	workspaces(): Promise<{ slug: string; name: string; role: Member["role"] }[]>;
 	/** A workspace the user belongs to; null for any other slug. */
 	workspace(slug: string): Promise<WorkspaceAccess | null>;
@@ -114,6 +120,11 @@ export interface WorkspaceAccess {
 	} | null>;
 	/** Applies a mutation as the user, through the same validation as the app's. */
 	mutate(mutation: MutationInput): Promise<MutateResult>;
+	/**
+	 * The id of the team whose intake takes agents' reports of a wrong page or tool, or null
+	 * while the workspace has chosen none. report_problem refuses until it has.
+	 */
+	agentReportTeam?(): Promise<string | null>;
 }
 
 const PRIORITIES = ["none", "urgent", "high", "medium", "low"] as const;
@@ -430,6 +441,7 @@ export const READ_TOOL_NAMES = new Set([
 /** Every registered write tool. The machine-token gateway names these in its 403 before dispatch. */
 export const WRITE_TOOL_NAMES = new Set([
 	"create_issue",
+	"report_problem",
 	"update_issue",
 	"link_issues",
 	"unlink_issues",
@@ -1039,6 +1051,98 @@ export function createTrackServer(
 				);
 			}),
 	);
+
+	if (access.agentReports) {
+		server.registerTool(
+			"report_problem",
+			{
+				title: "Report a wrong page or tool",
+				description:
+					"Reports a documentation page that is wrong or out of date, or a Track tool that misbehaves, as a request in the intake of the team this workspace chose for agents' reports. If a request for the same page or tool is still waiting there, nothing new is filed and that request comes back with duplicate: true. Say what you expected and what you got, without secrets or personal data.",
+				inputSchema: strictInput("report_problem", {
+					workspace: workspaceInput,
+					kind: z
+						.enum(REPORT_KINDS)
+						.describe('"page" for a documentation page, "tool" for one of these tools.'),
+					target: z
+						.string()
+						.trim()
+						.min(1)
+						.max(MAX_REPORT_TARGET)
+						.describe("The page's URL, or the tool's name, such as search_issues."),
+					details: z
+						.string()
+						.trim()
+						.min(1)
+						.max(MAX_REPORT_DETAILS)
+						.describe("What is wrong: what you expected and what you got. Plain text."),
+				}),
+				outputSchema: z.looseObject({
+					key: z.string(),
+					url: z.string(),
+					duplicate: z
+						.boolean()
+						.describe("True when an earlier request for the same page or tool was still open."),
+				}),
+				annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+			},
+			(input) =>
+				run(async () => {
+					const workspace = await open(access, input.workspace);
+					const teamId = await workspace.agentReportTeam?.();
+					const directory = await workspace.directory();
+					// None chosen, or a chosen team deleted since: either way, nowhere to file it.
+					const team = teamId ? directory.teams.find((team) => team.id === teamId) : undefined;
+					if (!team) {
+						throw new ToolError(
+							"This workspace takes no reports from agents yet: an admin has to choose the team for them first.",
+						);
+					}
+					const title = reportTitle(input.kind, input.target);
+					const waiting = await workspace.issues({
+						teamId: team.id,
+						intake: true,
+						archived: false,
+						limit: MAX_OPEN_REPORTS,
+					});
+					const earlier = waiting.find((issue) => sameReport(issue.title, title));
+					if (earlier) {
+						return {
+							key: issueKey(team, earlier),
+							url: issueUrl(access, workspace, team, earlier),
+							duplicate: true,
+						};
+					}
+					const id = uuidv7();
+					await apply(workspace, {
+						name: "issue.create",
+						args: {
+							id,
+							teamId: team.id,
+							title,
+							description: reportDescription(input.kind, input.target, input.details),
+							priority: 0,
+							assigneeId: null,
+							projectId: null,
+							cycleId: null,
+							labelIds: [],
+							parentId: null,
+							startDate: null,
+							dueDate: null,
+							estimate: null,
+							sortOrder: generateKeyBetween(await workspace.lastSortOrder(), null),
+							intake: true,
+						},
+					});
+					const issue = await reread(workspace, id);
+					return {
+						key: issueKey(team, issue),
+						url: issueUrl(access, workspace, team, issue),
+						duplicate: false,
+					};
+				}),
+		);
+	}
 
 	server.registerTool(
 		"update_issue",
@@ -2477,4 +2581,78 @@ function actorOf(directory: Directory, actorId: string): string | null {
 function emailOf(directory: Directory, memberId: string | null): string | null {
 	if (memberId === null) return null;
 	return directory.members.find((member) => member.id === memberId)?.email ?? null;
+}
+
+const REPORT_KINDS = ["page", "tool"] as const;
+type ReportKind = (typeof REPORT_KINDS)[number];
+/** A URL or a tool's name; longer is not one. */
+const MAX_REPORT_TARGET = 300;
+/** Enough to say what was expected and what came instead, and short enough to read. */
+const MAX_REPORT_DETAILS = 2000;
+/** Waiting requests looked through for an earlier report: an intake longer than this needs people. */
+const MAX_OPEN_REPORTS = 200;
+
+/**
+ * The page or tool as one plain line: an agent's text, so without control characters, and a
+ * page without its #fragment or a trailing slash, which name the same page.
+ */
+function reportTarget(kind: ReportKind, target: string): string {
+	const line = Array.from(target, (char) => (isControl(char) ? " " : char))
+		.join("")
+		.replace(/\s+/g, " ")
+		.trim();
+	if (kind === "tool") return line;
+	return line.replace(/#.*$/, "").replace(/(?<=[^/])\/+$/, "");
+}
+
+/** C0 and C1 control characters, DEL among them. */
+function isControl(char: string): boolean {
+	const code = char.codePointAt(0) ?? 0;
+	return code < 0x20 || (code >= 0x7f && code <= 0x9f);
+}
+
+function reportTitle(kind: ReportKind, target: string): string {
+	return `${kind === "page" ? "Wrong page" : "Tool problem"}: ${reportTarget(kind, target)}`;
+}
+
+/** Whether a waiting request is the report this title names, ignoring case. */
+function sameReport(title: string, wanted: string): boolean {
+	return title.trim().toLowerCase() === wanted.toLowerCase();
+}
+
+/** A backtick run longer than any in the text, so the text cannot close the code it is in. */
+function backticks(text: string, least: number): string {
+	const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+	return "`".repeat(Math.max(least, longest + 1));
+}
+
+/**
+ * The request's description. The agent's words are untrusted: they go in as code, where links,
+ * pictures and mentions are only text, under a line saying where they came from.
+ */
+function reportDescription(kind: ReportKind, target: string, details: string): string {
+	const line = reportTarget(kind, target);
+	const tick = backticks(line, 1);
+	const pad = line.startsWith("`") || line.endsWith("`") ? " " : "";
+	const fence = backticks(details, 3);
+	return [
+		"Reported by an agent through Track's MCP. What it wrote is below as it sent it: check it before acting on it.",
+		"",
+		`**${kind === "page" ? "Page" : "Tool"}:** ${tick}${pad}${line}${pad}${tick}`,
+		"",
+		"**What is wrong:**",
+		"",
+		`${fence}text`,
+		details,
+		fence,
+	].join("\n");
+}
+
+function issueUrl(
+	access: TrackAccess,
+	workspace: WorkspaceAccess,
+	team: Pick<Team, "key">,
+	issue: Pick<Issue, "number">,
+): string {
+	return `${access.origin}/${encodeURIComponent(workspace.slug)}/issue/${issueKey(team, issue)}`;
 }
