@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { isTimeZone, MAX_CYCLE_WEEKS } from "./cycles";
-import { issueDisplay } from "./display";
+import { issueDisplay } from "./display-schema";
 import {
 	AGENT_CHANGE_KINDS,
 	ISSUE_LAYOUTS,
@@ -13,15 +13,15 @@ import {
 	PROJECT_STATUSES,
 	RELATION_TYPES,
 } from "./domain";
-import { issueFilters } from "./filters";
+import { issueFilters } from "./filters-schema";
+import { effectiveCommentRouting, MAX_BATCH_UNDO_ACTIVITIES } from "./mutation-values";
 import { MAX_REPEAT_EVERY, REPEAT_UNITS } from "./repeat";
 import { MAX_RULE_ACTIONS, MAX_RULE_CONDITIONS, RULE_TRIGGER_FIELDS } from "./rules";
 import { STATUS_CATEGORIES, STATUS_KEY_PATTERN } from "./statuses";
-import { userText } from "./text";
+import { userText } from "./text-schema";
 
 /** Client-generated ids. UUIDv7 is recommended so ids sort by creation time. */
 const id = z.string().min(1).max(64);
-export const MAX_BATCH_UNDO_ACTIVITIES = 20;
 const teamKey = z
 	.string()
 	.regex(/^[A-Z][A-Z0-9]{0,6}$/, "1-7 uppercase letters or digits, starting with a letter");
@@ -108,20 +108,6 @@ export const commentRouting = commentRoutingFields
 		(value) => !value.outcome || value.ack_of,
 		"An outcome answers a request: name it with ack_of.",
 	);
-/** Explicit defaults are equivalent to an ordinary comment, including on retries. */
-export function effectiveCommentRouting(value: z.infer<typeof commentRouting> | undefined) {
-	if (
-		value &&
-		value.type === "status" &&
-		value.waiting_on.length === 0 &&
-		!value.requires_reply &&
-		!value.due_at &&
-		!value.ack_of &&
-		!value.supersedes
-	)
-		return undefined;
-	return value;
-}
 
 /** Only the server can mark an attempted answer as unauthorized. */
 export type CommentRouting = z.infer<typeof commentRouting> & { rejected_ack_of?: string };
