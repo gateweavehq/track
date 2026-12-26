@@ -22,7 +22,7 @@ import {
 	UserPlus,
 	Users,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { IssueStatusIcon } from "#/components/issues/meta";
 import { ProjectStatusIcon } from "#/components/projects/meta";
 import {
@@ -80,6 +80,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 	const issues = useQuery(selectRecentIssues, shallowEqual);
 	const state = useQuery(selectState);
 	const [query, setQuery] = useState("");
+	// Radix gives the focus back to a trigger, and this dialog has none.
+	const [before] = useState(() => document.activeElement);
+	const chosen = useRef(false);
 	// "Set project…" turns the palette into a list of projects for the issue on screen.
 	const [mode, setMode] = useState<"commands" | "project">("commands");
 	const projects = useProjectList();
@@ -314,13 +317,21 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 	}
 
 	function run(action: () => void) {
+		chosen.current = true;
 		onClose();
 		action();
 	}
 
 	return (
 		<Dialog open onOpenChange={(open) => !open && onClose()}>
-			<DialogContent className="top-[15%] max-w-xl translate-y-0 overflow-hidden p-0 [&>button:last-child]:hidden">
+			<DialogContent
+				className="top-[15%] max-w-xl translate-y-0 overflow-hidden p-0 [&>button:last-child]:hidden"
+				onCloseAutoFocus={(event) => {
+					event.preventDefault();
+					if (!chosen.current && before instanceof HTMLElement && before.isConnected)
+						before.focus();
+				}}
+			>
 				<DialogTitle className="sr-only">Command palette</DialogTitle>
 				<DialogDescription className="sr-only">
 					Search issues by identifier, title, description or comments, or run a command.

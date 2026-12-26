@@ -96,6 +96,7 @@
       "dependencies": {
         "@gateweave/track-protocol": "workspace:*",
         "idb": "8.0.4",
+        "valibot": "catalog:",
       },
       "devDependencies": {
         "@cloudflare/vitest-plugin": "catalog:",
