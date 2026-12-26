@@ -2,13 +2,10 @@ import { sourceAction, sourceRestoreSchema } from "@gateweave/track-protocol";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest, setResponseHeader, setResponseStatus } from "@tanstack/react-start/server";
 import * as v from "valibot";
-import { z } from "zod";
 import { slug, valibot } from "#/lib/validate";
 
-const workspace = z.string().min(1);
-
 export const getSourceSettings = createServerFn({ method: "GET" })
-	.validator(workspace)
+	.validator(valibot(slug))
 	.handler(async ({ data }) => {
 		const { readSources } = await import("#/server/sources");
 		return readSources(data, getRequest());

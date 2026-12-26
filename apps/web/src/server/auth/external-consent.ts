@@ -9,7 +9,8 @@ import {
 } from "better-auth/api";
 import { makeSignature } from "better-auth/crypto";
 import { and, eq } from "drizzle-orm";
-import { z } from "zod";
+import * as v from "valibot";
+import { rejectArrays, serverInput } from "../../lib/server-input";
 import type { Database } from "../db";
 import { schema } from "../db";
 import { EXTERNAL_MCP_SCOPE } from "./scopes";
@@ -131,6 +132,14 @@ export async function signedExternalWorkspaceName(
 	return workspace?.name ?? null;
 }
 
+export const consentBody = serverInput(
+	rejectArrays(
+		v.object({
+			workspaceId: v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(128)),
+			oauth_query: v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(16_384)),
+		}),
+	),
+);
 /**
  * The external consent plugin. Workspace selection is carried in the signed authorization
  * request; approval lends that signed value only to the request-local session object from which
@@ -144,10 +153,7 @@ export function externalWorkspaceConsent({ db, secret }: { db: Database; secret:
 				"/oauth2/choose-external-workspace",
 				{
 					method: "POST",
-					body: z.object({
-						workspaceId: z.string().min(1).max(128),
-						oauth_query: z.string().min(1).max(16_384),
-					}),
+					body: consentBody,
 					use: [sessionMiddleware],
 				},
 				async (ctx) => {

@@ -7,7 +7,8 @@ import {
 	sessionMiddleware,
 } from "better-auth/api";
 import { and, asc, count, eq, exists, like, notExists, or, type SQL } from "drizzle-orm";
-import * as z from "zod";
+import * as v from "valibot";
+import { rejectArrays, serverInput } from "../../lib/server-input";
 import type { Database } from "../db";
 import { schema } from "../db";
 import { toRole } from "../roles";
@@ -211,21 +212,22 @@ export interface AgentInfo {
 	keys: AgentKeyInfo[];
 }
 
-const agentName = z.string().trim().min(1).max(80);
-const id = z.string().min(1).max(64);
+export const agentName = v.pipe(v.string(), v.trim(), v.minCodePoints(1), v.maxCodePoints(80));
+const id = v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(64));
 /** The largest millisecond value a JavaScript Date represents. */
 export const MAX_AGENT_KEY_EXPIRY = 8_640_000_000_000_000;
 
 /** A key expiry the database can faithfully represent later: finite, integral, future, in range. */
-export const agentKeyExpiry = z
-	.number()
-	.int()
-	.positive()
-	.refine(
+export const agentKeyExpiry = v.pipe(
+	v.number(),
+	v.safeInteger(),
+	v.minValue(1),
+	v.check(
 		(value) => Number.isFinite(value) && value <= MAX_AGENT_KEY_EXPIRY,
 		"The expiry must be a representable date",
-	)
-	.refine((value) => value > Date.now(), "The expiry must be in the future");
+	),
+	v.check((value) => value > Date.now(), "The expiry must be in the future"),
+);
 
 /** Whether a stored expiry refuses the key now. An invalid non-null one fails closed. */
 export function agentKeyExpired(expiresAt: Date | null, now = Date.now()): boolean {
@@ -337,7 +339,7 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 				"/agents/list",
 				{
 					method: "GET",
-					query: z.object({ organizationId: id }),
+					query: serverInput(rejectArrays(v.object({ organizationId: id }))),
 					use: [sessionMiddleware],
 				},
 				async (ctx) => {
@@ -391,11 +393,15 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 				"/agents/create",
 				{
 					method: "POST",
-					body: z.object({
-						organizationId: id,
-						name: agentName,
-						expiresAt: agentKeyExpiry.optional(),
-					}),
+					body: serverInput(
+						rejectArrays(
+							v.object({
+								organizationId: id,
+								name: agentName,
+								expiresAt: v.optional(agentKeyExpiry),
+							}),
+						),
+					),
 					use: [sessionMiddleware],
 				},
 				async (ctx) => {
@@ -468,7 +474,7 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 				"/agents/update",
 				{
 					method: "POST",
-					body: z.object({ agentId: id, name: agentName }),
+					body: serverInput(rejectArrays(v.object({ agentId: id, name: agentName }))),
 					use: [sessionMiddleware],
 				},
 				async (ctx) => {
@@ -495,7 +501,9 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 				"/agents/create-key",
 				{
 					method: "POST",
-					body: z.object({ agentId: id, expiresAt: agentKeyExpiry.optional() }),
+					body: serverInput(
+						rejectArrays(v.object({ agentId: id, expiresAt: v.optional(agentKeyExpiry) })),
+					),
 					use: [sessionMiddleware],
 				},
 				async (ctx) => {
@@ -524,7 +532,7 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 				"/agents/revoke-key",
 				{
 					method: "POST",
-					body: z.object({ keyId: id }),
+					body: serverInput(rejectArrays(v.object({ keyId: id }))),
 					use: [sessionMiddleware],
 				},
 				async (ctx) => {
@@ -553,7 +561,7 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 				"/agents/delete",
 				{
 					method: "POST",
-					body: z.object({ agentId: id }),
+					body: serverInput(rejectArrays(v.object({ agentId: id }))),
 					use: [sessionMiddleware],
 				},
 				async (ctx) => {

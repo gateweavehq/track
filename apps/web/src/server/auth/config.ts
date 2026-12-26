@@ -7,7 +7,8 @@ import { betterAuth } from "better-auth/minimal";
 import { jwt, organization } from "better-auth/plugins";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { and, count, eq, gt } from "drizzle-orm";
-import { z } from "zod";
+import * as v from "valibot";
+import { rejectArrays } from "#/lib/server-input";
 import { invitationLink } from "../../lib/invitation-link";
 import { slugProblem } from "../../lib/slug";
 import type { Database } from "../db";
@@ -168,15 +169,17 @@ async function oauthTokenHash(token: string): Promise<string> {
 	return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
-const authorizationCodeValue = z.object({
-	query: z
-		.object({
-			scope: z.string().optional(),
-			resource: z.union([z.string(), z.array(z.string()).min(1)]).optional(),
-		})
-		.passthrough(),
-	resource: z.array(z.string()).optional(),
-});
+const authorizationCodeValue = rejectArrays(
+	v.object({
+		query: rejectArrays(
+			v.looseObject({
+				scope: v.optional(v.string()),
+				resource: v.optional(v.union([v.string(), v.pipe(v.array(v.string()), v.minLength(1))])),
+			}),
+		),
+		resource: v.optional(v.array(v.string())),
+	}),
+);
 
 /** Form parsing keeps only the last repeated key, so read the clone the endpoint keeps. */
 async function requestResourceValues(
@@ -275,13 +278,13 @@ async function refuseInvalidExternalGrant(
 		return;
 	}
 	try {
-		const parsed = authorizationCodeValue.safeParse(JSON.parse(verification.value));
+		const parsed = v.safeParse(authorizationCodeValue, JSON.parse(verification.value));
 		if (!parsed.success) return;
 		const storedResources =
-			optionalResourceList(parsed.data.resource) ??
-			optionalResourceList(parsed.data.query.resource);
+			optionalResourceList(parsed.output.resource) ??
+			optionalResourceList(parsed.output.query.resource);
 		refuseExternalScopeOutsideResource(
-			scopeList(parsed.data.query.scope),
+			scopeList(parsed.output.query.scope),
 			storedResources ?? [],
 			externalResource,
 		);
@@ -628,8 +631,8 @@ export function createAuth(config: AuthConfig) {
 				// 1.7, organization/routes/crud-members.mjs), so the workspace is told here. The
 				// endpoint answers with the member it removed, or with an error.
 				if (ctx.path !== "/organization/leave") return;
-				const left = leftMember.safeParse(ctx.context.returned);
-				if (left.success) await membershipChanged(left.data.organizationId, left.data.userId);
+				const left = v.safeParse(leftMember, ctx.context.returned);
+				if (left.success) await membershipChanged(left.output.organizationId, left.output.userId);
 			}),
 		},
 		databaseHooks: {
@@ -967,7 +970,7 @@ export const DEMO_BLOCKED_PATHS: ReadonlySet<string> = new Set([
 ]);
 
 /** What `/organization/leave` answers with once someone has left. */
-const leftMember = z.object({ organizationId: z.string(), userId: z.string() });
+const leftMember = rejectArrays(v.object({ organizationId: v.string(), userId: v.string() }));
 
 /** Owners and admins can invite, matching Better Auth's default access control. */
 function canInvite(role: string) {
@@ -996,22 +999,22 @@ async function replacedFor(
 	body: unknown,
 ): Promise<Replaced | undefined> {
 	if (path === "/organization/update-member-role") {
-		const memberId = z.object({ memberId: z.string() }).safeParse(body);
+		const memberId = v.safeParse(rejectArrays(v.object({ memberId: v.string() })), body);
 		if (!memberId.success) return undefined;
 		const row = await db
 			.select({ role: schema.member.role })
 			.from(schema.member)
-			.where(eq(schema.member.id, memberId.data.memberId))
+			.where(eq(schema.member.id, memberId.output.memberId))
 			.get();
 		return row && { role: row.role };
 	}
 	if (path === "/organization/update") {
-		const target = z.object({ organizationId: z.string() }).safeParse(body);
+		const target = v.safeParse(rejectArrays(v.object({ organizationId: v.string() })), body);
 		if (!target.success) return undefined;
 		const row = await db
 			.select({ name: schema.organization.name, slug: schema.organization.slug })
 			.from(schema.organization)
-			.where(eq(schema.organization.id, target.data.organizationId))
+			.where(eq(schema.organization.id, target.output.organizationId))
 			.get();
 		return row && { name: row.name, slug: row.slug };
 	}

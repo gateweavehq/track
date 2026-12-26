@@ -40,3 +40,13 @@ export function withoutReceived(issue: v.BaseIssue<unknown>): string {
 export function lenient<TSchema extends v.GenericSchema>(schema: TSchema) {
 	return v.fallback(v.optional(schema), undefined);
 }
+
+/** Check before parsing, since object schemas strip array indices and can accept [] as {}. */
+export function rejectArrays<T extends v.GenericSchema>(schema: T) {
+	return v.pipe(
+		v.custom<v.InferInput<T>>(
+			(value) => typeof value === "object" && value !== null && !Array.isArray(value),
+		),
+		schema,
+	);
+}
