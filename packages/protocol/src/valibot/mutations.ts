@@ -8,6 +8,8 @@ import {
 } from "../domain";
 import { STATUS_CATEGORIES, STATUS_KEY_PATTERN } from "../statuses";
 import { isWellFormedText, MALFORMED_TEXT } from "../text";
+import { isoDateTimeOffset } from "./datetime";
+import { plain } from "./issues";
 import { maxChars, minChars } from "./length";
 
 /**
@@ -99,3 +101,114 @@ export const calendarDate = v.pipe(
 		return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
 	}, "Not a real calendar date"),
 );
+
+/** How a named recipient decided a request, as `../mutations` has it. */
+const REQUEST_OUTCOME_VALUES = ["approved", "declined", "blocked"] as const;
+
+/**
+ * The routing fields of a comment, as `commentRoutingFields` in `../mutations`. Loose rather than
+ * strict here: the strictness is checked together with the rules below, because Zod collects the
+ * unrecognized-key issue and still runs the transform and its refinements, and the twin must
+ * report the same messages.
+ */
+export const commentRoutingFields = plain(
+	v.looseObject({
+		type: v.optional(
+			v.picklist(["question", "decision", "ack", "status", "design", "review-request"]),
+		),
+		waiting_on: v.optional(v.pipe(v.array(id), v.maxLength(100))),
+		requires_reply: v.optional(v.boolean()),
+		due_at: v.optional(isoDateTimeOffset),
+		supersedes: v.optional(id),
+		ack_of: v.optional(id),
+		outcome: v.optional(v.picklist(REQUEST_OUTCOME_VALUES)),
+	}),
+);
+
+const ROUTING_KEYS = new Set([
+	"type",
+	"waiting_on",
+	"requires_reply",
+	"due_at",
+	"supersedes",
+	"ack_of",
+	"outcome",
+]);
+
+type RoutingInput = {
+	type?: "question" | "decision" | "ack" | "status" | "design" | "review-request";
+	waiting_on?: string[];
+	requires_reply?: boolean;
+	due_at?: string;
+	supersedes?: string;
+	ack_of?: string;
+	outcome?: "approved" | "declined" | "blocked";
+};
+
+const normalizeRouting = (input: RoutingInput) => {
+	const waiting_on = [...new Set(input.waiting_on ?? [])].sort();
+	return {
+		type: input.type ?? ("status" as const),
+		waiting_on,
+		requires_reply: input.requires_reply ?? waiting_on.length > 0,
+		...(input.due_at && { due_at: new Date(input.due_at).toISOString() }),
+		...(input.supersedes && { supersedes: input.supersedes }),
+		...(input.ack_of && { ack_of: input.ack_of }),
+		...(input.outcome && { outcome: input.outcome }),
+	};
+};
+
+const routingRuleMessages = (value: ReturnType<typeof normalizeRouting>): string[] => {
+	const messages: string[] = [];
+	if (
+		value.waiting_on.length === 0 &&
+		!(!value.requires_reply && value.type !== "question" && value.type !== "review-request")
+	)
+		messages.push("A request must name at least one recipient.");
+	if (value.ack_of && value.supersedes) messages.push("Use only one of ack_of and supersedes.");
+	if (value.outcome && !value.ack_of)
+		messages.push("An outcome answers a request: name it with ack_of.");
+	return messages;
+};
+
+const routingPipe = (extraKeys: string[]) =>
+	v.pipe(
+		commentRoutingFields,
+		v.transform((input) => {
+			// Valibot writes absent optional keys as undefined; Zod does not write them at all. Only
+			// the known keys are dropped: an unknown one, even undefined, is strictness's business.
+			const clean = { ...input } as Record<string, unknown>;
+			for (const key of Object.keys(clean))
+				if (ROUTING_KEYS.has(key) && clean[key] === undefined) delete clean[key];
+			return { ...clean, ...normalizeRouting(input) };
+		}),
+		v.rawCheck((context) => {
+			// Strict keys first, then the refinements, both after the transform, as Zod reports
+			// them. The strict keys are those of the raw input: Valibot drops constructor and
+			// prototype keys before this point, so they are taken from the input itself.
+			for (const key of extraKeys)
+				context.addIssue({ message: `Invalid key: Expected never but received "${key}"` });
+			const input = context.dataset.value;
+			if (!input || typeof input !== "object" || Array.isArray(input)) return;
+			// The normalization is idempotent, so it is computed here whether the transform ran or
+			// was skipped: the same messages either way.
+			const value = normalizeRouting(input as Parameters<typeof normalizeRouting>[0]);
+			for (const message of routingRuleMessages(value)) context.addIssue({ message });
+		}),
+	);
+const routingLenient = routingPipe([]);
+const routingStrictnessCache = new Map<string, typeof routingLenient>();
+export const commentRouting = v.lazy((rawInput) => {
+	if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) return routingLenient;
+	const extraKeys = Object.keys(rawInput)
+		.filter((key) => !ROUTING_KEYS.has(key))
+		.sort();
+	if (extraKeys.length === 0) return routingLenient;
+	const cacheKey = extraKeys.join("");
+	let schema = routingStrictnessCache.get(cacheKey);
+	if (!schema) {
+		schema = routingPipe(extraKeys);
+		routingStrictnessCache.set(cacheKey, schema);
+	}
+	return schema;
+});

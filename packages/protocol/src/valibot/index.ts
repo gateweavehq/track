@@ -12,6 +12,8 @@ export { maxChars, minChars } from "./length";
 export {
 	automationMonths,
 	calendarDate,
+	commentRouting,
+	commentRoutingFields,
 	cycleWeeks,
 	description,
 	estimate,

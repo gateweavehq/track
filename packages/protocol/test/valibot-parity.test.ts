@@ -17,6 +17,7 @@ import {
 	PROJECT_STATUSES,
 } from "../src/domain";
 import { issueFilters } from "../src/filters";
+import { commentRouting } from "../src/mutations";
 import {
 	NOTIFICATION_KINDS,
 	NOTIFICATION_LEVELS,
@@ -29,7 +30,17 @@ import * as twin from "../src/valibot";
 import { formatIssues, plainRecord } from "../src/valibot";
 
 /** Our own messages: where Zod gives one of these, the twin must give it word for word. */
-const OUR_MESSAGES = [MALFORMED_TEXT];
+const OUR_MESSAGES = [
+	MALFORMED_TEXT,
+	"1-7 uppercase letters or digits, starting with a letter",
+	"Lowercase letters, digits and underscores, starting with a letter",
+	"A lowercase hex color, like #e5484d",
+	"A date like 2026-03-31",
+	"Not a real calendar date",
+	"A request must name at least one recipient.",
+	"Use only one of ack_of and supersedes.",
+	"An outcome answers a request: name it with ack_of.",
+];
 
 /** A seeded generator (mulberry32), so a failure names an input that comes back on every run. */
 function generator(seed: number) {
@@ -316,6 +327,35 @@ const pairs: { name: string; zod: z.ZodType; twin: v.GenericSchema; input: () =>
 		zod: wasLeaves.calendarDate,
 		twin: twin.calendarDate,
 		input: dateish,
+	},
+	{
+		name: "commentRouting",
+		zod: commentRouting,
+		twin: twin.commentRouting,
+		input: objectOr(() => ({
+			type: maybe(() =>
+				pick(["question", "decision", "ack", "status", "design", "review-request", "other", 1]),
+			),
+			waiting_on: maybe(() =>
+				random() < 0.5 ? pick([["u1"], ["u1", "u2", "u1"], [], Array(101).fill("u")]) : anything(),
+			),
+			requires_reply: maybe(() => pick([true, false, 1])),
+			due_at: maybe(() =>
+				pick([
+					"2026-03-31T10:00:00Z",
+					"2026-03-31T10:00:00+03:00",
+					"2026-03-31T10:00:00",
+					"2026-02-30T10:00:00Z",
+					"2026-03-31T10:00:00.123+05:30",
+					"not-a-time",
+					1,
+				]),
+			),
+			supersedes: maybe(() => pick(["c1", "", 1])),
+			ack_of: maybe(() => pick(["c2", "", 1])),
+			outcome: maybe(() => pick(["approved", "declined", "blocked", "other", 1])),
+			...extra(),
+		})),
 	},
 ];
 
