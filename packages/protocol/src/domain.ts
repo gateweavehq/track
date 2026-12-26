@@ -3,11 +3,12 @@
  * Server-only bookkeeping (field versions, soft-delete markers) never leaves the server.
  */
 
-import type { IssueDisplay } from "./display";
-import type { IssueFilters } from "./filters";
+import type { IssueDisplay } from "./display-schema";
+import type { IssueFilters } from "./filters-schema";
 import type { TemplateRepeat } from "./repeat";
 import type { Rule, RuleLog } from "./rules";
-import type { Signal, SignalState, Source } from "./sources";
+import type { SignalState } from "./source-limits";
+import type { Signal, Source } from "./sources";
 import type { WorkflowStatus } from "./statuses";
 
 /** The key of one of a team's statuses: see `WorkflowStatus`. */

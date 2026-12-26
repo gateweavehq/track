@@ -1,4 +1,6 @@
-import { z } from "zod";
+// Plain values only: the browser reads these, and the schema lives in display-schema.ts, so a page
+// that needs no schema loads no Zod.
+import type { IssueDisplay } from "./display-schema";
 
 /** What a list or a board groups issues by. */
 export const GROUP_BYS = ["status", "priority", "assignee", "project", "none"] as const;
@@ -63,21 +65,6 @@ export const SORT_COLUMNS = [
 ] as const satisfies readonly TableColumn[];
 export type SortColumn = (typeof SORT_COLUMNS)[number];
 export type SortDirection = "asc" | "desc";
-
-/**
- * How a page of issues shows its issues, apart from which ones: grouping and order for the list
- * and the board, the properties on their rows and cards, and the table's columns and sort. A
- * property left out is the default (grouped by status, in manual order, every property and column
- * shown, the table unsorted), so `{}` and null mean the same.
- */
-export const issueDisplay = z.object({
-	groupBy: z.enum(GROUP_BYS).optional(),
-	orderBy: z.enum(ORDER_BYS).optional(),
-	properties: z.array(z.enum(ISSUE_PROPERTIES)).max(ISSUE_PROPERTIES.length).optional(),
-	columns: z.array(z.enum(TABLE_COLUMNS)).max(TABLE_COLUMNS.length).optional(),
-	sort: z.object({ column: z.enum(SORT_COLUMNS), direction: z.enum(["asc", "desc"]) }).optional(),
-});
-export type IssueDisplay = z.infer<typeof issueDisplay>;
 
 /** Keeps the values of `all` that `values` holds, in the order of `all`. */
 function inOrder<T extends string>(all: readonly T[], values: readonly T[]): T[] {

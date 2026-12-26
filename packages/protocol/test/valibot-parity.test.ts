@@ -5,18 +5,18 @@ import { MAX_CYCLE_WEEKS } from "../src/cycles";
 import {
 	GROUP_BYS,
 	ISSUE_PROPERTIES,
-	issueDisplay,
 	ORDER_BYS,
 	SORT_COLUMNS,
 	TABLE_COLUMNS,
 } from "../src/display";
+import { issueDisplay } from "../src/display-schema";
 import {
 	ISSUE_PRIORITIES,
 	MAX_AUTOMATION_MONTHS,
 	PROJECT_HEALTHS,
 	PROJECT_STATUSES,
 } from "../src/domain";
-import { issueFilters } from "../src/filters";
+import { issueFilters } from "../src/filters-schema";
 import {
 	commentRouting,
 	mutationSchema,
@@ -38,7 +38,8 @@ import {
 	sourceUpdateSchema,
 } from "../src/sources";
 import { STATUS_CATEGORIES, STATUS_KEY_PATTERN } from "../src/statuses";
-import { MALFORMED_TEXT, userText } from "../src/text";
+import { MALFORMED_TEXT } from "../src/text";
+import { userText } from "../src/text-schema";
 import * as twin from "../src/valibot";
 import { formatIssues, plainRecord } from "../src/valibot";
 

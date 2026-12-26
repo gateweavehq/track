@@ -2303,7 +2303,7 @@ only; the server's index still holds them whole.
 A page of issues (a team, a project, My issues) filters and lays out the local replica in the
 browser, so both are instant and work offline; the server is not asked.
 
-- Filters are `IssueFilters` (`packages/protocol/src/filters.ts`): status, priority, assignee,
+- Filters are `IssueFilters` (`packages/protocol/src/filters-schema.ts`): status, priority, assignee,
   project, cycle, labels, team and due date. A cycle is an id or `"current"` or `"next"`, which
   stand for each team's cycle in its own time zone, so a saved view of the current cycle moves
   on with it. Values of one property are alternatives and properties add
@@ -2320,7 +2320,7 @@ browser, so both are instant and work offline; the server is not asked.
   priority, assignee, project, cycle or team) and the labels filtered by, so it appears on the page it
   was made from. A status its team does not have gives way to the team's first. The page registers these defaults with the workspace's actions, so the page's
   button, the C shortcut and the command palette agree.
-- Display options are `IssueDisplay` (`packages/protocol/src/display.ts`), the other half of how
+- Display options are `IssueDisplay` (`packages/protocol/src/display-schema.ts`), the other half of how
   a page looks: what a list or board groups by (status, priority, assignee, project or nothing)
   and orders by (manual, priority, due date, updated, created), which properties show on rows
   and cards, and the table's columns and sort. They live in the URL like filters (`group`,
@@ -2750,12 +2750,21 @@ result. The UI does not wait for it. Rejections also reach an `onReject` callbac
 report them in one place.
 
 The protocol refuses user text with a NUL character or a lone surrogate (`userText` in
-`packages/protocol/src/text.ts`): SQLite's `length` and `glob` stop at a NUL, and a lone surrogate
+`packages/protocol/src/text-schema.ts`): SQLite's `length` and `glob` stop at a NUL, and a lone surrogate
 is stored as three bytes that read back as U+FFFD, so the text would change silently. Text pasted
 into the app can carry either unseen, so `mutate()` cleans every string first (`cleanText`: NULs
 dropped, lone surrogates made U+FFFD). The request form and intake email clean what strangers send
 the same way before filing it, and the object still refuses whatever reaches it uncleaned, as it
 does for agents over MCP. Text stored before the check stays as it is.
+
+The browser loads no Zod. It validates with the protocol's Valibot twins
+(`@gateweave/track-protocol/valibot`), and the server keeps the Zod schemas. A module that builds a
+Zod schema is kept whole in a bundle that imports any value from it, since the bundler cannot tell
+that the schema calls do nothing, so the protocol keeps its plain values apart: constants and
+helpers in `display.ts`, `filters.ts`, `text.ts`, `messages.ts`, `mutation-values.ts`,
+`source-limits.ts` and `webhook-events.ts`, schemas in `display-schema.ts`, `filters-schema.ts`,
+`text-schema.ts`, `messages-schema.ts`, `mutations.ts`, `sources.ts` and `webhooks.ts`.
+`apps/web/test/browser-bundle.test.ts` fails when a built browser file holds Zod.
 
 ### Starting offline
 

@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { SOURCE_PRODUCTS, SOURCE_THRESHOLDS } from "../sources";
+import { SOURCE_PRODUCTS, SOURCE_THRESHOLDS } from "../source-limits";
 import { isWellFormedText, MALFORMED_TEXT } from "../text";
 import { plain } from "./issues";
 import { maxChars, minChars } from "./length";
