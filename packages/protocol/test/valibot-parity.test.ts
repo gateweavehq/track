@@ -17,6 +17,7 @@ import {
 } from "../src/notifications";
 import { MALFORMED_TEXT, userText } from "../src/text";
 import * as twin from "../src/valibot";
+import { formatIssues, plainRecord } from "../src/valibot";
 
 /** Our own messages: where Zod gives one of these, the twin must give it word for word. */
 const OUR_MESSAGES = [MALFORMED_TEXT];
@@ -164,24 +165,48 @@ describe("Valibot twins answer as the Zod schemas do", () => {
 		expect(v.safeParse(twin.issueDisplay, { sort: [] }).success).toBe(false);
 	});
 
+	it("keeps and checks the keys `constructor` and `prototype` when the key schema takes them", () => {
+		const twinRecord = plainRecord(v.string(), v.string());
+		const zodRecord = z.record(z.string(), z.string());
+		for (const input of [
+			{ prototype: "off" },
+			{ constructor: "off", a: "b" },
+			{ prototype: 42 },
+			{ a: 1, constructor: 2 },
+		]) {
+			const old = zodRecord.safeParse(input);
+			const next = v.safeParse(twinRecord, input);
+			expect(next.success, JSON.stringify(input)).toBe(old.success);
+			if (old.success) expect(next.output).toStrictEqual(old.data);
+			else {
+				const at = (issues: readonly { path?: readonly unknown[] }[] = []) =>
+					issues.map((i) => i.path?.length);
+				expect(at(next.issues)).toEqual(at(old.error.issues));
+				expect(formatIssues(next.issues ?? [])).toContain(
+					`→ at ${String(old.error.issues[0]?.path[0])}`,
+				);
+			}
+		}
+	});
+
 	it("answers as Zod for objects that are not plain, and for keys Valibot's record would skip", () => {
-		const nullPrototype = Object.assign(Object.create(null), { issue_assigned: "off" });
+		const nullPrototype = Object.assign(Object.create(null), { assigned: "off" });
 		class Settings {
-			issue_assigned = "off";
+			assigned = "off";
 		}
 		const inputs: unknown[] = [
 			new Date(0),
-			new Map([["issue_assigned", "off"]]),
+			new Map([["assigned", "off"]]),
 			new Settings(),
 			nullPrototype,
 			Object.create(null),
 			{ prototype: "off" },
 			{ constructor: "off" },
 			JSON.parse('{"__proto__":"off"}'),
-			JSON.parse('{"__proto__":"off","issue_assigned":"off"}'),
+			JSON.parse('{"__proto__":"off","assigned":"off"}'),
 			{ [Symbol("kind")]: "off" },
 			Object.defineProperty({}, "hidden", { value: "off", enumerable: false }),
-			{ issue_assigned: "off", constructor: "off" },
+			{ assigned: "off", constructor: "off" },
 		];
 		for (const pair of pairs.slice(1)) {
 			for (const input of inputs) {

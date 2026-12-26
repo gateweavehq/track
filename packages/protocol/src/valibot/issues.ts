@@ -56,30 +56,51 @@ function isPlainObject(input: unknown): input is Record<PropertyKey, unknown> {
 	return Object.hasOwn(prototype, "isPrototypeOf");
 }
 
-const notAPlainObject = v.custom<never>(
-	() => false,
-	(issue) => `Invalid type: Expected Object but received ${issue.received}`,
-);
-
 /**
- * A record as Zod's `record` and `partialRecord` read one. Valibot's `record` takes any object, so
- * `new Date(0)` would pass as `{}`, and it skips the keys `constructor` and `prototype` where Zod
- * checks them like any other. So this takes only a plain object, as Zod does, and holds every own
- * enumerable key to `key` first, leaving out `__proto__`, which Zod leaves out too.
+ * A record as Zod's `record` and `partialRecord` read one. Valibot's own `record` takes any object,
+ * so `new Date(0)` would pass as `{}`, and it drops the keys `constructor` and `prototype` where Zod
+ * reads them like any other. So this takes only a plain object and reads every own enumerable key
+ * itself, leaving out `__proto__`, which Zod leaves out too.
  */
 export function plainRecord<
 	TKey extends v.GenericSchema<string, string | number | symbol>,
 	TValue extends v.GenericSchema,
 >(key: TKey, value: TValue) {
-	const record = v.record(key, value);
-	const badKey = v.custom<never>(() => false, "Invalid key");
-	return v.lazy((input) => {
-		if (!isPlainObject(input)) return notAPlainObject;
-		for (const name of Reflect.ownKeys(input)) {
-			if (name === "__proto__" || !Object.prototype.propertyIsEnumerable.call(input, name))
-				continue;
-			if (typeof name !== "string" || !v.is(key, name)) return badKey;
-		}
-		return record;
-	});
+	type Output = v.InferOutput<v.RecordSchema<TKey, TValue, undefined>>;
+	return v.pipe(
+		v.custom<v.InferInput<v.RecordSchema<TKey, TValue, undefined>>>(
+			isPlainObject,
+			(issue) => `Invalid type: Expected Object but received ${issue.received}`,
+		),
+		v.rawTransform<v.InferInput<v.RecordSchema<TKey, TValue, undefined>>, Output>(
+			({ dataset, addIssue, NEVER }) => {
+				const input = dataset.value as Record<string, unknown>;
+				const output: Record<string | number | symbol, unknown> = {};
+				let refused = false;
+				for (const name of Reflect.ownKeys(input)) {
+					if (name === "__proto__" || !Object.prototype.propertyIsEnumerable.call(input, name))
+						continue;
+					const readKey = typeof name === "string" ? v.safeParse(key, name) : undefined;
+					if (typeof name !== "string" || !readKey?.success) {
+						addIssue({ message: "Invalid key" });
+						refused = true;
+						continue;
+					}
+					const at = {
+						type: "object",
+						origin: "value",
+						input,
+						key: name,
+						value: input[name],
+					} as const;
+					const read = v.safeParse(value, input[name]);
+					if (read.success) output[readKey.output] = read.output;
+					else refused = true;
+					for (const { message, path } of read.issues ?? [])
+						addIssue({ message, path: [at, ...(path ?? [])] });
+				}
+				return refused ? NEVER : (output as Output);
+			},
+		),
+	);
 }
