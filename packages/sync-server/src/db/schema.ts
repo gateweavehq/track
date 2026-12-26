@@ -603,7 +603,7 @@ export const webhookDeliveries = sqliteTable(
 			.notNull()
 			.references(() => webhooks.id),
 		event: text("event").$type<WebhookDelivery["event"]>().notNull(),
-		/** The exact body, which the signature covers. */
+		/** The exact body, which the signature covers. Empty once the delivery is finished. */
 		payload: text("payload").notNull(),
 		status: text("status", { enum: ["pending", "delivered", "failed"] }).notNull(),
 		attempts: integer("attempts").notNull().default(0),
