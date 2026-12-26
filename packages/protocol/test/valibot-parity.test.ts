@@ -29,7 +29,14 @@ import {
 	NOTIFICATION_LEVELS,
 	notificationSettingsPatch,
 } from "../src/notifications";
-import { githubRepository, sourceSettingsSchema, sourceUpdateSchema } from "../src/sources";
+import {
+	exportedSignalSchema,
+	exportedSourceSchema,
+	githubRepository,
+	restoredSignalSchema,
+	sourceSettingsSchema,
+	sourceUpdateSchema,
+} from "../src/sources";
 import { STATUS_CATEGORIES, STATUS_KEY_PATTERN } from "../src/statuses";
 import { MALFORMED_TEXT, userText } from "../src/text";
 import * as twin from "../src/valibot";
@@ -773,6 +780,120 @@ const pairs: { name: string; zod: z.ZodType; twin: v.GenericSchema; input: () =>
 			closeWhenCleared: maybe(() => pick([true, 1])),
 			...extra(),
 		})),
+	},
+	{
+		name: "exportedSource",
+		zod: exportedSourceSchema,
+		twin: twin.exportedSource,
+		input: objectOr(() => {
+			if (random() < 0.5)
+				return {
+					name: "Guard",
+					product: "guard",
+					teamId: "team-1",
+					lowestSeverity: "high",
+					closeWhenCleared: false,
+					linkOrigins: [],
+					id: "src-1",
+					assigneeId: null,
+				};
+			return {
+				name: maybe(() => pick(["Guard", "", 1])),
+				product: maybe(() => pick(["guard", "bogus"])),
+				teamId: maybe(() => pick(["team-1", "", 1])),
+				lowestSeverity: maybe(() => pick(["high", "bogus", 1])),
+				closeWhenCleared: maybe(() => pick([true, 1])),
+				linkOrigins: maybe(() => pick([[], ["https://example.com"], ["bad"], "no"])),
+				id: maybe(() => pick(["src-1", "", 1])),
+				assigneeId: maybe(() => pick([null, "u1", "", 1])),
+			};
+		}),
+	},
+	{
+		name: "exportedSignal",
+		zod: exportedSignalSchema,
+		twin: twin.exportedSignal,
+		input: objectOr(() => {
+			if (random() < 0.5)
+				return {
+					sourceId: "src-1",
+					key: "key-1",
+					severity: "high",
+					state: "open",
+					url: null,
+					issueId: null,
+					reopens: 0,
+					firstAt: 1000,
+					changedAt: 2000,
+					...(random() < 0.4 ? { kind: "run", state: "running" } : {}),
+					...(random() < 0.3
+						? {
+								type: "scan",
+								subject: "host",
+								progress: "half",
+								attemptNo: 2,
+								repository: "acme/site",
+							}
+						: {}),
+				};
+			return {
+				sourceId: maybe(() => pick(["src-1", "", 1])),
+				kind: maybe(() => pick(["alert", "run", "bogus", 1])),
+				key: maybe(() => pick(["key-1", "", 1])),
+				type: maybe(() => pick([null, "scan", "", 1])),
+				subject: maybe(() => pick([null, "host", 1])),
+				severity: maybe(() => pick(["high", "unknown", "bogus", null, 1])),
+				state: maybe(() => pick(["open", "running", "bogus", 1])),
+				url: maybe(() => pick([null, "https://example.com/", "bad", 1])),
+				issueId: maybe(() => pick([null, "i1", 1])),
+				reopens: maybe(() => pick([0, 5, -1, 1.5, 1e20, "x"])),
+				firstAt: maybe(() => pick([0, 1000, -1, 1.5])),
+				changedAt: maybe(() => pick([0, 2000, -1])),
+				progress: maybe(() => pick([null, "half", undefined, 1])),
+				executor: maybe(() => pick([null, "cloud", "bogus", undefined])),
+				attemptNo: maybe(() => pick([null, 1, 0, -1, undefined])),
+				repository: maybe(() => pick([null, "acme/site", "bad repo", undefined])),
+			};
+		}),
+	},
+	{
+		name: "restoredSignal",
+		zod: restoredSignalSchema,
+		twin: twin.restoredSignal,
+		input: objectOr(() => {
+			if (random() < 0.45)
+				return {
+					sourceId: "src-1",
+					key: "key-1",
+					severity: "high",
+					state: "open",
+					type: null,
+					subject: null,
+					url: null,
+					issueId: null,
+					reopens: 0,
+					firstAt: 1000,
+					changedAt: 2000,
+					...(random() < 0.4 ? { kind: "run", state: "running" } : {}),
+					...(random() < 0.35 ? { attemptNo: 2, repository: "acme/site" } : {}),
+				};
+			return {
+				sourceId: maybe(() => pick(["src-1", ""])),
+				kind: maybe(() => pick(["alert", "run"])),
+				key: maybe(() => pick(["key-1", "x".repeat(20000)])),
+				severity: maybe(() => pick(["high", "unknown"])),
+				state: maybe(() => pick(["open", "running", "dismissed", "passed"])),
+				url: maybe(() =>
+					pick([null, "https://example.com/", `https://example.com/${"p".repeat(50000)}`]),
+				),
+				issueId: maybe(() => pick([null, "i1"])),
+				reopens: maybe(() => pick([0, 5])),
+				firstAt: maybe(() => pick([0, 1000])),
+				changedAt: maybe(() => pick([0, 2000])),
+				attemptNo: maybe(() => pick([null, 1, 2, undefined])),
+				repository: maybe(() => pick([null, "acme/site", undefined])),
+			};
+		}),
 	},
 ];
 

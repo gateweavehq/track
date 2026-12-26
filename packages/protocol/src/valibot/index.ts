@@ -41,9 +41,12 @@ export {
 } from "./mutations";
 export { notificationSettingsPatch } from "./notifications";
 export {
+	exportedSignal,
+	exportedSource,
 	githubRepository,
 	link,
 	origin,
+	restoredSignal,
 	sourceSettings,
 	sourceSettingsEntries,
 	sourceUpdate,

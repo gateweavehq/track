@@ -78,3 +78,152 @@ export const sourceSettings = plain(
 		linkOrigins: v.array(origin),
 	}),
 );
+
+// UTF-8 length, as in `../sources`: a lone surrogate counts three bytes.
+function utf8BytesTwin(text: string) {
+	let bytes = 0;
+	for (const char of text) {
+		const code = char.charCodeAt(0);
+		bytes += char.length === 2 ? 4 : code < 0x80 ? 1 : code < 0x800 ? 2 : 3;
+	}
+	return bytes;
+}
+
+const intSafe = (min: number, max?: number) =>
+	max === undefined
+		? v.pipe(
+				v.number(),
+				v.integer(),
+				v.check((input: number) => Number.isSafeInteger(input)),
+				v.minValue(min),
+			)
+		: v.pipe(
+				v.number(),
+				v.integer(),
+				v.check((input: number) => Number.isSafeInteger(input)),
+				v.minValue(min),
+				v.maxValue(max),
+			);
+
+const reference = untrimmedText(64, 1);
+
+/** A source as an export writes it, as `exportedSourceSchema` in `../sources`. */
+export const exportedSource = plain(
+	v.object({
+		...sourceSettingsEntries,
+		linkOrigins: v.array(origin),
+		id: reference,
+		assigneeId: v.nullable(reference),
+	}),
+);
+
+/** A signal as an export writes it, as `exportedSignalSchema` in `../sources`. */
+export const exportedSignal = plain(
+	v.object({
+		sourceId: reference,
+		kind: v.optional(v.picklist(["alert", "run"]), "alert"),
+		key: v.pipe(v.string(), v.check(isWellFormedText, MALFORMED_TEXT), minChars(1)),
+		type: v.nullable(v.pipe(v.string(), v.check(isWellFormedText, MALFORMED_TEXT), minChars(1))),
+		subject: v.nullable(v.pipe(v.string(), v.check(isWellFormedText, MALFORMED_TEXT), minChars(1))),
+		severity: v.picklist(["critical", "high", "medium", "low", "unknown"]),
+		state: v.picklist([
+			"open",
+			"cleared",
+			"dismissed",
+			"queued",
+			"running",
+			"passed",
+			"failed",
+			"cancelled",
+		]),
+		url: v.nullable(link),
+		issueId: v.nullable(reference),
+		reopens: intSafe(0, 1_000_000),
+		firstAt: intSafe(0),
+		changedAt: intSafe(0),
+		progress: v.nullish(
+			v.pipe(v.string(), v.check(isWellFormedText, MALFORMED_TEXT), maxChars(200)),
+		),
+		startedAt: v.nullish(intSafe(0)),
+		endedAt: v.nullish(intSafe(0)),
+		executor: v.nullish(v.picklist(["agents-hosted", "local-runner", "cloud"])),
+		agentName: v.nullish(
+			v.pipe(v.string(), v.check(isWellFormedText, MALFORMED_TEXT), maxChars(64)),
+		),
+		waitReason: v.nullish(
+			v.picklist(["waiting-for-slot", "runner-offline", "needs-mapping", "budget-limit", "retry"]),
+		),
+		waitDetail: v.nullish(
+			v.pipe(v.string(), v.check(isWellFormedText, MALFORMED_TEXT), maxChars(200)),
+		),
+		lastContactAt: v.nullish(intSafe(0)),
+		attemptNo: v.nullish(intSafe(1)),
+		repository: v.nullish(githubRepository),
+	}),
+);
+function jsonBytesTwin(value: unknown) {
+	return utf8BytesTwin(JSON.stringify(value));
+}
+
+const EVENT_MAX_BYTES_TWIN = 16 * 1024;
+const STORED_EVENT_URL_MAX_BYTES_TWIN = 3 * EVENT_MAX_BYTES_TWIN;
+
+const RESTORED_STATE_MESSAGES = {
+	run: "A run's state is queued, running, passed, failed or cancelled",
+	alert: "An alert's state is open, cleared or dismissed",
+} as const;
+
+/** A signal as a restore takes it, as `restoredSignalSchema` in `../sources`. */
+export const restoredSignal = v.pipe(
+	exportedSignal,
+	v.rawCheck((context) => {
+		const row = context.dataset.value;
+		if (!row || typeof row !== "object" || Array.isArray(row)) return;
+		const input = row as {
+			url?: string | null;
+			key?: string;
+			severity?: string;
+			state?: string;
+			type?: string | null;
+			subject?: string | null;
+			kind?: string;
+			attemptNo?: number | null;
+			repository?: string | null;
+		};
+		if (
+			typeof input.url === "string" &&
+			input.url !== null &&
+			utf8BytesTwin(input.url) > STORED_EVENT_URL_MAX_BYTES_TWIN
+		)
+			context.addIssue({ message: "Signal URL exceeds what an event can store" });
+		if (
+			typeof input.key === "string" &&
+			typeof input.state === "string" &&
+			jsonBytesTwin({
+				key: input.key,
+				title: "x",
+				severity: input.severity,
+				state: input.state,
+				type: input.type ?? undefined,
+				subject: input.subject ?? undefined,
+				sentAt: "2000-01-01T00:00:00Z",
+			}) > EVENT_MAX_BYTES_TWIN
+		)
+			context.addIssue({ message: "Signal exceeds the event size limit" });
+		const kind = input.kind ?? "alert";
+		const states: readonly string[] =
+			kind === "run"
+				? ["queued", "running", "passed", "failed", "cancelled"]
+				: ["open", "cleared", "dismissed"];
+		if (typeof input.state === "string" && !states.includes(input.state))
+			context.addIssue({
+				message: kind === "run" ? RESTORED_STATE_MESSAGES.run : RESTORED_STATE_MESSAGES.alert,
+			});
+		if (kind === "alert" && input.attemptNo != null)
+			context.addIssue({ message: "An alert has no attempt number" });
+		if (kind === "alert" && input.repository != null)
+			context.addIssue({ message: "An alert has no repository" });
+		else if (input.repository != null && input.attemptNo == null)
+			context.addIssue({ message: "A run with a repository has an attempt number" });
+	}),
+);
