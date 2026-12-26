@@ -459,17 +459,22 @@ describe("labels, teams and projects", () => {
 	});
 
 	it.each(HOSTILE)("create_project and update_project store %s as written", async (_, text) => {
+		// get_workspace lists projects without their descriptions; both tools answer with the
+		// project as the directory has it after the write.
 		const name = named(text).trim();
-		succeeded(await call("create_project", { name, description: text }));
+		const created = succeeded(await call("create_project", { name, description: text }));
+		expect([created.name, created.description]).toEqual([name, text]);
 		const renamed = named(`${text} 2`).trim();
-		succeeded(
+		const updated = succeeded(
 			await call("update_project", { project: name, name: renamed, description: `${text} 2` }),
 		);
-		const project = (await directory()).projects.find(
-			(each: { name: string }) => each.name === renamed,
+		expect([updated.name, updated.description]).toEqual([renamed, `${text} 2`]);
+		// A later change to another field reads the stored description back again.
+		const later = succeeded(await call("update_project", { project: renamed, status: "started" }));
+		expect(later.description).toBe(`${text} 2`);
+		expect((await directory()).projects.map((each: { name: string }) => each.name)).toContain(
+			renamed,
 		);
-		expect(project).toBeDefined();
-		expect(project.description ?? `${text} 2`).toBe(`${text} 2`);
 	});
 
 	it.each(HOSTILE)("post_project_update stores %s as written", async (_, text) => {
