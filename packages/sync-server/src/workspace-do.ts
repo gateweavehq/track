@@ -54,6 +54,7 @@ import {
 import { eq, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
+import * as v from "valibot";
 import { z } from "zod";
 import migrations from "../drizzle/migrations";
 import { findArchivedIssues, findArchivedIssuesPage, findIssueDetails } from "./archive";
@@ -1498,8 +1499,8 @@ export class WorkspaceDO extends DurableObject {
 	 * stores anything. Writes nothing.
 	 */
 	intakeDelivered(deliveryId: string): boolean {
-		const parsed = emailDeliveryId.safeParse(deliveryId);
-		return parsed.success && wasDelivered(this.#db, parsed.data);
+		const parsed = v.safeParse(emailDeliveryId, deliveryId);
+		return parsed.success && wasDelivered(this.#db, parsed.output);
 	}
 
 	/**
@@ -1507,9 +1508,9 @@ export class WorkspaceDO extends DurableObject {
 	 * filed already is taken again and files nothing.
 	 */
 	async fileRequest(input: unknown): Promise<boolean> {
-		const parsed = intakeRequest.safeParse(input);
+		const parsed = v.safeParse(intakeRequest, input);
 		if (!parsed.success) return false;
-		const request = parsed.data;
+		const request = parsed.output;
 		const { deliveryId } = request;
 		if (deliveryId && wasDelivered(this.#db, deliveryId)) return true;
 		// The key resolves beside the transaction, since its digest is asynchronous. What the
@@ -1559,9 +1560,9 @@ export class WorkspaceDO extends DurableObject {
 	 * filed already is taken again and files nothing.
 	 */
 	async fileReply(input: unknown): Promise<boolean> {
-		const parsed = requesterReply.safeParse(input);
+		const parsed = v.safeParse(requesterReply, input);
 		if (!parsed.success) return false;
-		const reply = parsed.data;
+		const reply = parsed.output;
 		const { deliveryId } = reply;
 		if (deliveryId && wasDelivered(this.#db, deliveryId)) return true;
 		// The key resolves beside the transaction, since opening seals is asynchronous. What the
@@ -1718,8 +1719,8 @@ export class WorkspaceDO extends DurableObject {
 		const session = socketSession.safeParse(parseJson(request.headers.get(SESSION_HEADER)));
 		if (!session.success) return new Response("Missing session", { status: 400 });
 
-		const link = workspaceLink.safeParse(parseJson(request.headers.get(LINK_HEADER)));
-		if (link.success) this.ctx.storage.transactionSync(() => saveLink(this.#db, link.data));
+		const link = v.safeParse(workspaceLink, parseJson(request.headers.get(LINK_HEADER)));
+		if (link.success) this.ctx.storage.transactionSync(() => saveLink(this.#db, link.output));
 
 		const { 0: client, 1: server } = new WebSocketPair();
 		this.ctx.acceptWebSocket(server);

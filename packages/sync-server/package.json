@@ -20,6 +20,7 @@
 		"drizzle-orm": "catalog:",
 		"fractional-indexing": "catalog:",
 		"jose": "6.3.1",
+		"valibot": "catalog:",
 		"zod": "catalog:"
 	},
 	"devDependencies": {
