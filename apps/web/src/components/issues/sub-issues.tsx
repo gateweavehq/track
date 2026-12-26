@@ -111,7 +111,7 @@ export function SubIssues({ issue }: { issue: Issue }) {
 			)}
 			{adding && (
 				<input
-					// biome-ignore lint/a11y/noAutofocus: opened by the user to type a title at once
+					// oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the user to type a title at once
 					autoFocus
 					value={title}
 					onChange={(event) => setTitle(event.target.value)}
