@@ -236,6 +236,7 @@ export function CreateIssueDialog({
 							placeholder={intake ? "Request title" : "Issue title"}
 							aria-label="Title"
 							maxLength={512}
+							// oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the user to type a title at once
 							autoFocus
 							className="w-full bg-transparent text-lg font-medium outline-none placeholder:text-muted-foreground"
 						/>
