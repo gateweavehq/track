@@ -40,5 +40,12 @@ export {
 	viewName,
 } from "./mutations";
 export { notificationSettingsPatch } from "./notifications";
-export { githubRepository } from "./sources";
+export {
+	githubRepository,
+	link,
+	origin,
+	sourceSettings,
+	sourceSettingsEntries,
+	sourceUpdate,
+} from "./sources";
 export { userText } from "./text";

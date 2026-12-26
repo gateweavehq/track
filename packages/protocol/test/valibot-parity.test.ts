@@ -29,7 +29,7 @@ import {
 	NOTIFICATION_LEVELS,
 	notificationSettingsPatch,
 } from "../src/notifications";
-import { githubRepository } from "../src/sources";
+import { githubRepository, sourceSettingsSchema, sourceUpdateSchema } from "../src/sources";
 import { STATUS_CATEGORIES, STATUS_KEY_PATTERN } from "../src/statuses";
 import { MALFORMED_TEXT, userText } from "../src/text";
 import * as twin from "../src/valibot";
@@ -715,6 +715,64 @@ const pairs: { name: string; zod: z.ZodType; twin: v.GenericSchema; input: () =>
 		zod: mutationSchema,
 		twin: twin.mutationSchema,
 		input: mutationInput,
+	},
+	{
+		name: "sourceSettings",
+		zod: sourceSettingsSchema,
+		twin: twin.sourceSettings,
+		input: objectOr(() => {
+			if (random() < 0.55)
+				return {
+					name: "My source",
+					product: pick(["guard", "status", "backup", "agents", "ci", "other"]),
+					teamId: "team-1",
+					linkOrigins: pick([
+						[],
+						["https://example.com"],
+						["https://example.com", "http://other.example/"],
+					]),
+					...(random() < 0.3
+						? { lowestSeverity: pick(["critical", "high", "medium", "low"]) }
+						: {}),
+					...(random() < 0.3 ? { closeWhenCleared: random() < 0.5 } : {}),
+				};
+			return {
+				name: maybe(() =>
+					pick(["My source", "  padded  ", "", "x".repeat(65), "with\nnewline", 1]),
+				),
+				product: maybe(() => pick(["guard", "status", "bogus", 1])),
+				teamId: maybe(() => pick(["team-1", "", "  unpadded  ", 1])),
+				lowestSeverity: maybe(() => pick(["critical", "high", "bogus", 1, undefined])),
+				closeWhenCleared: maybe(() => pick([true, false, 1, undefined])),
+				linkOrigins: maybe(() =>
+					pick([
+						[],
+						["https://example.com"],
+						["https://example.com/"],
+						["http://EXAMPLE.com:80/path"],
+						["https://user@example.com/"],
+						["not a url"],
+						["https://example.com/path?q=1"],
+						[1],
+						"no",
+					]),
+				),
+				...extra(),
+			};
+		}),
+	},
+	{
+		name: "sourceUpdate",
+		zod: sourceUpdateSchema,
+		twin: twin.sourceUpdate,
+		input: objectOr(() => ({
+			name: maybe(() => pick(["My source", "", 1])),
+			product: maybe(() => pick(["guard", "bogus", 1])),
+			teamId: maybe(() => pick(["team-1", "", 1])),
+			lowestSeverity: maybe(() => pick(["high", "bogus", 1])),
+			closeWhenCleared: maybe(() => pick([true, 1])),
+			...extra(),
+		})),
 	},
 ];
 
