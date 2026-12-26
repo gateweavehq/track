@@ -15,7 +15,6 @@ import {
 	MAX_STATUSES_PER_TEAM,
 	type Member,
 	type MutationInput,
-	mutationSchema,
 	type Project,
 	type ProjectHealth,
 	type ProjectStatus,
@@ -30,8 +29,10 @@ import {
 	type Team,
 	type WorkflowStatus,
 } from "@gateweave/track-protocol";
+import { mutationSchema } from "@gateweave/track-protocol/valibot";
 import type { SyncState } from "@gateweave/track-sync-client";
 import { generateKeyBetween } from "fractional-indexing";
+import * as v from "valibot";
 import { defaultLabelColor, findLabelByName } from "#/lib/labels";
 
 // Importing issues from another tracker. Each importer (CSV, JSON, GitHub, Linear) reads its source
@@ -288,7 +289,7 @@ export async function planImport(
 		const name = cutText(cleanText(issue.team.name).trim(), 64).trim() || key;
 		const create: MutationInput = { name: "team.create", args: { id, key, name } };
 		// A key the server would refuse sends the issue to the one team instead.
-		if (!mutationSchema.safeParse(create).success) return null;
+		if (!v.safeParse(mutationSchema, create).success) return null;
 		mutations.push(create);
 		newTeams.push(`${name} (${key})`);
 		teamIds.set(key, id);
@@ -341,12 +342,12 @@ export async function planImport(
 					sortOrder: generateKeyBetween(after, before),
 				},
 			};
-			const parsed = mutationSchema.safeParse(create);
+			const parsed = v.safeParse(mutationSchema, create);
 			// A status the server would refuse leaves its issues to the nearest one of its kind.
-			if (!parsed.success || parsed.data.name !== "status.create") continue;
-			mutations.push(parsed.data);
+			if (!parsed.success || parsed.output.name !== "status.create") continue;
+			mutations.push(parsed.output);
 			const added: WorkflowStatus = {
-				...parsed.data.args,
+				...parsed.output.args,
 				id: statusId(teamId, statusKey),
 				createdAt: 0,
 				updatedAt: 0,

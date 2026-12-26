@@ -1,6 +1,8 @@
-import { mutationSchema, type Team } from "@gateweave/track-protocol";
+import { type Team } from "@gateweave/track-protocol";
+import { mutationSchema } from "@gateweave/track-protocol/valibot";
 import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { type FormEvent, useState } from "react";
+import * as v from "valibot";
 import { Button } from "#/components/ui/button";
 import {
 	Dialog,
@@ -35,9 +37,9 @@ export function EditTeamDialog({ team, onClose }: { team: Team; onClose: () => v
 			return;
 		}
 		const mutation = { name: "team.update" as const, args: { id: team.id, patch } };
-		const parsed = mutationSchema.safeParse(mutation);
+		const parsed = v.safeParse(mutationSchema, mutation);
 		if (!parsed.success) {
-			setError(parsed.error.issues[0]?.message ?? "Check the name and key");
+			setError(parsed.issues[0]?.message ?? "Check the name and key");
 			return;
 		}
 		if (keyChanged && teams.some((other) => other.id !== team.id && other.key === key)) {
