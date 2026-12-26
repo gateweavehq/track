@@ -22,7 +22,7 @@ There is no sync protocol change (it stays at 38), no migration, and nothing to 
   ([#609](https://github.com/gateweavehq/track/pull/609))
 - **Issue pages load less.** The part that shows Markdown drops from 49 to 26 kB (gzip). Your texts
   look the same. ([#605](https://github.com/gateweavehq/track/pull/605))
-- **Maintainers:** builds and tests run on Node 26.15.1, TypeScript is 7.1.2, Oxlint finds faults
+- **Maintainers:** builds and tests run on Node 26, TypeScript is 7.1.2, Oxlint finds faults
   beside Biome, and new package versions wait three days instead of fourteen; security fixes do not
   wait. ([#601](https://github.com/gateweavehq/track/pull/601),
   [#603](https://github.com/gateweavehq/track/pull/603),
