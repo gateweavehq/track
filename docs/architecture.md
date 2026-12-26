@@ -2388,7 +2388,9 @@ team, and optionally the agent member it sets off. The payload types and input s
   `assigneeId` is), and its status's name and category (`statusName`, `statusCategory`), since
   teams name their statuses. `issue.updated` adds `updatedFrom`, the changed fields' earlier values, so a receiver
   can tell which labels an update added from `updatedFrom.labelIds`; an update that only
-  reorders the list is not sent. Comment events add the comment.
+  reorders the list is not sent. Comment events add the comment, with its `routing` when it has
+  one (`type`, `waiting_on`, `requires_reply`, `due_at` and the rest, as `list_changes` gives it),
+  so a receiver can tell whom a request waits on.
 - **Proposal events** add the proposal (`id`, `issueId`, `issueKey`, `agentId`, `change`,
   `createdAt`, `updatedAt`) and belong to their issue's team. `proposal.created` is a new open
   proposal and `proposal.updated` the agent proposing the same field again with another value;

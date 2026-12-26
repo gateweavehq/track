@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Comment, Issue, IssueRelation, Project, ProjectUpdate, Proposal } from "./domain";
+import type { CommentRouting } from "./mutations";
 import type { Signal, Source } from "./sources";
 import type { StatusCategory } from "./statuses";
 
@@ -154,6 +155,13 @@ interface Envelope<Type extends string, Data> {
 	data: Data;
 }
 
+/**
+ * A comment as webhooks send it. `routing` is there only when the comment has one, under the name
+ * and shape `list_changes` uses, so a receiver such as an agent's inbox can deliver a request to
+ * the members in `waiting_on` without reading the change feed.
+ */
+export type WebhookComment = Comment & { routing?: CommentRouting };
+
 export type WebhookPayload =
 	| Envelope<"issue.created" | "issue.deleted", Change>
 	| Envelope<
@@ -165,7 +173,7 @@ export type WebhookPayload =
 	  >
 	| Envelope<
 			"comment.created" | "comment.updated" | "comment.deleted",
-			Change & { comment: Comment }
+			Change & { comment: WebhookComment }
 	  >
 	| Envelope<"proposal.created" | "proposal.updated", Change & { proposal: WebhookProposal }>
 	| Envelope<

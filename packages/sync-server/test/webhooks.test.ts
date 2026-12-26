@@ -778,6 +778,49 @@ describe("delivery", () => {
 		]);
 	});
 
+	// AGT-388: an agent's inbox delivers a request to the members it waits on, and reads them here.
+	it("sends a comment's routing as list_changes gives it, and none for an ordinary comment", async () => {
+		const received = receiver();
+		const workspace = await workspaceWithTeams();
+		await createIssue(workspace, owner, "issue-1");
+		await createHook(workspace, {
+			events: ["comment.created", "comment.updated", "comment.deleted"],
+		});
+		const routing = {
+			type: "question" as const,
+			waiting_on: [owner.id],
+			requires_reply: true,
+			due_at: "2030-01-01T00:00:00.000Z",
+		};
+
+		await mutate(workspace, alice, {
+			name: "comment.create",
+			args: { id: "asked", issueId: "issue-1", body: "Who owns this?", routing },
+		});
+		await mutate(workspace, alice, {
+			name: "comment.update",
+			args: { id: "asked", body: "Who owns this one?" },
+		});
+		await mutate(workspace, alice, { name: "comment.delete", args: { id: "asked" } });
+		await mutate(workspace, alice, {
+			name: "comment.create",
+			args: { id: "plain", issueId: "issue-1", body: "On it" },
+		});
+		await deliver(workspace);
+
+		const sent = payloads(received).flatMap((each) =>
+			"comment" in each.data ? [{ type: each.type, comment: each.data.comment }] : [],
+		);
+		expect(sent.map((each) => [each.type, each.comment.id])).toEqual([
+			["comment.created", "asked"],
+			["comment.updated", "asked"],
+			["comment.deleted", "asked"],
+			["comment.created", "plain"],
+		]);
+		for (const each of sent.slice(0, 3)) expect(each.comment.routing).toEqual(routing);
+		expect(sent[3]?.comment).not.toHaveProperty("routing");
+	});
+
 	it("sends project updates with their project, only to webhooks for every team", async () => {
 		const received = receiver();
 		const workspace = await workspaceWithTeams();
