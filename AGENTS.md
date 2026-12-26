@@ -123,6 +123,11 @@ These are load-bearing. Breaking one breaks users' data or security, usually sil
 - `apps/web` has unit tests in `src/` and Worker tests in `test/`. The Worker tests build the app
   and run it in workerd through Miniflare, with every outbound request failing as a deployed
   Worker's request to its own hostname does; see `test/track-worker.ts`.
+- On trial until a week of CI agrees (AGT-391): `packages/protocol` and the `unit` tests of `apps/web`
+  also run under `bun test` (`bun run test:bun`, in CI after `Test`). `scripts/bun-test.mjs` lists those
+  files, and `scripts/test-files.test.mjs` fails when a test file runs under neither Bun nor the Workers
+  runtime. Under Bun every file shares one process, so a `vi.mock` must not reach another file; run
+  `bun run test:bun --reverse` after adding one.
 - `apps/web/e2e` has browser tests: Playwright drives Chromium against the production build
   (`vite preview`, port 4711, its own empty local database), because the service worker exists
   only there. They cover what the other suites cannot: sign-up, realtime across tabs and people,

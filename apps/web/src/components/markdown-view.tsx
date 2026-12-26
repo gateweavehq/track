@@ -1,14 +1,13 @@
 import { MENTION_SCHEME, mentionedId } from "@gateweave/track-protocol";
 import { type ComponentProps, createContext, type ReactNode, useContext } from "react";
-import ReactMarkdown, { type Components, defaultUrlTransform } from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { type MarkdownComponents, renderMarkdown } from "#/components/markdown-render";
 import { usePendingUpload } from "#/components/workspace/upload-outbox";
 import { isAttachmentPath, isVideoType } from "#/lib/attachments";
 import { cn } from "#/lib/utils";
 
 // Markdown as people write it in descriptions and comments: GitHub's flavor, with tables, task
 // lists and strikethrough. HTML in the text shows as text, and links keep only safe protocols
-// (react-markdown's defaults) and mentions. Loaded on its own, through `Markdown`, by the pages
+// (the same rule react-markdown had) and mentions. Loaded on its own, through `Markdown`, by the pages
 // that need it.
 
 /** Members' current names, by id, for mentions. */
@@ -31,21 +30,36 @@ export function MarkdownView({
 }) {
 	return (
 		<div className={cn("text-sm leading-relaxed break-words", className)}>
-			<Members value={members}>
-				<ReactMarkdown
-					remarkPlugins={[remarkGfm]}
-					components={COMPONENTS}
-					urlTransform={keepMentions}
-				>
-					{source}
-				</ReactMarkdown>
-			</Members>
+			<Members value={members}>{renderMarkdown(source, COMPONENTS, keepMentions)}</Members>
 		</div>
 	);
 }
 
 function keepMentions(url: string): string {
-	return url.startsWith(MENTION_SCHEME) ? url : defaultUrlTransform(url);
+	return url.startsWith(MENTION_SCHEME) ? url : safeUrl(url);
+}
+
+const SAFE_PROTOCOL = /^(https?|ircs?|mailto|xmpp)$/i;
+
+/**
+ * A relative address, or one with a safe protocol; anything else becomes empty. This is
+ * react-markdown's `defaultUrlTransform`, which the renderer replaced.
+ */
+export function safeUrl(value: string): string {
+	const colon = value.indexOf(":");
+	const questionMark = value.indexOf("?");
+	const numberSign = value.indexOf("#");
+	const slash = value.indexOf("/");
+	if (
+		colon === -1 ||
+		(slash !== -1 && colon > slash) ||
+		(questionMark !== -1 && colon > questionMark) ||
+		(numberSign !== -1 && colon > numberSign) ||
+		SAFE_PROTOCOL.test(value.slice(0, colon))
+	) {
+		return value;
+	}
+	return "";
 }
 
 /** A mention shows the member's name as it is now; one who is not known, as it was written. */
@@ -157,12 +171,12 @@ function Waiting() {
 	);
 }
 
-/** react-markdown passes the syntax tree node along; it must not reach the DOM. */
+/** Kept from react-markdown, which passed the syntax tree node along; it must not reach the DOM. */
 interface Node {
 	node?: unknown;
 }
 
-const COMPONENTS: Components = {
+const COMPONENTS = {
 	a: MarkdownLink,
 	img: MarkdownImage,
 	p: ({ node: _node, ...props }) => <p className="my-2 first:mt-0 last:mb-0" {...props} />,
@@ -224,4 +238,4 @@ const COMPONENTS: Components = {
 		<th className="border bg-muted/40 px-2 py-1 text-left font-medium" {...props} />
 	),
 	td: ({ node: _node, ...props }) => <td className="border px-2 py-1" {...props} />,
-};
+} as MarkdownComponents;
