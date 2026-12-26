@@ -67,3 +67,73 @@ test("a project groups issues, and its progress shows on the projects page", asy
 	await page.goto(`/${slug}/issue/ENG-1`);
 	await expect(page.getByRole("button", { name: "No project" })).toBeVisible();
 });
+
+test("on a project's board the details scroll away and the columns get the page", async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 1315, height: 881 });
+	const { slug } = await startWorkspace(page);
+	await projectsLink(page).click();
+	await page.getByRole("button", { name: "New project" }).first().click();
+	const dialog = page.getByRole("dialog", { name: "New project" });
+	await dialog.getByLabel("Name").fill(unique("Launch"));
+	await dialog.getByRole("button", { name: "Create project" }).click();
+	await expect(page).toHaveURL(new RegExp(`/${slug}/project/[^/]+$`));
+	const titles = Array.from({ length: 12 }, (_, index) => unique(`Step ${index + 1}`));
+	for (const title of titles) {
+		await page.getByRole("button", { name: "New issue" }).first().click();
+		const issue = page.getByRole("dialog", { name: "New issue" });
+		await issue.getByLabel("Title").fill(title);
+		await issue.getByRole("button", { name: "Create issue" }).click();
+		await expect(issue).toBeHidden();
+	}
+	await page.getByRole("button", { name: "Board", exact: true }).click();
+	const column = page.getByRole("region", { name: "Backlog" });
+	await expect(column).toBeVisible();
+
+	// The wheel over the project's details moves the page, up to the toolbar.
+	const details = page.getByRole("heading", { level: 2, name: "Updates" });
+	await details.hover();
+	await page.mouse.wheel(0, 2000);
+	await expect(details).not.toBeInViewport();
+	await expect(page.getByLabel("Filter issues")).toBeInViewport();
+	const box = await column.boundingBox();
+	expect(box?.y).toBeGreaterThanOrEqual(48);
+	expect(box?.height).toBeGreaterThan(881 * 0.75);
+
+	// The column still scrolls on its own, down to its last card.
+	const last = column.getByRole("link").last();
+	await column.hover();
+	await page.mouse.wheel(0, 5000);
+	await expect(last).toBeInViewport({ ratio: 1 });
+});
+
+test("on a phone, the button that shows only a plus still says New issue", async ({ page }) => {
+	await startWorkspace(page);
+	await page.setViewportSize({ width: 390, height: 844 });
+	const button = page.locator("main header").first().getByRole("button").last();
+	await expect(button).toHaveAccessibleName("New issue");
+	await button.click();
+	await expect(page.getByRole("dialog", { name: "New issue" })).toBeVisible();
+});
+
+test("on a narrow screen the title stays readable and no control leaves the header", async ({
+	page,
+}) => {
+	const { slug } = await startWorkspace(page);
+	await projectsLink(page).click();
+	await page.getByRole("button", { name: "New project" }).first().click();
+	const dialog = page.getByRole("dialog", { name: "New project" });
+	await dialog.getByLabel("Name").fill("Launch the new website");
+	await dialog.getByRole("button", { name: "Create project" }).click();
+	await expect(page).toHaveURL(new RegExp(`/${slug}/project/[^/]+$`));
+
+	const header = page.locator("main header").first();
+	const title = header.getByRole("heading", { name: "Launch the new website" });
+	for (const width of [320, 360, 390, 640, 1024, 1280]) {
+		await page.setViewportSize({ width, height: 760 });
+		await expect(header.getByRole("button", { name: "New issue" })).toBeInViewport({ ratio: 1 });
+		expect(await header.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+		expect((await title.boundingBox())?.width).toBeGreaterThan(100);
+	}
+});
