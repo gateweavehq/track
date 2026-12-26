@@ -665,7 +665,7 @@ function ImportResult({
 				<ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
 					{failed.slice(0, 5).map((failure, index) => (
 						// Failures have no id of their own and never reorder.
-						// biome-ignore lint/suspicious/noArrayIndexKey: as above
+						// oxlint-disable-next-line react/no-array-index-key -- as above
 						<li key={index}>
 							{describeMutation(failure.mutation)}: {failure.message}
 						</li>

@@ -3,8 +3,9 @@ import { ISSUE_PRIORITIES } from "../domain";
 import { DUE_FILTERS, RELATIVE_CYCLES } from "../filters";
 import { STATUS_KEY_PATTERN } from "../statuses";
 import { plain } from "./issues";
+import { maxChars, minChars } from "./length";
 
-const id = v.pipe(v.string(), v.minLength(1), v.maxLength(64));
+const id = v.pipe(v.string(), minChars(1), maxChars(64));
 const statusKey = v.pipe(v.string(), v.regex(STATUS_KEY_PATTERN));
 
 /** A filter property: left out, or a list of one to `max` values. */

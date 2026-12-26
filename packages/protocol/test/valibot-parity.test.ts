@@ -17,6 +17,7 @@ import {
 } from "../src/notifications";
 import { MALFORMED_TEXT, userText } from "../src/text";
 import * as twin from "../src/valibot";
+import { formatIssues, plainRecord } from "../src/valibot";
 
 /** Our own messages: where Zod gives one of these, the twin must give it word for word. */
 const OUR_MESSAGES = [MALFORMED_TEXT];
@@ -50,10 +51,25 @@ const strings = [
 	"broken \ud83d",
 	"\udc00",
 	"👩🏽‍💻",
+	// Lengths straddling a limit where code points and UTF-16 units differ: Zod counts code points.
+	"😀".repeat(64),
+	"😀".repeat(65),
+	`${"😀".repeat(32)}${"x".repeat(32)}`,
+	`${"😀".repeat(32)}${"x".repeat(33)}`,
+	"👩🏽‍💻".repeat(16),
+	"👩🏽‍💻".repeat(17),
+	"e\u0301".repeat(32),
+	"e\u0301".repeat(33),
+	"\ud83d".repeat(64),
 	"current",
 	"next",
 	" padded ",
 ];
+// Values that pass, so that filters with several properties are still accepted often enough.
+const ids = ["eng", "a", "x".repeat(64), "😀".repeat(64), "👩🏽‍💻".repeat(16)];
+const keys = ["review", "a", "in_progress"];
+const id = () => (random() < 0.5 ? pick(ids) : pick(strings));
+const key = () => (random() < 0.5 ? pick(keys) : pick(strings));
 const scalars = [null, undefined, 0, 1, 4, 5, -1, 1.5, true, "1", {}, [], [1]];
 const anything = (): unknown => (random() < 0.6 ? pick(strings) : pick(scalars));
 const list = (item: () => unknown, max: number): unknown => {
@@ -65,13 +81,13 @@ const objectOr = (make: () => unknown) => () => (random() < 0.05 ? pick(scalars)
 const extra = () => (random() < 0.1 ? { extra: anything() } : {});
 
 const filters = objectOr(() => ({
-	teamIds: maybe(() => list(() => pick(strings), 50)),
-	statuses: maybe(() => list(() => pick(strings), 100)),
+	teamIds: maybe(() => list(id, 50)),
+	statuses: maybe(() => list(key, 100)),
 	priorities: maybe(() => list(() => pick([0, 1, 2, 3, 4, 5, "1", null]), 5)),
-	assigneeIds: maybe(() => list(() => (random() < 0.3 ? null : pick(strings)), 100)),
-	projectIds: maybe(() => list(() => (random() < 0.3 ? null : pick(strings)), 100)),
-	cycles: maybe(() => list(() => (random() < 0.3 ? null : pick(strings)), 100)),
-	labelIds: maybe(() => list(() => pick(strings), 50)),
+	assigneeIds: maybe(() => list(() => (random() < 0.3 ? null : id()), 100)),
+	projectIds: maybe(() => list(() => (random() < 0.3 ? null : id()), 100)),
+	cycles: maybe(() => list(() => (random() < 0.3 ? null : id()), 100)),
+	labelIds: maybe(() => list(id, 50)),
 	due: maybe(() => pick(["overdue", "week", "none", "soon", null, 1])),
 	...extra(),
 }));
@@ -125,7 +141,7 @@ describe("Valibot twins answer as the Zod schemas do", () => {
 				expect(next.success, label).toBe(old.success);
 				if (old.success && next.success) {
 					accepted++;
-					expect(next.output, label).toEqual(old.data);
+					expect(next.output, label).toStrictEqual(old.data);
 				} else if (!old.success && !next.success) {
 					refused++;
 					const ours = old.error.issues
@@ -147,6 +163,83 @@ describe("Valibot twins answer as the Zod schemas do", () => {
 			expect(v.safeParse(pair.twin, []).success, pair.name).toBe(false);
 		}
 		expect(v.safeParse(twin.issueDisplay, { sort: [] }).success).toBe(false);
+	});
+
+	it("keeps and checks the keys `constructor` and `prototype` when the key schema takes them", () => {
+		const twinRecord = plainRecord(v.string(), v.string());
+		const zodRecord = z.record(z.string(), z.string());
+		for (const input of [
+			{ prototype: "off" },
+			{ constructor: "off", a: "b" },
+			{ prototype: 42 },
+			{ a: 1, constructor: 2 },
+		]) {
+			const old = zodRecord.safeParse(input);
+			const next = v.safeParse(twinRecord, input);
+			expect(next.success, JSON.stringify(input)).toBe(old.success);
+			if (old.success) expect(next.output).toStrictEqual(old.data);
+			else {
+				const at = (issues: readonly { path?: readonly unknown[] }[] = []) =>
+					issues.map((i) => i.path?.length);
+				expect(at(next.issues)).toEqual(at(old.error.issues));
+				expect(formatIssues(next.issues ?? [])).toContain(
+					`→ at ${String(old.error.issues[0]?.path[0])}`,
+				);
+			}
+		}
+	});
+
+	it("answers as Zod for objects that are not plain, and for keys Valibot's record would skip", () => {
+		const nullPrototype = Object.assign(Object.create(null), { assigned: "off" });
+		class Settings {
+			assigned = "off";
+		}
+		const inputs: unknown[] = [
+			new Date(0),
+			new Map([["assigned", "off"]]),
+			new Settings(),
+			nullPrototype,
+			Object.create(null),
+			{ prototype: "off" },
+			{ constructor: "off" },
+			JSON.parse('{"__proto__":"off"}'),
+			JSON.parse('{"__proto__":"off","assigned":"off"}'),
+			{ [Symbol("kind")]: "off" },
+			Object.defineProperty({}, "hidden", { value: "off", enumerable: false }),
+			{ assigned: "off", constructor: "off" },
+		];
+		for (const pair of pairs.slice(1)) {
+			for (const input of inputs) {
+				const old = pair.zod.safeParse(input);
+				const next = v.safeParse(pair.twin, input);
+				const label = `${pair.name} ${String(input?.constructor?.name)} ${JSON.stringify(input)}`;
+				expect(next.success, label).toBe(old.success);
+				if (old.success && next.success) expect(next.output, label).toStrictEqual(old.data);
+			}
+		}
+	});
+});
+
+describe("string lengths", () => {
+	it("count code points, as Zod does, so an emoji counts once", () => {
+		const zod = z.string().min(1).max(64);
+		const twin64 = v.pipe(v.string(), twin.minChars(1), twin.maxChars(64));
+		for (const text of [
+			"😀".repeat(64),
+			"😀".repeat(65),
+			"👩🏽‍💻".repeat(16),
+			"👩🏽‍💻".repeat(17),
+			"",
+			"x",
+		]) {
+			expect(v.safeParse(twin64, text).success, JSON.stringify(text)).toBe(
+				zod.safeParse(text).success,
+			);
+		}
+		const result = v.safeParse(twin64, "😀".repeat(65));
+		expect(!result.success && result.issues[0]?.message).toBe(
+			"Invalid length: Expected <=64 but received 65",
+		);
 	});
 });
 
@@ -172,6 +265,26 @@ describe("formatIssues", () => {
 					.split("\n")
 					.filter((line) => line.startsWith("  → at ")),
 		).toEqual(["  → at teamIds", "  → at statuses[0]"]);
+	});
+
+	it("writes every path as z.prettifyError does, an empty key included", () => {
+		const paths: PropertyKey[][] = [
+			[""],
+			["", "a"],
+			["a", ""],
+			["", 0, ""],
+			[0, "a", "b c", 1],
+			["$x", "_y", "é"],
+			[Symbol("s"), "a"],
+		];
+		for (const path of paths) {
+			const issue = {
+				message: "m",
+				path: path.map((key) => ({ key })),
+			} as unknown as v.BaseIssue<unknown>;
+			const zod = new z.ZodError([{ code: "custom", message: "m", path, input: undefined }]);
+			expect(twin.formatIssues([issue]), String(path.map(String))).toBe(z.prettifyError(zod));
+		}
 	});
 
 	it("writes a key that is not a plain name in quotes, and leaves out the path at the top", () => {

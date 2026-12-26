@@ -8,6 +8,32 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.61.0] - 2026-12-26
+
+Webhook bodies are no longer kept once a delivery is finished, and issue pages load less JavaScript.
+There is no sync protocol change (it stays at 38), no migration, and nothing to do before you update.
+
+### Changed
+
+- **A finished webhook delivery no longer keeps its body.** Settings still list each delivery and its
+  status for seven days. Its body, which can hold a comment and its whole issue, is removed when the
+  delivery is delivered, given up on or dropped. Waiting deliveries keep theirs for the retry. The
+  daily cleanup empties those that finished before the update, so a busy workspace takes less space.
+  ([#609](https://github.com/gateweavehq/track/pull/609))
+- **Issue pages load less.** The part that shows Markdown drops from 49 to 26 kB (gzip). Your texts
+  look the same. ([#605](https://github.com/gateweavehq/track/pull/605))
+- **Maintainers:** builds and tests run on Node 26, TypeScript is 7.1.2, Oxlint finds faults
+  beside Biome, and new package versions wait three days instead of fourteen; security fixes do not
+  wait. ([#601](https://github.com/gateweavehq/track/pull/601),
+  [#603](https://github.com/gateweavehq/track/pull/603),
+  [#604](https://github.com/gateweavehq/track/pull/604),
+  [#609](https://github.com/gateweavehq/track/pull/609))
+
+### If you run your own
+
+- The bodies of finished deliveries are gone for good after the update. You can go back to 0.60.0
+  without losing anything else.
+
 ## [0.60.0] - 2026-12-26
 
 Webhooks now say whom a comment waits for, and only the repository's own people move issues with an

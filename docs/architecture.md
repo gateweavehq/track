@@ -379,9 +379,9 @@ day anyway.
     up: their `member` ops take the new row, ops holding a mention of them are renamed, and ops
     private to them go. Other members never saw those, so they open no gap anyone can notice. The
     newest op always stays, because the next version counts from it.
-  - Webhook deliveries, kept 7 days for settings to show, are rewritten too. A delivery still
-    waiting goes out renamed, and its signature is right, because it is made when sending. Each
-    is read again just before it goes, since a batch can wait behind slow receivers. One already
+  - Webhook deliveries still waiting are rewritten too; a finished one keeps no body. They go out
+    renamed, and the signature is right, because it is made when sending. Each is read again
+    just before it goes, since a batch can wait behind slow receivers. One already
     on its way goes as it was, like one that reached its receiver a moment earlier.
   - The search index is merged, because FTS5 leaves deleted words readable in its pages until then.
   - Their sockets close.
@@ -2417,7 +2417,8 @@ team, and optionally the agent member it sets off. The payload types and input s
   receiver that keeps updates can drop a project's when it finds the project gone.
 - **Retries.** A delivery that gets no 2xx answer (a redirect counts as a failure) is retried
   after 5 seconds, 5 minutes, 30 minutes, 2, 5 and 10 hours, then marked failed. Settings show
-  each webhook's latest deliveries, and finished ones are kept for seven days.
+  each webhook's latest deliveries, and finished ones are kept for seven days, without their
+  bodies.
 - **No loops, and no self-calls.** A webhook made for an agent is not sent that agent's own
   changes. URLs must be `https` (plain `http` only where the app itself runs on it, which is
   local development) and cannot point at the app's own host, which a Worker cannot fetch.

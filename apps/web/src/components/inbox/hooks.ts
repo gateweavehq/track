@@ -15,7 +15,7 @@ const MAX_TIMEOUT = 2 ** 31 - 1;
  */
 export function useInboxClock(items: ReadonlyMap<string, InboxItem>): number {
 	const [tick, setTick] = useState(0);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the clock is read again whenever the items change or the timer fires.
+	// oxlint-disable-next-line react-hooks/exhaustive-deps -- the clock is read again whenever the items change or the timer fires.
 	const now = useMemo(() => Date.now(), [items, tick]);
 	useEffect(() => {
 		const next = nextReturn(items.values(), now);

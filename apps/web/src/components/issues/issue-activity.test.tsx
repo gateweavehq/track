@@ -116,7 +116,9 @@ it("updates the selection at its own deadline and closes an outdated confirmatio
 	fireEvent.click(page.getByRole("button", { name: "Undo selected" }));
 	expect(page.getByRole("dialog", { name: "Undo 3 agent edits?" })).toBeTruthy();
 
-	act(() => vi.advanceTimersByTime(1_000));
+	act(() => {
+		vi.advanceTimersByTime(1_000);
+	});
 
 	expect(page.queryByRole("dialog")).toBeNull();
 	expect(page.getAllByRole("checkbox", { name: "Select priority edit" })).toHaveLength(2);

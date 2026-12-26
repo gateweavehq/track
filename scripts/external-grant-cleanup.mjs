@@ -193,7 +193,7 @@ export async function main(
 	);
 	if (plan.ids.length > 0) io.log(`grant ids: ${plan.ids.join(", ")}`);
 	for (const statement of plan.statements) {
-		await io.writeStatement(statement, options);
+		io.writeStatement(statement, options);
 	}
 	return plan;
 }
