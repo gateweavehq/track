@@ -100,11 +100,11 @@ async function resolve(registry, name, version) {
 	}
 }
 
-const refusedForAge = (error) => error.stderr.includes("minimum-release-age: 1209600");
+const refusedForAge = (error) => error.stderr.includes("minimum-release-age: 259200");
 
-test("a new version is refused until it is 14 days old", async () => {
+test("a new version is refused until it is 3 days old", async () => {
 	const name = "track-age-fixture";
-	const registry = await registryWith(name, { "1.0.0": 15, "1.0.1": 13 });
+	const registry = await registryWith(name, { "1.0.0": 4, "1.0.1": 2 });
 	try {
 		await resolve(registry.url, name, "1.0.0");
 		await assert.rejects(resolve(registry.url, name, "1.0.1"), refusedForAge);
@@ -113,7 +113,7 @@ test("a new version is refused until it is 14 days old", async () => {
 	}
 });
 
-/** The exact names bunfig.toml exempts from the 14 days. */
+/** The exact names bunfig.toml exempts from the 3 days. */
 async function exempted() {
 	const config = await readFile(new URL("../bunfig.toml", import.meta.url), "utf8");
 	const list = config.match(/^minimumReleaseAgeExcludes = \[([^\]]*)\]/m);
@@ -140,9 +140,9 @@ test("the trusted toolchain is named package by package, platform binaries inclu
 	);
 });
 
-test("a trusted toolchain package may resolve before it is 14 days old", async () => {
+test("a trusted toolchain package may resolve before it is 3 days old", async () => {
 	// Served by the loopback registry under the toolchain's name, so nothing leaves this machine.
-	const registry = await registryWith("wrangler", { "1.0.0": 2 });
+	const registry = await registryWith("wrangler", { "1.0.0": 1 });
 	try {
 		await resolve(registry.url, "wrangler", "1.0.0");
 	} finally {

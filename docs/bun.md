@@ -19,7 +19,10 @@ A command for one package names its folder: `bun run --cwd packages/sync-server 
 
 - Pin exact versions. A version shared by several packages goes in `workspaces.catalog` in the root
   `package.json`, and packages refer to it as `catalog:`.
-- `bunfig.toml` refuses a version younger than 14 days.
+- `bunfig.toml` refuses a version younger than 3 days: a poisoned release is usually found within
+  hours to a few days. A fix for a known security hole does not wait: Dependabot proposes it at once,
+  but Bun still refuses it. Add the package's name to `minimumReleaseAgeExcludes` in the same pull
+  request, with the GHSA or CVE id in a comment, and take it out once that version is 3 days old.
 - **Bun applies that rule when it resolves a version, not when it installs from `bun.lock`.** A
   frozen install, in CI too, accepts a younger version that the lock already holds. Look at the
   newly locked versions when you review a pull request.
@@ -27,7 +30,7 @@ A command for one package names its folder: `bun run --cwd packages/sync-server 
   may take its latest release: `minimumReleaseAgeExcludes` in `bunfig.toml`. Bun matches those
   names exactly and has no patterns, so each tool's platform binaries and lockstep packages are
   listed one by one. When a tool brings a new package of its own, add it there, or the bump is
-  refused until that package is 14 days old.
+  refused until that package is 3 days old.
 - Only the packages in `trustedDependencies` (esbuild and workerd) may run install scripts. sharp is
   no longer listed: 0.35.5 has no install script and takes its binary from an optional package.
 - `scripts/install-policy.test.mjs` checks these rules against a loopback registry, that the

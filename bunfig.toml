@@ -1,14 +1,15 @@
 [install]
-# A dependency version may enter only 14 days (1209600 seconds) after it was published. Bun checks
+# A dependency version may enter only 3 days (259200 seconds) after it was published. Bun checks
 # this when it resolves a version, not when it installs what bun.lock already holds: docs/bun.md.
-minimumReleaseAge = 1209600
-# Trusted toolchain (AGT-341): these may track their latest release; everything else waits 14 days.
+minimumReleaseAge = 259200
+# Trusted toolchain (AGT-341): these may track their latest release; everything else waits 3 days.
 # Bun matches exact package names only, so each tool's platform binaries and lockstep packages are
-# listed one by one. A new package of these tools waits 14 days until it is added here. A bump is
+# listed one by one. A new package of these tools waits 3 days until it is added here. A bump is
 # still its own pull request with green CI.
 minimumReleaseAgeExcludes = [
 	"typescript",
 	"@typescript/typescript-aix-ppc64",
+	"@typescript/typescript-android-arm64",
 	"@typescript/typescript-darwin-arm64",
 	"@typescript/typescript-darwin-x64",
 	"@typescript/typescript-freebsd-arm64",
