@@ -1,3 +1,4 @@
+import { env, waitUntil } from "cloudflare:workers";
 import type { MutationInput } from "@gateweave/track-protocol";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import type { IssueQuery } from "@gateweave/track-sync-server";
@@ -12,6 +13,7 @@ import { hasConsent } from "../auth/grants";
 import { readText } from "../body";
 import { type UploadAsker, uploadAddress } from "../files";
 import { findMembership, listWorkspaces, workspaceStub } from "../workspaces";
+import { figuresFor } from "./figures";
 import {
 	MACHINE_READ_SCOPE,
 	type MachineWorkspace,
@@ -79,6 +81,7 @@ const protectedHandler = mcpResource ? protect(mcpResource) : null;
 
 function protect(resource: string) {
 	const origin = new URL(resource).origin;
+	const figures = figuresFor(env, waitUntil);
 	const mcpHandler = createMcpHandler(async ({ authInfo }) => {
 		const machineClientId = authInfo?.extra?.machineClientId;
 		if (typeof machineClientId === "string") {
@@ -89,7 +92,7 @@ function protect(resource: string) {
 				),
 			);
 			if (rows.length === 0) throw new Error("Machine client is not allowed in any workspace");
-			return createTrackServer(machineAccessFor(machineClientId, rows, origin));
+			return createTrackServer(machineAccessFor(machineClientId, rows, origin), { figures });
 		}
 		const userId = authInfo?.extra?.userId;
 		// protectResource only lets verified tokens through, and they always carry both, as do
@@ -125,6 +128,7 @@ function protect(resource: string) {
 				asker,
 				typeof undoGroup === "string" ? undoGroup : undefined,
 			),
+			{ figures },
 		);
 	});
 

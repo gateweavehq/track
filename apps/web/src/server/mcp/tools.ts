@@ -58,6 +58,7 @@ import { INSIGHT_RANGES, type Insights, projectInsights, teamInsights } from "#/
 import { issueKey, parseIssueKey } from "#/lib/issues";
 import { defaultLabelColor, findLabelByName } from "#/lib/labels";
 import { suggestKey } from "#/lib/teams";
+import { type Figures, measureTools } from "./figures";
 import { calendarDate, commentRoutingFields, estimate } from "./inputs";
 
 // Track's MCP tools. They only reach Track through TrackAccess, which offers what the signed-in
@@ -470,6 +471,8 @@ export interface TrackServerOptions {
 	readToolNames?: ReadonlySet<string>;
 	/** Set false for a façade that offers no prompts. Defaults to true. */
 	includePrompts?: boolean;
+	/** Told of each tool call's name, duration and result. */
+	figures?: Figures;
 	/** Wraps each visible tool call, for a façade's quota and audit enforcement. */
 	observeTool?: (
 		name: string,
@@ -486,6 +489,7 @@ export function createTrackServer(
 	options: TrackServerOptions = {},
 ): McpServer {
 	const server = new McpServer({ name: "gateweave-track", version: "1.0.0" });
+	if (options.figures) measureTools(server, options.figures);
 	if (options.includePrompts === false) {
 		server.registerPrompt = (() => undefined) as unknown as typeof server.registerPrompt;
 	}

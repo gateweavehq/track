@@ -111,6 +111,13 @@ declare namespace Cloudflare {
 		 */
 		SECRETS_KEY?: string;
 		SECRETS_KEY_PREVIOUS?: string;
+		/**
+		 * Together they send the name, duration and result of MCP tool calls in one workspace, named
+		 * by its slug, to PostHog. No arguments and no answers. See docs/self-hosting.md.
+		 */
+		POSTHOG_MCP_PROJECT_TOKEN?: string;
+		POSTHOG_MCP_HOST?: string;
+		POSTHOG_MCP_WORKSPACE?: string;
 		/** "1" on the public demo deployment only (the `demo` environment in wrangler.jsonc). */
 		TRACK_DEMO?: string;
 	}

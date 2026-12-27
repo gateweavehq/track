@@ -180,6 +180,9 @@ updating. A site key missing there means the request forms were not open.
 | `TRACK_FLOWS_GROWTH_CLIENT_ID` | Public Growth OAuth client ID for the staged Flows pilot.                           |
 | `MCP_CIMD_CLIENT_IDS`          | Approved client metadata document URLs for the MCP pilot.                           |
 | `MCP_CIMD_ADVERTISE`           | Set to `1` to advertise the configured MCP pilot.                                   |
+| `POSTHOG_MCP_PROJECT_TOKEN`    | Sends figures about MCP tool calls to PostHog, with the two below.                  |
+| `POSTHOG_MCP_HOST`             | The PostHog address that takes them, such as `https://eu.i.posthog.com`.            |
+| `POSTHOG_MCP_WORKSPACE`        | The one workspace, by its slug, whose calls are counted: tool, duration and result. |
 | `TURNSTILE_SITE_KEY`           | The widget's site key. Both Turnstile keys enable public request forms.             |
 | `TURNSTILE_SECRET_KEY`         | The secret key for the same Turnstile widget.                                       |
 | `INTAKE_EMAIL_DOMAIN`          | The Email Routing domain that delivers intake mail to this Worker.                  |
