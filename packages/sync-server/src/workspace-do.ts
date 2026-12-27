@@ -935,7 +935,8 @@ export class WorkspaceDO extends DurableObject {
 	 * (ignoring ASCII case) is still waiting there: then nothing is written and `existing` names
 	 * it. The look happens inside the write's own queue item and transaction, so of two callers at
 	 * the same moment the second gets the first one's request. For reports many agents may send
-	 * about the same thing.
+	 * about the same thing. A skipped call needs no receipt because it writes nothing and
+	 * the MCP gateway assigns a fresh mutation id to every call.
 	 */
 	async fileRequestOnce(
 		member: MemberProfile,
@@ -2081,7 +2082,6 @@ export class WorkspaceDO extends DurableObject {
 			return this.#write(() => {
 				// Membership can change while queued. Even a skipped write can reveal an issue.
 				const current = revalidateMember(this.#db, member);
-				if (skip?.()) return { version: currentVersion(this.#db), ops: [] };
 				return applyMutation(
 					this.#db,
 					{ member: current, clientId, undoGroup },
@@ -2089,6 +2089,7 @@ export class WorkspaceDO extends DurableObject {
 					mutation,
 					Date.now(),
 					preparation,
+					skip,
 				);
 			});
 		});

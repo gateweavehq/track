@@ -135,6 +135,26 @@ describe("fileRequestOnce", () => {
 		expect(await workspace.issue("issue-2")).toBeNull();
 	});
 
+	it("replays the first filing before matching its own title after another change", async () => {
+		const { workspace, as } = await setup();
+		const body = request("issue-1", "Wrong page: x");
+		const first = await workspace.fileRequestOnce(agent, "client-agent", "m-1", body);
+		expect(first).toMatchObject({ ok: true, existing: null });
+		await as(owner, request("issue-2", "Another request"));
+		const retry = await workspace.fileRequestOnce(agent, "client-agent", "m-1", body);
+		expect(retry).toEqual(first);
+	});
+
+	it("refuses a different client reusing a filing id even when the title matches", async () => {
+		const { workspace } = await setup();
+		const body = request("issue-1", "Wrong page: x");
+		const first = await workspace.fileRequestOnce(agent, "client-agent", "m-1", body);
+		expect(first).toMatchObject({ ok: true, existing: null });
+		const retry = await workspace.fileRequestOnce(other, "client-other", "m-1", body);
+		expect(retry).toMatchObject({ ok: false, reason: "invalid" });
+		expect(retry).not.toHaveProperty("existing");
+	});
+
 	it("keeps a mutation id once, as mutate does", async () => {
 		const { workspace } = await setup();
 		const body = request("issue-1", "Wrong page: x");
