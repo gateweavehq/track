@@ -39,6 +39,9 @@ export const OPTIONAL_SECRETS = [
 	"TRACK_APPROVAL_RECEIPT_KEYS",
 	"TRACK_FLOWS_PILOT",
 	"TRACK_FLOWS_GROWTH_CLIENT_ID",
+	"POSTHOG_MCP_PROJECT_TOKEN",
+	"POSTHOG_MCP_HOST",
+	"POSTHOG_MCP_WORKSPACE",
 ] as const;
 
 /** What local dev loads from .dev.vars: the required secrets, and the optional ones it sets. */
