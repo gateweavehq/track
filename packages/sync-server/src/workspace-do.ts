@@ -2078,21 +2078,19 @@ export class WorkspaceDO extends DurableObject {
 	): Promise<WriteResult> {
 		const task = this.#mutationQueue.then(async () => {
 			const preparation = await this.#prepareMutation(mutation);
-			return this.#write(() =>
-				skip?.()
-					? { version: currentVersion(this.#db), ops: [] }
-					: applyMutation(
-							this.#db,
-							// The member the caller was read as can outlive a role or membership change
-							// while the write awaited preparation: what the transaction grants is the
-							// row as it stands inside it.
-							{ member: revalidateMember(this.#db, member), clientId, undoGroup },
-							mutationId,
-							mutation,
-							Date.now(),
-							preparation,
-						),
-			);
+			return this.#write(() => {
+				// Membership can change while queued. Even a skipped write can reveal an issue.
+				const current = revalidateMember(this.#db, member);
+				if (skip?.()) return { version: currentVersion(this.#db), ops: [] };
+				return applyMutation(
+					this.#db,
+					{ member: current, clientId, undoGroup },
+					mutationId,
+					mutation,
+					Date.now(),
+					preparation,
+				);
+			});
 		});
 		this.#mutationQueue = task.then(
 			() => undefined,

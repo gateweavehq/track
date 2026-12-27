@@ -116,13 +116,39 @@ describe("fileRequestOnce", () => {
 		expect(await workspace.issue("issue-1")).toBeNull();
 	});
 
+	it("refuses a queued request if membership ends before the duplicate check", async () => {
+		const { workspace, as } = await setup();
+		const title = "Wrong page: x";
+		await as(owner, request("issue-1", title));
+		const result = await runInDurableObject(workspace, (instance: WorkspaceDO) => {
+			const pending = instance.fileRequestOnce(
+				agent,
+				"client-agent",
+				"m-1",
+				request("issue-2", title),
+			);
+			instance.removeMember(agent.id);
+			return pending;
+		});
+		expect(result).toMatchObject({ ok: false, reason: "forbidden" });
+		expect(result).not.toHaveProperty("existing");
+		expect(await workspace.issue("issue-2")).toBeNull();
+	});
+
 	it("keeps a mutation id once, as mutate does", async () => {
 		const { workspace } = await setup();
 		const body = request("issue-1", "Wrong page: x");
-		await workspace.fileRequestOnce(agent, "client-agent", "m-1", body);
-		const again = await workspace.fileRequestOnce(agent, "client-agent", "m-1", body);
-		expect(again.ok).toBe(true);
-		const snapshot = await workspace.snapshot(owner);
-		expect(snapshot.issues.filter((issue) => issue.title === "Wrong page: x")).toHaveLength(1);
+		const first = await workspace.fileRequestOnce(agent, "client-agent", "m-1", body);
+		if (!first.ok) throw new Error(first.message);
+		// Move the workspace version ahead so the current version cannot pass for the original.
+		await workspace.syncMember({ ...other, name: "Renamed" });
+		const again = await workspace.fileRequestOnce(
+			agent,
+			"client-agent",
+			"m-1",
+			request("issue-2", "Wrong page: y"),
+		);
+		expect(again).toMatchObject({ ok: true, version: first.version, existing: null });
+		expect(await workspace.issue("issue-2")).toBeNull();
 	});
 });
