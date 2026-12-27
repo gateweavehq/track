@@ -2661,6 +2661,35 @@ describe("report_problem", () => {
 		expect(workspace.issues_).toHaveLength(1);
 	});
 
+	it("keeps a query's trailing slash: only the path's names the same page", async () => {
+		const reporter = await connect();
+		await report({ target: "https://docs.example.com/a/?next=/b/#top" }, reporter);
+		expect(workspace.issues_[0]?.title).toBe("Wrong page: https://docs.example.com/a?next=/b/");
+		const other = await report({ target: "https://docs.example.com/a?next=/b" }, reporter);
+		expect(other.structuredContent).toMatchObject({ duplicate: false });
+		expect(workspace.issues_.map((issue) => issue.title)).toEqual([
+			"Wrong page: https://docs.example.com/a?next=/b/",
+			"Wrong page: https://docs.example.com/a?next=/b",
+		]);
+	});
+
+	it("refuses a target that names nothing once a fragment or control characters go", async () => {
+		for (const args of [
+			{ target: "#section" },
+			{ target: " #a/b " },
+			{ kind: "tool", target: "\u0007" },
+			{ kind: "tool", target: "\u0000\u009f" },
+		]) {
+			const result = await report(args);
+			expect(result.isError, JSON.stringify(args)).toBe(true);
+			expect(JSON.stringify(result.content)).toMatch(/names no (page|tool)/);
+		}
+		expect(workspace.mutations).toEqual([]);
+		const root = await report({ target: "/" });
+		expect(root.isError).toBeFalsy();
+		expect(workspace.issues_[0]?.title).toBe("Wrong page: /");
+	});
+
 	it("finds the earlier request behind 201 newer ones (Codex 90)", async () => {
 		const reporter = await connect();
 		await report({}, reporter);

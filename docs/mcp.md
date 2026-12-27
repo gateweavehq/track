@@ -180,12 +180,13 @@ workspace can choose that team, and a workspace that has chosen none refuses the
 
 - **Inputs:** `workspace`; `kind`, `"page"` or `"tool"`; `target`, the page's URL or the tool's
   name (at most 300 characters); `details`, what was expected and what came instead (at most 2,000
-  characters).
+  characters). A target that is empty once its `#fragment` and control characters are dropped is
+  refused.
 - **One request per page or tool:** Track looks for a request about the same page or tool still
-  waiting in the team's intake, ignoring case, a `#fragment` and a trailing slash, however many
-  requests wait there. If there is one, nothing is written and that request comes back with
-  `duplicate: true`. The look and the write are one step in the workspace, so two agents
-  reporting at the same moment file one request. Once a person accepts or declines it, the next
+  waiting in the team's intake, ignoring case, a `#fragment` and a trailing slash on the path (a
+  query keeps its own), however many requests wait there. If there is one, nothing is written and
+  that request comes back with `duplicate: true`. The look and the write are one step in the
+  workspace, so two agents reporting at the same moment file one request. Once a person accepts or declines it, the next
   report files a new one.
 - **Untrusted text:** the agent's words go into the request as code under a line saying an agent
   sent them, so links, pictures and mentions in them stay text and tell nobody. The title is

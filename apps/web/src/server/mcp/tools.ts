@@ -1105,6 +1105,13 @@ export function createTrackServer(
 							"This workspace takes no reports from agents yet: an admin has to choose the team for them first.",
 						);
 					}
+					if (reportTarget(input.kind, input.target) === "") {
+						throw new ToolError(
+							input.kind === "page"
+								? "The target names no page: give the page's URL."
+								: "The target names no tool: give the tool's name.",
+						);
+					}
 					const title = reportTitle(input.kind, input.target);
 					const id = uuidv7();
 					const filed = await workspace.fileReport({
@@ -2600,7 +2607,11 @@ function reportTarget(kind: ReportKind, target: string): string {
 		.replace(/\s+/g, " ")
 		.trim();
 	if (kind === "tool") return line;
-	return line.replace(/#.*$/, "").replace(/(?<=[^/])\/+$/, "");
+	// A trailing slash names the same page only in the path: a query keeps every character.
+	const address = line.replace(/#.*$/, "");
+	const query = address.indexOf("?");
+	const path = query === -1 ? address : address.slice(0, query);
+	return path.replace(/(?<=[^/])\/+$/, "") + (query === -1 ? "" : address.slice(query));
 }
 
 /** C0 and C1 control characters, DEL among them. */
