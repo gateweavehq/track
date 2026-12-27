@@ -8,6 +8,40 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.64.0] - 2026-12-27
+
+The agents' talk on a card moves into a closed log, so that a person sees the task first. There is no
+sync protocol change, no migration, and nothing to do before you update.
+
+### Added
+
+- **An agent log on every card.** Comments by agents, and those that start with an agent's header such
+  as `[Flow → Reviewer] status`, sit in "Agent log" below the comment box. It opens with one click, or
+  by itself when a link points into it. Decisions, questions and review requests stay in sight, and
+  nothing is deleted. ([#620](https://github.com/gateweavehq/track/pull/620))
+- **Usage figures for one workspace, for who runs the server.** With three settings, Track sends the
+  name of each MCP tool called in that workspace, whether it failed and how long it took, to PostHog.
+  Never what was asked or answered, nor by whom. Without the settings nothing is sent.
+  ([#627](https://github.com/gateweavehq/track/pull/627))
+
+### Changed
+
+- **Our own inputs are checked with Valibot instead of Zod.** The same input is accepted and refused as
+  before. ([#623](https://github.com/gateweavehq/track/pull/623),
+  [#624](https://github.com/gateweavehq/track/pull/624))
+
+### Fixed
+
+- **A search with many statuses or cycles answers.** More than about 100 values together were refused,
+  also when an agent named one status several times.
+  ([#622](https://github.com/gateweavehq/track/pull/622))
+
+### If you run your own
+
+- The usage figures need `POSTHOG_MCP_PROJECT_TOKEN`, `POSTHOG_MCP_HOST` and `POSTHOG_MCP_WORKSPACE`.
+  Leave them out and nothing changes.
+- You can go back to 0.63.0 without losing anything.
+
 ## [0.63.0] - 2026-12-26
 
 Every page loads less JavaScript, and Ctrl K finds names whether or not you type their accents. There
