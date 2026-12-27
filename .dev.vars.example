@@ -89,3 +89,9 @@ TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 # eu, us, fedramp or fedramp-high, and moves older ones there each day. Leave it unset here: the
 # local runtime has no jurisdictions. See "Keeping data in one jurisdiction" in docs/self-hosting.md.
 # DURABLE_OBJECT_JURISDICTION=
+
+# Optional: figures about MCP tool calls in one workspace for PostHog: tool, duration and result, no
+# arguments and no answers. Off unless all three are set. The workspace is named by its slug.
+# POSTHOG_MCP_PROJECT_TOKEN=
+# POSTHOG_MCP_HOST=https://eu.i.posthog.com
+# POSTHOG_MCP_WORKSPACE=
