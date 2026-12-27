@@ -277,6 +277,33 @@ function findIssueRows(
 	return found;
 }
 
+/**
+ * The id of a request still waiting in a team's intake with this title, ignoring ASCII case and
+ * the title's outer spaces; the oldest if there are several. Every waiting request is looked at,
+ * however many there are: the index on team and number narrows the rows to the team's.
+ */
+export function findWaitingRequestByTitle(
+	db: Db,
+	teamId: string,
+	title: string,
+): string | undefined {
+	return db
+		.select({ id: schema.issues.id })
+		.from(schema.issues)
+		.where(
+			and(
+				eq(schema.issues.teamId, teamId),
+				eq(schema.issues.intake, true),
+				isNull(schema.issues.archivedAt),
+				isNull(schema.issues.deletedAt),
+				sql`trim(${schema.issues.title}) = ${title.trim()} collate nocase`,
+			),
+		)
+		.orderBy(asc(schema.issues.createdAt), schema.issues.id)
+		.limit(1)
+		.get()?.id;
+}
+
 export function findIssueById(db: Db, id: string): Issue | undefined {
 	const row = findIssueRowById(db, id);
 	return row && toIssue(row, isOutboundExcluded(db, row.id));

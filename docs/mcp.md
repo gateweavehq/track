@@ -171,6 +171,29 @@ missing workspace or issue context. It carries no workspace data, so a read-only
 and read it. A read-only triage client can prepare recommendations. Applying decisions requires a
 connection with write access and explicit confirmation.
 
+## Reporting a wrong page or tool
+
+`report_problem` lets an agent report a documentation page that is wrong or out of date, or a
+Track tool that misbehaves, where a person will see it: as a request in the intake of the team the
+workspace chose for agents' reports. It is not offered yet. It stays out of `tools/list` until a
+workspace can choose that team, and a workspace that has chosen none refuses the call.
+
+- **Inputs:** `workspace`; `kind`, `"page"` or `"tool"`; `target`, the page's URL or the tool's
+  name (at most 300 characters); `details`, what was expected and what came instead (at most 2,000
+  characters). A target that is empty once its `#fragment` and control characters are dropped is
+  refused.
+- **One request per page or tool:** Track looks for a request about the same page or tool still
+  waiting in the team's intake, ignoring case, a `#fragment` and a trailing slash on the path (a
+  query keeps its own), however many requests wait there. If there is one, nothing is written and
+  that request comes back with `duplicate: true`. The look and the write are one step in the
+  workspace, so two agents reporting at the same moment file one request. Once a person accepts or declines it, the next
+  report files a new one.
+- **Untrusted text:** the agent's words go into the request as code under a line saying an agent
+  sent them, so links, pictures and mentions in them stay text and tell nobody. The title is
+  `Wrong page: <target>` or `Tool problem: <target>` on one line, without control characters.
+- **Who may call it:** it is a write tool, so a read-only key never sees it. The request is filed
+  as the caller, through the same checks and write limits as `create_issue`.
+
 ## External AI clients (staging only)
 
 `/mcp` is Track's operator surface: with the `track` scope it can read and change what the approved

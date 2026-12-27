@@ -167,6 +167,7 @@ import {
 	findProjectUpdates,
 	findPullRequests,
 	findRelations,
+	findWaitingRequestByTitle,
 	type InsightScope,
 	type IssuePage,
 	type IssueQuery,
@@ -363,6 +364,14 @@ const insightScope = z.union([
  */
 export type MutateResult =
 	| { ok: true; version: number; proposed: Proposal[] }
+	| { ok: false; reason: RejectReason; message: string };
+
+/**
+ * The outcome of filing a request once: the new request, or with `existing` the id of the one
+ * with the same title already waiting, in which case nothing was written.
+ */
+export type FileOnceResult =
+	| { ok: true; version: number; proposed: Proposal[]; existing: string | null }
 	| { ok: false; reason: RejectReason; message: string };
 
 /**
@@ -919,6 +928,59 @@ export class WorkspaceDO extends DurableObject {
 			if (!result.ok) break;
 		}
 		return results;
+	}
+
+	/**
+	 * Files a request in a team's intake, as {@link mutate} would, unless one with the same title
+	 * (ignoring ASCII case) is still waiting there: then nothing is written and `existing` names
+	 * it. The look happens inside the write's own queue item and transaction, so of two callers at
+	 * the same moment the second gets the first one's request. For reports many agents may send
+	 * about the same thing. A skipped call needs no receipt because it writes nothing and
+	 * the MCP gateway assigns a fresh mutation id to every call.
+	 */
+	async fileRequestOnce(
+		member: MemberProfile,
+		clientId: string,
+		mutationId: string,
+		body: unknown,
+	): Promise<FileOnceResult> {
+		const profile = memberProfile.parse(member);
+		shortId.parse(clientId);
+		shortId.parse(mutationId);
+		const mutation = v.safeParse(mutationSchema, body);
+		if (!mutation.success) {
+			return { ok: false, reason: "invalid", message: formatIssues(mutation.issues) };
+		}
+		const create = mutation.output;
+		if (create.name !== "issue.create" || create.args.intake !== true) {
+			return {
+				ok: false,
+				reason: "invalid",
+				message: "Only a new request in intake is filed once",
+			};
+		}
+		this.#write(() => upsertMember(this.#db, profile, Date.now()));
+		const row = activeMember(this.#db, profile.id);
+		if (!row) return { ok: false, reason: "forbidden", message: "Not a workspace member" };
+		const { teamId, title } = create.args;
+		let existing: string | null = null;
+		try {
+			const result = await this.#enqueueMutation(
+				row,
+				clientId,
+				mutationId,
+				create,
+				undefined,
+				() => {
+					existing = findWaitingRequestByTitle(this.#db, teamId, title) ?? null;
+					return existing !== null;
+				},
+			);
+			return { ok: true, version: result.version, proposed: result.proposed ?? [], existing };
+		} catch (error) {
+			if (!(error instanceof MutationRejected)) throw error;
+			return { ok: false, reason: error.reason, message: error.message };
+		}
 	}
 
 	sourcesForAdmin(
@@ -2012,22 +2074,24 @@ export class WorkspaceDO extends DurableObject {
 		mutationId: string,
 		mutation: Mutation,
 		undoGroup?: string,
+		/** Checked inside the transaction, just before the write: true skips it, writing nothing. */
+		skip?: () => boolean,
 	): Promise<WriteResult> {
 		const task = this.#mutationQueue.then(async () => {
 			const preparation = await this.#prepareMutation(mutation);
-			return this.#write(() =>
-				applyMutation(
+			return this.#write(() => {
+				// Membership can change while queued. Even a skipped write can reveal an issue.
+				const current = revalidateMember(this.#db, member);
+				return applyMutation(
 					this.#db,
-					// The member the caller was read as can outlive a role or membership change
-					// while the write awaited preparation: what the transaction grants is the
-					// row as it stands inside it.
-					{ member: revalidateMember(this.#db, member), clientId, undoGroup },
+					{ member: current, clientId, undoGroup },
 					mutationId,
 					mutation,
 					Date.now(),
 					preparation,
-				),
-			);
+					skip,
+				);
+			});
 		});
 		this.#mutationQueue = task.then(
 			() => undefined,

@@ -38,7 +38,7 @@ import { scheduleCycles } from "./cycles";
 import * as schema from "./db/schema";
 import { clearHold, initializeHolds, setHold } from "./holds";
 import { followIntake, notify, subscribeToIssue, updateInbox } from "./inbox";
-import { ChangeSet, type WriteResult } from "./log";
+import { ChangeSet, currentVersion, type WriteResult } from "./log";
 import { memberName } from "./notifications";
 import {
 	decide,
@@ -127,6 +127,7 @@ export function applyMutation(
 	mutation: Mutation,
 	now: number,
 	preparation?: MutationPreparation,
+	skip?: () => boolean,
 ): WriteResult {
 	if (
 		(mutation.name === "activity.undo" || mutation.name === "activity.undoBatch") &&
@@ -145,6 +146,8 @@ export function applyMutation(
 		}
 		return { version: applied.version, ops: [] };
 	}
+	// A retry must get its saved version before its own intake request can match.
+	if (skip?.()) return { version: currentVersion(db), ops: [] };
 
 	const changes = new ChangeSet(db, actor.member.userId, now);
 	// Read before the change, recorded after it; a refused one throws first and records nothing.
