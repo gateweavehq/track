@@ -8,8 +8,7 @@ export type { RulePreview } from "@gateweave/track-protocol";
 
 /** A preview's outcome, as the workspace's Durable Object decided it. */
 export type RulePreviewOutcome =
-	| { ok: true; value: RulePreview }
-	| { ok: false; reason: RejectReason; message: string };
+	{ ok: true; value: RulePreview } | { ok: false; reason: RejectReason; message: string };
 
 /** Previews a draft rule on a current issue, for admins. It writes nothing. */
 export const previewWorkspaceRule = createServerFn({ method: "POST" })

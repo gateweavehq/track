@@ -379,8 +379,7 @@ export type FileOnceResult =
  * person's own notification settings.
  */
 export type WebhookResult<T> =
-	| { ok: true; value: T }
-	| { ok: false; reason: RejectReason; message: string };
+	{ ok: true; value: T } | { ok: false; reason: RejectReason; message: string };
 
 /**
  * How a GitHub delivery went, as the HTTP status to answer GitHub with: accepted, not shaped like
