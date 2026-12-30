@@ -33,8 +33,8 @@ A command for one package names its folder: `bun run --cwd packages/sync-server 
   refused until that package is 3 days old.
 - Only the packages in `trustedDependencies` (esbuild and workerd) may run install scripts. sharp is
   no longer listed: 0.35.5 has no install script and takes its binary from an optional package.
-- `scripts/install-policy.test.mjs` checks these rules against a loopback registry, that the
-  toolchain's locked binaries are all exempt, and that `bun.lock` keeps the fields that choose the
+- `scripts/install-policy.test.mjs` checks these rules against a loopback registry, checks that
+  the toolchain's locked binaries are all exempt, and that `bun.lock` keeps the fields that choose
   right Linux binary. Dependabot's updates drop those fields. When that test fails on one, start a
   branch from the latest `main` and run `bun run repair:lock <number>` with the pull request's
   number. It takes over the changes to `package.json` files, makes the lock again from `main`'s, and
