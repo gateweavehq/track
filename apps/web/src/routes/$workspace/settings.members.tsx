@@ -1,15 +1,15 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
-import { z } from "zod";
 import { MembersSettings } from "#/components/settings/members-settings";
 import { useWorkspace } from "#/components/workspace/context";
 import { Notice } from "#/components/workspace/notice";
 import { getWorkspaceMembers } from "#/lib/members";
 import { useActiveMembers } from "#/lib/queries";
+import { membersSearch } from "#/lib/route-search";
 import { useDocumentTitle } from "#/lib/title";
 
 export const Route = createFileRoute("/$workspace/settings/members")({
-	validateSearch: z.object({ invite: z.boolean().optional().catch(undefined) }),
+	validateSearch: membersSearch,
 	// Membership lives in D1, so this page reads it from there rather than from the replica.
 	loader: ({ params }) => getWorkspaceMembers({ data: params.workspace }),
 	component: MembersPage,

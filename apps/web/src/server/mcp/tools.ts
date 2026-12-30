@@ -3,13 +3,10 @@ import {
 	type Activity,
 	type Comment,
 	type CommentRouting,
-	calendarDate,
 	commentRouting,
-	commentRoutingFields,
 	cycleState,
 	dayIn,
 	effectiveCommentRouting,
-	estimate,
 	type Issue,
 	type IssuePriority,
 	type IssueRelation,
@@ -27,14 +24,18 @@ import {
 	type PullRequest,
 	RELATION_KINDS,
 	REPEAT_UNITS,
+	REQUEST_OUTCOMES,
+	type RequestOutcome,
 	relationFrom,
 	relationOf,
 	statusId,
+	type Team,
 } from "@gateweave/track-protocol";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import type {
 	ChangePage,
 	Directory,
+	FileOnceResult,
 	GetPanelInput,
 	InsightScope,
 	IssuePage,
@@ -49,6 +50,7 @@ import type {
 } from "@gateweave/track-sync-server";
 import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { generateKeyBetween } from "fractional-indexing";
+import * as v from "valibot";
 import { z } from "zod";
 import { systemActorName } from "#/lib/actors";
 import { attachmentMarkdown, MAX_FILE_BYTES } from "#/lib/attachments";
@@ -56,6 +58,8 @@ import { INSIGHT_RANGES, type Insights, projectInsights, teamInsights } from "#/
 import { issueKey, parseIssueKey } from "#/lib/issues";
 import { defaultLabelColor, findLabelByName } from "#/lib/labels";
 import { suggestKey } from "#/lib/teams";
+import { type Figures, measureTools } from "./figures";
+import { calendarDate, commentRoutingFields, estimate } from "./inputs";
 
 // Track's MCP tools. They only reach Track through TrackAccess, which offers what the signed-in
 // user can see and do, and nothing more. Free of `cloudflare:workers` imports so the tools can be
@@ -67,6 +71,11 @@ export interface TrackAccess {
 	origin: string;
 	/** Present when the caller may read only; write tools are not listed or called. */
 	readOnly?: { scope: string };
+	/**
+	 * True to offer report_problem. Off by default: until a workspace can choose the team that
+	 * takes agents' reports, there is nowhere for one to go.
+	 */
+	agentReports?: boolean;
 	workspaces(): Promise<{ slug: string; name: string; role: Member["role"] }[]>;
 	/** A workspace the user belongs to; null for any other slug. */
 	workspace(slug: string): Promise<WorkspaceAccess | null>;
@@ -87,7 +96,7 @@ export interface WorkspaceAccess {
 	issue(id: string): Promise<Issue | null>;
 	issueByKey(teamKey: string, number: number): Promise<Issue | null>;
 	/** A live issue's comments, oldest first. */
-	comments(issueId: string): Promise<(Comment & { routing?: CommentRouting })[]>;
+	comments(issueId: string): Promise<RoutedComment[]>;
 	/** A live project's updates, the latest first. */
 	projectUpdates(projectId: string): Promise<ProjectUpdate[]>;
 	/** A team's or a project's live issues, archived ones too, and their status changes. */
@@ -113,6 +122,17 @@ export interface WorkspaceAccess {
 	} | null>;
 	/** Applies a mutation as the user, through the same validation as the app's. */
 	mutate(mutation: MutationInput): Promise<MutateResult>;
+	/**
+	 * The id of the team whose intake takes agents' reports of a wrong page or tool, or null
+	 * while the workspace has chosen none. report_problem refuses until it has.
+	 */
+	agentReportTeam?(): Promise<string | null>;
+	/**
+	 * Files a new request in intake as the user, unless one with the same title still waits in
+	 * that team's intake: then nothing is written and `existing` is its id. The look and the
+	 * write are one step in the workspace, so two callers at once file one request.
+	 */
+	fileReport?(mutation: MutationInput): Promise<FileOnceResult>;
 }
 
 const PRIORITIES = ["none", "urgent", "high", "medium", "low"] as const;
@@ -243,9 +263,37 @@ const relationOutput = z.looseObject({
 	statusName: z.string(),
 	url: z.string(),
 });
+const receiptOutput = z
+	.looseObject({
+		request: z.string().describe("The request's comment id."),
+		request_hash: z.string().describe("SHA-256 of the request's text as it is now."),
+		answer: z.string().describe("The answering comment's id."),
+		answer_hash: z.string().describe("SHA-256 of the answer's text as it is now."),
+		decided_by: z
+			.string()
+			.nullable()
+			.describe("The member account that answered. Agents may write under a person's account."),
+		decided_at: z.string(),
+		request_edited_after: z
+			.boolean()
+			.describe(
+				"True when the request's text changed after the answer, or in the same millisecond, so the hash may not be what was answered.",
+			),
+		answer_edited_after: z
+			.boolean()
+			.describe("True when the answer's text changed after it was written; its outcome stands."),
+	})
+	.describe("What was decided, by which account and when.");
 const commentOutput = z.looseObject({
 	...commentRoutingFields.shape,
 	rejected_ack_of: z.string().optional(),
+	state: z
+		.enum(["asked", "answered", "superseded", ...REQUEST_OUTCOMES])
+		.optional()
+		.describe(
+			"For a request: asked while open, answered by a plain ack, superseded, or the answer's outcome.",
+		),
+	receipt: receiptOutput.optional(),
 	body_hash: z.string().optional(),
 	warning: z.string().optional(),
 	id: z.string(),
@@ -401,6 +449,7 @@ export const READ_TOOL_NAMES = new Set([
 /** Every registered write tool. The machine-token gateway names these in its 403 before dispatch. */
 export const WRITE_TOOL_NAMES = new Set([
 	"create_issue",
+	"report_problem",
 	"update_issue",
 	"link_issues",
 	"unlink_issues",
@@ -422,6 +471,8 @@ export interface TrackServerOptions {
 	readToolNames?: ReadonlySet<string>;
 	/** Set false for a façade that offers no prompts. Defaults to true. */
 	includePrompts?: boolean;
+	/** Told of each tool call's name, duration and result. */
+	figures?: Figures;
 	/** Wraps each visible tool call, for a façade's quota and audit enforcement. */
 	observeTool?: (
 		name: string,
@@ -438,6 +489,7 @@ export function createTrackServer(
 	options: TrackServerOptions = {},
 ): McpServer {
 	const server = new McpServer({ name: "gateweave-track", version: "1.0.0" });
+	if (options.figures) measureTools(server, options.figures);
 	if (options.includePrompts === false) {
 		server.registerPrompt = (() => undefined) as unknown as typeof server.registerPrompt;
 	}
@@ -1011,6 +1063,98 @@ export function createTrackServer(
 			}),
 	);
 
+	if (access.agentReports) {
+		server.registerTool(
+			"report_problem",
+			{
+				title: "Report a wrong page or tool",
+				description:
+					"Reports a documentation page that is wrong or out of date, or a Track tool that misbehaves, as a request in the intake of the team this workspace chose for agents' reports. If a request for the same page or tool is still waiting there, nothing new is filed and that request comes back with duplicate: true. Say what you expected and what you got, without secrets or personal data.",
+				inputSchema: strictInput("report_problem", {
+					workspace: workspaceInput,
+					kind: z
+						.enum(REPORT_KINDS)
+						.describe('"page" for a documentation page, "tool" for one of these tools.'),
+					target: z
+						.string()
+						.trim()
+						.min(1)
+						.max(MAX_REPORT_TARGET)
+						.describe("The page's URL, or the tool's name, such as search_issues."),
+					details: z
+						.string()
+						.trim()
+						.min(1)
+						.max(MAX_REPORT_DETAILS)
+						.describe("What is wrong: what you expected and what you got. Plain text."),
+				}),
+				outputSchema: z.looseObject({
+					key: z.string(),
+					url: z.string(),
+					duplicate: z
+						.boolean()
+						.describe("True when an earlier request for the same page or tool was still open."),
+				}),
+				annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+			},
+			(input) =>
+				run(async () => {
+					const workspace = await open(access, input.workspace);
+					const teamId = await workspace.agentReportTeam?.();
+					const directory = await workspace.directory();
+					// None chosen, or a chosen team deleted since: either way, nowhere to file it.
+					const team = teamId ? directory.teams.find((team) => team.id === teamId) : undefined;
+					if (!team || !workspace.fileReport) {
+						throw new ToolError(
+							"This workspace takes no reports from agents yet: an admin has to choose the team for them first.",
+						);
+					}
+					if (reportTarget(input.kind, input.target) === "") {
+						throw new ToolError(
+							input.kind === "page"
+								? "The target names no page: give the page's URL."
+								: "The target names no tool: give the tool's name.",
+						);
+					}
+					const title = reportTitle(input.kind, input.target);
+					const id = uuidv7();
+					const filed = await workspace.fileReport({
+						name: "issue.create",
+						args: {
+							id,
+							teamId: team.id,
+							title,
+							description: reportDescription(input.kind, input.target, input.details),
+							priority: 0,
+							assigneeId: null,
+							projectId: null,
+							cycleId: null,
+							labelIds: [],
+							parentId: null,
+							startDate: null,
+							dueDate: null,
+							estimate: null,
+							sortOrder: generateKeyBetween(await workspace.lastSortOrder(), null),
+							intake: true,
+						},
+					});
+					if (!filed.ok) {
+						throw new ToolError(
+							filed.reason === "conflict"
+								? "Someone changed the same fields a moment ago. Retry."
+								: filed.message,
+						);
+					}
+					const issue = await reread(workspace, filed.existing ?? id);
+					return {
+						key: issueKey(team, issue),
+						url: issueUrl(access, workspace, team, issue),
+						duplicate: filed.existing !== null,
+					};
+				}),
+		);
+	}
+
 	server.registerTool(
 		"update_issue",
 		{
@@ -1393,6 +1537,12 @@ export function createTrackServer(
 			description: "Comments on an issue as you. Everyone in the workspace sees it at once.",
 			inputSchema: strictInput("add_comment", {
 				...commentRoutingFields.shape,
+				waiting_on: commentRoutingFields.shape.waiting_on.describe(
+					"Who answers, each as the member's id, email or exact name as the directory shows it. An unknown or ambiguous name is refused with the names that work.",
+				),
+				requires_reply: commentRoutingFields.shape.requires_reply.describe(
+					"Whether a named member must answer. A question or review request for someone outside the workspace, such as an agent without a member, names nobody in waiting_on and sets this to false.",
+				),
 				workspace: workspaceInput,
 				key: keyInput,
 				body: z.string().trim().min(1).max(100_000).describe(MENTION_HELP),
@@ -1418,10 +1568,10 @@ export function createTrackServer(
 					idempotencyKey: retryKey,
 					...fields
 				} = input;
-				const parsed = commentRouting.safeParse(fields);
+				const parsed = v.safeParse(commentRouting, fields);
 				if (!parsed.success)
-					throw new ToolError(parsed.error.issues[0]?.message ?? "Invalid comment routing");
-				const routing = effectiveCommentRouting(parsed.data);
+					throw new ToolError(parsed.issues[0]?.message ?? "Invalid comment routing");
+				const routing = effectiveCommentRouting(parsed.output);
 				const id =
 					retryKey === undefined
 						? uuidv7()
@@ -1605,9 +1755,9 @@ export function createTrackServer(
 					args: { id: uuidv7(), key, name: input.name },
 				};
 				// The same checks the app makes before sending, so the agent gets the reason.
-				const parsed = mutationSchema.safeParse(mutation);
+				const parsed = v.safeParse(mutationSchema, mutation);
 				if (!parsed.success) {
-					throw new ToolError(parsed.error.issues[0]?.message ?? "Check the name and key.");
+					throw new ToolError(parsed.issues[0]?.message ?? "Check the name and key.");
 				}
 				const result = await workspace.mutate(mutation);
 				// A conflict here can only be a taken key, so it gets its own message rather than apply()'s.
@@ -2136,7 +2286,10 @@ function statusesToSearch(
 	teamId: string | undefined,
 	values: readonly string[],
 ): string[] {
-	if (teamId !== undefined) return values.map((value) => statusKey(directory, teamId, value));
+	// Without repeats: a status named twice is one value to search for.
+	if (teamId !== undefined) {
+		return [...new Set(values.map((value) => statusKey(directory, teamId, value)))];
+	}
 	const statuses = liveStatuses(directory.statuses);
 	return [
 		...new Set(
@@ -2331,15 +2484,56 @@ function proposalView(directory: Directory, { change }: Proposal): ProposalOutpu
 	}
 }
 
-function commentView(
-	directory: Directory,
-	comment: Comment & { routing?: CommentRouting },
-): CommentOutput {
+type RoutedComment = Comment & {
+	routing?: CommentRouting;
+	decision?: {
+		state: "asked" | "answered" | "superseded" | RequestOutcome;
+		requestEditedAt: number | null;
+		closedBy?: {
+			id: string;
+			authorId: string;
+			createdAt: number;
+			updatedAt: number;
+			body: string;
+			editedAt: number | null;
+		};
+	};
+};
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/**
+ * Whether the request's text changed at or after the answer. Edit times come from issue history,
+ * so an imported request (historical `createdAt`, `updatedAt` the day it was written) is not
+ * taken for edited. Writes carry the clock's millisecond, not their order, so an edit in the
+ * answer's own millisecond counts as after it: the receipt may warn without need, never hide one.
+ */
+const editedSince = (editedAt: number | null, at: number) => editedAt !== null && editedAt >= at;
+
+function commentView(directory: Directory, comment: RoutedComment): CommentOutput {
 	const routing = comment.routing;
+	const decision = comment.decision;
+	const decided =
+		decision?.closedBy && (REQUEST_OUTCOMES as readonly string[]).includes(decision.state)
+			? decision.closedBy
+			: undefined;
 	return {
+		...(decision && { state: decision.state }),
+		...(decided && {
+			receipt: {
+				request: comment.id,
+				request_hash: sha256(comment.body),
+				answer: decided.id,
+				answer_hash: sha256(decided.body),
+				decided_by: actorOf(directory, decided.authorId),
+				decided_at: new Date(decided.createdAt).toISOString(),
+				request_edited_after: editedSince(decision?.requestEditedAt ?? null, decided.createdAt),
+				answer_edited_after: decided.editedAt !== null,
+			},
+		}),
 		...(routing && {
 			...routing,
-			body_hash: createHash("sha256").update(comment.body).digest("hex"),
+			body_hash: sha256(comment.body),
 			...(routing.due_at &&
 				Date.parse(routing.due_at) < Date.now() && { warning: "Due date is in the past." }),
 			...(routing.rejected_ack_of && {
@@ -2398,4 +2592,75 @@ function actorOf(directory: Directory, actorId: string): string | null {
 function emailOf(directory: Directory, memberId: string | null): string | null {
 	if (memberId === null) return null;
 	return directory.members.find((member) => member.id === memberId)?.email ?? null;
+}
+
+const REPORT_KINDS = ["page", "tool"] as const;
+type ReportKind = (typeof REPORT_KINDS)[number];
+/** A URL or a tool's name; longer is not one. */
+const MAX_REPORT_TARGET = 300;
+/** Enough to say what was expected and what came instead, and short enough to read. */
+const MAX_REPORT_DETAILS = 2000;
+
+/**
+ * The page or tool as one plain line: an agent's text, so without control characters, and a
+ * page without its #fragment or a trailing slash, which name the same page.
+ */
+function reportTarget(kind: ReportKind, target: string): string {
+	const line = Array.from(target, (char) => (isControl(char) ? " " : char))
+		.join("")
+		.replace(/\s+/g, " ")
+		.trim();
+	if (kind === "tool") return line;
+	// A trailing slash names the same page only in the path: a query keeps every character.
+	const address = line.replace(/#.*$/, "");
+	const query = address.indexOf("?");
+	const path = query === -1 ? address : address.slice(0, query);
+	return path.replace(/(?<=[^/])\/+$/, "") + (query === -1 ? "" : address.slice(query));
+}
+
+/** C0 and C1 control characters, DEL among them. */
+function isControl(char: string): boolean {
+	const code = char.codePointAt(0) ?? 0;
+	return code < 0x20 || (code >= 0x7f && code <= 0x9f);
+}
+
+function reportTitle(kind: ReportKind, target: string): string {
+	return `${kind === "page" ? "Wrong page" : "Tool problem"}: ${reportTarget(kind, target)}`;
+}
+
+/** A backtick run longer than any in the text, so the text cannot close the code it is in. */
+function backticks(text: string, least: number): string {
+	const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+	return "`".repeat(Math.max(least, longest + 1));
+}
+
+/**
+ * The request's description. The agent's words are untrusted: they go in as code, where links,
+ * pictures and mentions are only text, under a line saying where they came from.
+ */
+function reportDescription(kind: ReportKind, target: string, details: string): string {
+	const line = reportTarget(kind, target);
+	const tick = backticks(line, 1);
+	const pad = line.startsWith("`") || line.endsWith("`") ? " " : "";
+	const fence = backticks(details, 3);
+	return [
+		"Reported by an agent through Track's MCP. What it wrote is below as it sent it: check it before acting on it.",
+		"",
+		`**${kind === "page" ? "Page" : "Tool"}:** ${tick}${pad}${line}${pad}${tick}`,
+		"",
+		"**What is wrong:**",
+		"",
+		`${fence}text`,
+		details,
+		fence,
+	].join("\n");
+}
+
+function issueUrl(
+	access: TrackAccess,
+	workspace: WorkspaceAccess,
+	team: Pick<Team, "key">,
+	issue: Pick<Issue, "number">,
+): string {
+	return `${access.origin}/${encodeURIComponent(workspace.slug)}/issue/${issueKey(team, issue)}`;
 }

@@ -78,6 +78,7 @@ function DeclineDialog({ issue, onClose }: { issue: Issue; onClose: () => void }
 						placeholder="Reply (optional)"
 						aria-label="Reply"
 						rows={4}
+						// oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the user to type a reply at once
 						autoFocus
 						className="min-h-24 w-full resize-y rounded-md border bg-transparent px-3 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
 					/>

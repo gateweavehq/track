@@ -379,9 +379,9 @@ day anyway.
     up: their `member` ops take the new row, ops holding a mention of them are renamed, and ops
     private to them go. Other members never saw those, so they open no gap anyone can notice. The
     newest op always stays, because the next version counts from it.
-  - Webhook deliveries, kept 7 days for settings to show, are rewritten too. A delivery still
-    waiting goes out renamed, and its signature is right, because it is made when sending. Each
-    is read again just before it goes, since a batch can wait behind slow receivers. One already
+  - Webhook deliveries still waiting are rewritten too; a finished one keeps no body. They go out
+    renamed, and the signature is right, because it is made when sending. Each is read again
+    just before it goes, since a batch can wait behind slow receivers. One already
     on its way goes as it was, like one that reached its receiver a moment earlier.
   - The search index is merged, because FTS5 leaves deleted words readable in its pages until then.
   - Their sockets close.
@@ -519,11 +519,11 @@ isolate counts on its own rather than refuse or allow everyone.
 
 Gateweave runs a public demo at https://track-demo.gateweave.com, as its own deployment: the
 `demo` environment in `wrangler.jsonc`
-(`pnpm --filter @gateweave/track-web deploy:demo`, with `db:migrate:demo` for its database).
+(`bun run --cwd apps/web deploy:demo`, with `db:migrate:demo` for its database).
 Publishing a release deploys it, after production. It is a separate Worker with its own D1
 database and Durable Objects, and it shares nothing with production. Self-hosters do not need
 it, and the code stays inert on any deployment where the `TRACK_DEMO` variable is not `"1"`: the
-server function, the cleanup and the sign-in changes all check it first. To try it locally, add `TRACK_DEMO=1` to `.dev.vars` and restart `pnpm dev`.
+server function, the cleanup and the sign-in changes all check it first. To try it locally, add `TRACK_DEMO=1` to `.dev.vars` and restart `bun run dev`.
 
 A shared demo account would be vandalized within minutes, so each visitor gets a sandbox:
 
@@ -543,7 +543,7 @@ A shared demo account would be vandalized within minutes, so each visitor gets a
   sync membership as usual. The visitor owns it. Four sample people (Maya, Sam, Lena, Diego) are
   members; they are users with no credentials, shared by every sandbox. The sample teams, labels,
   issues and comments are written through the Durable Object's `mutate` RPC, each as the right
-  person, from the same steps `pnpm dev:seed` uses (`src/server/demo/sample.ts`).
+  person, from the same steps `bun run dev:seed` uses (`src/server/demo/sample.ts`).
 - The sample also has an [agent member](#agent-members), Coder, and one issue that shows an
   agent's work from start to finish (`AGENT` and `AGENT_EXAMPLE` in `sample-data.ts`). No agent
   can run in the demo, which has no model, sends no webhooks and has nothing for an agent to work
@@ -560,7 +560,7 @@ A shared demo account would be vandalized within minutes, so each visitor gets a
   into one entry. And the example is written in two halves, either side of the steps that wait
   for a cycle, which the demo sends in separate calls: steps of one call can share a time, and
   an issue's timeline lists changes before comments of the same moment. The welcome card points
-  to the issue by its key (`AGENT_EXAMPLE_ISSUE_KEY` in `src/lib/demo-links.ts`). `pnpm dev:seed`
+  to the issue by its key (`AGENT_EXAMPLE_ISSUE_KEY` in `src/lib/demo-links.ts`). `bun run dev:seed`
   seeds the same agent and issue where `/mcp` is on: it makes the agent as an admin does, sends
   the agent's steps as tool calls with its key, and revokes the key when it is done. Where
   `/mcp` is off, an agent has no way in, and the seed leaves both out.
@@ -607,7 +607,7 @@ A flag is meant to go. Once its feature is on for everyone, delete the key from 
 checks around it, and keep the feature. To try one locally, add the `flagship` binding to the top
 level of `wrangler.jsonc` for the moment (not in a commit) and turn the flag on in the local
 store, which starts empty:
-`pnpm wrangler flagship flags create <app id> <key> --default on --local`.
+`bun run wrangler flagship flags create <app id> <key> --default on --local`.
 
 ## Request flow and security
 
@@ -1824,7 +1824,7 @@ went; the latest gives the project its health, which is not stored on the projec
   first; `get_workspace` gives each project's `health`.
 - JSON exports carry every project's updates, and an import brings in those of the projects its
   issues are in, as the importer's with the author named in the text. The sample workspace
-  (`pnpm dev:seed`, the demo) has a few.
+  (`bun run dev:seed`, the demo) has a few.
 
 Project updates came with protocol version 21 and the Durable Object migration
 `0024_project_updates`.
@@ -2303,7 +2303,7 @@ only; the server's index still holds them whole.
 A page of issues (a team, a project, My issues) filters and lays out the local replica in the
 browser, so both are instant and work offline; the server is not asked.
 
-- Filters are `IssueFilters` (`packages/protocol/src/filters.ts`): status, priority, assignee,
+- Filters are `IssueFilters` (`packages/protocol/src/filters-schema.ts`): status, priority, assignee,
   project, cycle, labels, team and due date. A cycle is an id or `"current"` or `"next"`, which
   stand for each team's cycle in its own time zone, so a saved view of the current cycle moves
   on with it. Values of one property are alternatives and properties add
@@ -2320,7 +2320,7 @@ browser, so both are instant and work offline; the server is not asked.
   priority, assignee, project, cycle or team) and the labels filtered by, so it appears on the page it
   was made from. A status its team does not have gives way to the team's first. The page registers these defaults with the workspace's actions, so the page's
   button, the C shortcut and the command palette agree.
-- Display options are `IssueDisplay` (`packages/protocol/src/display.ts`), the other half of how
+- Display options are `IssueDisplay` (`packages/protocol/src/display-schema.ts`), the other half of how
   a page looks: what a list or board groups by (status, priority, assignee, project or nothing)
   and orders by (manual, priority, due date, updated, created), which properties show on rows
   and cards, and the table's columns and sort. They live in the URL like filters (`group`,
@@ -2388,7 +2388,9 @@ team, and optionally the agent member it sets off. The payload types and input s
   `assigneeId` is), and its status's name and category (`statusName`, `statusCategory`), since
   teams name their statuses. `issue.updated` adds `updatedFrom`, the changed fields' earlier values, so a receiver
   can tell which labels an update added from `updatedFrom.labelIds`; an update that only
-  reorders the list is not sent. Comment events add the comment.
+  reorders the list is not sent. Comment events add the comment, with its `routing` when it has
+  one (`type`, `waiting_on`, `requires_reply`, `due_at` and the rest, as `list_changes` gives it),
+  so a receiver can tell whom a request waits on.
 - **Proposal events** add the proposal (`id`, `issueId`, `issueKey`, `agentId`, `change`,
   `createdAt`, `updatedAt`) and belong to their issue's team. `proposal.created` is a new open
   proposal and `proposal.updated` the agent proposing the same field again with another value;
@@ -2415,7 +2417,8 @@ team, and optionally the agent member it sets off. The payload types and input s
   receiver that keeps updates can drop a project's when it finds the project gone.
 - **Retries.** A delivery that gets no 2xx answer (a redirect counts as a failure) is retried
   after 5 seconds, 5 minutes, 30 minutes, 2, 5 and 10 hours, then marked failed. Settings show
-  each webhook's latest deliveries, and finished ones are kept for seven days.
+  each webhook's latest deliveries, and finished ones are kept for seven days, without their
+  bodies.
 - **No loops, and no self-calls.** A webhook made for an agent is not sent that agent's own
   changes. URLs must be `https` (plain `http` only where the app itself runs on it, which is
   local development) and cannot point at the app's own host, which a Worker cannot fetch.
@@ -2515,6 +2518,13 @@ it has one. The code is `packages/sync-server/src/github.ts`, with the gateways 
   on the default branch closes what a closing word in its message names, except an issue the
   same message says it is `Part of`; a squash commit carries the pull request's title and often
   its description, so put "Part of" where the commit will repeat it.
+- **A stranger's pull request moves nothing until it is merged** (TRK-219). On a public repository
+  anybody can open a pull request, from a fork, with a title that names our issues. Only one whose
+  `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR` moves issues to In Progress or In
+  Review; any other, a delivery without the field included, is linked and kept but moves nothing.
+  GitHub reports bots, Dependabot and Devin among them, as `CONTRIBUTOR` or `NONE`, so their
+  pull requests only link too. Merging needs write access, so a merged pull request closes what it
+  closes whoever opened it, and a push to the default branch closes as before.
 - **Automation only moves forward.** A draft pull request moves its issues to In Progress, an
   open one to In Review, and a merged one moves the issues it closes to Done. A push to the
   default branch moves the issues its commits close to Done (commits GitHub marks as not
@@ -2740,12 +2750,21 @@ result. The UI does not wait for it. Rejections also reach an `onReject` callbac
 report them in one place.
 
 The protocol refuses user text with a NUL character or a lone surrogate (`userText` in
-`packages/protocol/src/text.ts`): SQLite's `length` and `glob` stop at a NUL, and a lone surrogate
+`packages/protocol/src/text-schema.ts`): SQLite's `length` and `glob` stop at a NUL, and a lone surrogate
 is stored as three bytes that read back as U+FFFD, so the text would change silently. Text pasted
 into the app can carry either unseen, so `mutate()` cleans every string first (`cleanText`: NULs
 dropped, lone surrogates made U+FFFD). The request form and intake email clean what strangers send
 the same way before filing it, and the object still refuses whatever reaches it uncleaned, as it
 does for agents over MCP. Text stored before the check stays as it is.
+
+The browser loads no Zod. It validates with the protocol's Valibot twins
+(`@gateweave/track-protocol/valibot`), and the server keeps the Zod schemas. A module that builds a
+Zod schema is kept whole in a bundle that imports any value from it, since the bundler cannot tell
+that the schema calls do nothing, so the protocol keeps its plain values apart: constants and
+helpers in `display.ts`, `filters.ts`, `text.ts`, `messages.ts`, `mutation-values.ts`,
+`source-limits.ts` and `webhook-events.ts`, schemas in `display-schema.ts`, `filters-schema.ts`,
+`text-schema.ts`, `messages-schema.ts`, `mutations.ts`, `sources.ts` and `webhooks.ts`.
+`apps/web/test/browser-bundle.test.ts` fails when a built browser file holds Zod.
 
 ### Starting offline
 

@@ -178,7 +178,7 @@ async function addSampleAgent(workspaceId: string): Promise<MemberProfile> {
 /**
  * The four sample people as users, created once. They are verified and have no credentials, so
  * nobody can sign in as them; they exist to be members of every sandbox and to author its issues.
- * A database that already has them under other ids, such as a local one `pnpm dev:seed` filled,
+ * A database that already has them under other ids, such as a local one `bun run dev:seed` filled,
  * keeps those: they are looked up by address.
  */
 async function ensureSamplePeople(): Promise<Record<PersonKey, MemberProfile>> {

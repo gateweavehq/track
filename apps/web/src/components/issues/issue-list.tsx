@@ -272,7 +272,7 @@ export function IssueList({
 			// `contents`, so the header sticks within the list rather than within this item.
 			<li
 				key={`group-${entry.group.key}`}
-				// biome-ignore lint/a11y/noRedundantRoles: explicit, as Safari drops list semantics under list-style: none and display: contents
+				// oxlint-disable-next-line jsx-a11y/no-redundant-roles -- explicit, as Safari drops list semantics under list-style: none and display: contents
 				role="listitem"
 				aria-posinset={(entryIndex.get(entry) ?? 0) + 1}
 				aria-setsize={entries.length}
@@ -326,7 +326,7 @@ export function IssueList({
 			{/* While issues are picked, room below the last row to scroll it clear of the bar. */}
 			<ul
 				ref={root}
-				// biome-ignore lint/a11y/noRedundantRoles: explicit, as Safari drops list semantics under list-style: none and display: contents
+				// oxlint-disable-next-line jsx-a11y/no-redundant-roles -- explicit, as Safari drops list semantics under list-style: none and display: contents
 				role="list"
 				aria-label="Issues"
 				className={cn(checking && "pb-20")}

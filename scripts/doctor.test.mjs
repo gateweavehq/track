@@ -17,7 +17,7 @@ function runDoctor(contents, oldPath = false) {
 		mkdirSync(join(root, "scripts"));
 		mkdirSync(join(root, "apps/web/src/lib"), { recursive: true });
 		mkdirSync(join(root, "apps/web/.wrangler/state/v3/d1"), { recursive: true });
-		mkdirSync(join(root, "node_modules/.pnpm"), { recursive: true });
+		mkdirSync(join(root, "node_modules/.bun"), { recursive: true });
 		for (const file of [
 			"scripts/doctor.mjs",
 			"apps/web/src/lib/turnstile-test-keys.json",
@@ -26,9 +26,9 @@ function runDoctor(contents, oldPath = false) {
 			copyFileSync(join(repository, file), join(root, file));
 		}
 		// The diagnostic tests do not depend on the machine's package-manager installation.
-		writeFileSync(join(root, "package.json"), JSON.stringify({ packageManager: "pnpm@0.0.0" }));
-		writeFileSync(join(bin, "pnpm"), "#!/bin/sh\necho 0.0.0\n", { mode: 0o755 });
-		writeFileSync(join(bin, "pnpm.cmd"), "@echo off\r\necho 0.0.0\r\n");
+		writeFileSync(join(root, "package.json"), JSON.stringify({ packageManager: "bun@0.0.0" }));
+		writeFileSync(join(bin, "bun"), "#!/bin/sh\necho 0.0.0\n", { mode: 0o755 });
+		writeFileSync(join(bin, "bun.cmd"), "@echo off\r\necho 0.0.0\r\n");
 		const env = { ...process.env };
 		const path = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
 		env[path] = `${bin}${delimiter}${env[path] ?? ""}`;

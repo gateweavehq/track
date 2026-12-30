@@ -1,10 +1,12 @@
 import type { IssueDisplay, IssueFilters, IssueLayout, SavedView } from "@gateweave/track-protocol";
-import { displayToStore, mutationSchema } from "@gateweave/track-protocol";
+import { displayToStore } from "@gateweave/track-protocol";
+import { mutationSchema } from "@gateweave/track-protocol/valibot";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { useNavigate } from "@tanstack/react-router";
 import { Bookmark, ChevronDown, Lock, Pencil, Share2, Trash, Undo2, Users } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import * as v from "valibot";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
 import {
@@ -82,7 +84,7 @@ function ViewNameDialog({
 
 	function submit(event: FormEvent) {
 		event.preventDefault();
-		const parsed = mutationSchema.safeParse({
+		const parsed = v.safeParse(mutationSchema, {
 			name: "view.update",
 			args: { id: "check", patch: { name } },
 		});

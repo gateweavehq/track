@@ -8,6 +8,246 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.64.0] - 2026-12-27
+
+The agents' talk on a card moves into a closed log, so that a person sees the task first. There is no
+sync protocol change, no migration, and nothing to do before you update.
+
+### Added
+
+- **An agent log on every card.** Comments by agents, and those that start with an agent's header such
+  as `[Flow → Reviewer] status`, sit in "Agent log" below the comment box. It opens with one click, or
+  by itself when a link points into it. Decisions, questions and review requests stay in sight, and
+  nothing is deleted. ([#620](https://github.com/gateweavehq/track/pull/620))
+- **Usage figures for one workspace, for who runs the server.** With three settings, Track sends the
+  name of each MCP tool called in that workspace, whether it failed and how long it took, to PostHog.
+  Never what was asked or answered, nor by whom. Without the settings nothing is sent.
+  ([#627](https://github.com/gateweavehq/track/pull/627))
+
+### Changed
+
+- **Our own inputs are checked with Valibot instead of Zod.** The same input is accepted and refused as
+  before. ([#623](https://github.com/gateweavehq/track/pull/623),
+  [#624](https://github.com/gateweavehq/track/pull/624))
+
+### Fixed
+
+- **A search with many statuses or cycles answers.** More than about 100 values together were refused,
+  also when an agent named one status several times.
+  ([#622](https://github.com/gateweavehq/track/pull/622))
+
+### If you run your own
+
+- The usage figures need `POSTHOG_MCP_PROJECT_TOKEN`, `POSTHOG_MCP_HOST` and `POSTHOG_MCP_WORKSPACE`.
+  Leave them out and nothing changes.
+- You can go back to 0.63.0 without losing anything.
+
+## [0.63.0] - 2026-12-26
+
+Every page loads less JavaScript, and Ctrl K finds names whether or not you type their accents. There
+is no sync protocol change, no migration, and nothing to do before you update.
+
+### Added
+
+- **An agent can ask somebody who has no account in the workspace.** On MCP, `add_comment` takes a
+  question or a review request with nobody in `waiting_on` if it says `requires_reply: false`. Without
+  that it is still refused, so a forgotten recipient is caught.
+  ([#615](https://github.com/gateweavehq/track/pull/615))
+
+### Changed
+
+- **Less to load.** The browser no longer gets the Zod library: the first script went from 186 to
+  163 kB compressed.
+  ([#612](https://github.com/gateweavehq/track/pull/612),
+  [#617](https://github.com/gateweavehq/track/pull/617))
+
+### Fixed
+
+- **Ctrl K gives the keyboard back.** Closed without a choice, it left the focus nowhere. It now goes
+  back to where you were. ([#618](https://github.com/gateweavehq/track/pull/618))
+- **"istanbul" finds "İstanbul"** among commands and projects and in the issue filter.
+  ([#618](https://github.com/gateweavehq/track/pull/618))
+- **On a phone, a closed menu is out of the way** of the Tab key and of screen readers.
+  ([#618](https://github.com/gateweavehq/track/pull/618))
+
+### If you run your own
+
+- You can go back to 0.62.0 without losing anything.
+
+## [0.62.0] - 2026-12-26
+
+Agents can name who should answer a comment the way the workspace shows it, instead of by id. There
+is no migration, and nothing to do before you update.
+
+### Added
+
+- **A waiting recipient can be an email or an exact name.** `add_comment` on MCP takes the member's
+  id, email or name in `waiting_on`. What is stored is always the id. An unknown name, or one that two
+  members share, is refused with the list of members. When two share a name, use the id or email.
+  ([#613](https://github.com/gateweavehq/track/pull/613))
+
+### If you run your own
+
+- You can go back to 0.61.0 without losing anything.
+
+## [0.61.0] - 2026-12-26
+
+Webhook bodies are no longer kept once a delivery is finished, and issue pages load less JavaScript.
+There is no sync protocol change (it stays at 38), no migration, and nothing to do before you update.
+
+### Changed
+
+- **A finished webhook delivery no longer keeps its body.** Settings still list each delivery and its
+  status for seven days. Its body, which can hold a comment and its whole issue, is removed when the
+  delivery is delivered, given up on or dropped. Waiting deliveries keep theirs for the retry. The
+  daily cleanup empties those that finished before the update, so a busy workspace takes less space.
+  ([#609](https://github.com/gateweavehq/track/pull/609))
+- **Issue pages load less.** The part that shows Markdown drops from 49 to 26 kB (gzip). Your texts
+  look the same. ([#605](https://github.com/gateweavehq/track/pull/605))
+- **Maintainers:** builds and tests run on Node 26, TypeScript is 7.1.2, Oxlint finds faults
+  beside Biome, and new package versions wait three days instead of fourteen; security fixes do not
+  wait. ([#601](https://github.com/gateweavehq/track/pull/601),
+  [#603](https://github.com/gateweavehq/track/pull/603),
+  [#604](https://github.com/gateweavehq/track/pull/604),
+  [#609](https://github.com/gateweavehq/track/pull/609))
+
+### If you run your own
+
+- The bodies of finished deliveries are gone for good after the update. You can go back to 0.60.0
+  without losing anything else.
+
+## [0.60.0] - 2026-12-26
+
+Webhooks now say whom a comment waits for, and only the repository's own people move issues with an
+open pull request. There is no sync protocol change (it stays at 38), no migration, and nothing to do
+before you update.
+
+### Added
+
+- **Comment webhooks carry the comment's routing.** `comment.created`, `comment.updated` and
+  `comment.deleted` now send `data.comment.routing` when the comment has one, with the same fields
+  `list_changes` returns. A receiver can see whom a request waits for without reading the change feed.
+  An ordinary comment has no such key.
+  ([#599](https://github.com/gateweavehq/track/pull/599))
+
+### Fixed
+
+- **A stranger's pull request no longer moves an issue.** On a public repository anybody can open a
+  pull request whose title names an issue. It is still linked, but only one by an owner, member or
+  collaborator changes the issue's status. Merging still closes what it closes.
+  ([#598](https://github.com/gateweavehq/track/pull/598))
+- **Text with characters that cannot be stored is refused or cleaned openly.** A panel position with
+  one used to be changed without a word; it is now refused with a clear code. A file name with one
+  stopped the upload; it now gets a safe character, and its cleaned name no longer changes when it is
+  cleaned again. ([#599](https://github.com/gateweavehq/track/pull/599))
+
+### Changed
+
+- **The quickstart says how to turn on the MCP endpoint** of a self-hosted copy.
+  ([#597](https://github.com/gateweavehq/track/pull/597))
+
+## [0.59.1] - 2026-12-25
+
+A browser tab no longer keeps the name of a page you have left. There is no sync protocol change (it
+stays at 38), no migration, and nothing to do before you update.
+
+### Fixed
+
+- **The tab shows the product's name again after a titled page.** Leaving an issue, a project or
+  another page that names the tab kept its name there, so the tab named a page that was no longer
+  open. A page without its own title now gives the tab "Gateweave Track" back.
+  ([#595](https://github.com/gateweavehq/track/pull/595))
+- **The lockfile repair script says what to do when main lost a file.** When main no longer has a
+  `package.json` that a Dependabot pull request changes, the script now says to let Dependabot rebase
+  it. A second error used to hide that. It is a maintainer's tool and does not reach the app.
+  ([#592](https://github.com/gateweavehq/track/pull/592))
+
+### Changed
+
+- **Dependencies:** Playwright 1.66.0, which runs the browser tests only.
+  ([#593](https://github.com/gateweavehq/track/pull/593))
+- **docs/bun.md** says why Wrangler stays on Node: under Bun's runtime, `wrangler dev` can't pass
+  requests on to the Worker, so no script runs with `--bun`.
+  ([#594](https://github.com/gateweavehq/track/pull/594))
+
+## [0.59.0] - 2026-12-24
+
+**Before you update a copy that Workers Builds deploys:** this release builds with Bun. If the build
+command under the Worker's Settings › Build starts with `pnpm`, change it to `npm run build` and the
+deploy command to `npm run deploy` first. Both also work with the release you run now. Otherwise the
+build stops and your copy keeps its old version. See
+[docs/self-hosting.md](https://github.com/gateweavehq/track/blob/main/docs/self-hosting.md).
+
+Track is now installed and run with Bun 1.5 instead of pnpm. The receipt of an answered request no
+longer calls an imported comment edited. There is no sync protocol change (it stays at 38). One
+workspace migration, `0057_pull_request_revision`, runs on its own.
+
+### Changed
+
+- **Built with Bun.** `bun install` and `bun run deploy` take the place of `pnpm install` and
+  `pnpm run deploy`, and `bun run wrangler` that of `pnpm wrangler`. Node.js stays: Wrangler, the
+  build and the tests run on it. A new version of a package still has to be 14 days old before an
+  install takes it. ([#584](https://github.com/gateweavehq/track/pull/584))
+- **Track remembers which commit a pull request is at.** GitHub's deliveries name the newest commit,
+  and Track now stores it with the pull request and updates it on every push. No page shows it yet.
+  ([#582](https://github.com/gateweavehq/track/pull/582))
+- **Dependencies:** Better Auth and its plugins 1.7.30, the MCP SDK 2.5.0, TanStack Router 1.171.0,
+  jose 6.3.1, radix-ui 1.8.4, Vite 8.4.2, Wrangler 4.173.1 and Miniflare 5.20261208.1.
+  ([#588](https://github.com/gateweavehq/track/pull/588))
+
+### Fixed
+
+- **A receipt no longer calls an imported comment edited.** The receipt that `get_issue` gives for a
+  decided request says whether either text changed after the answer. It took a comment imported with
+  its original date, and an answer that was deleted, for edited. It now reads the issue's edit
+  history. ([#585](https://github.com/gateweavehq/track/pull/585))
+
+### If you run your own
+
+- Install [Bun](https://bun.com/docs/installation) 1.5 if you deploy from the command line, then run
+  `bun install` and `bun run deploy`. The first `bun install` replaces what pnpm put in
+  `node_modules`.
+- **One workspace migration** runs on its own when each workspace wakes:
+  `0057_pull_request_revision`, an empty `revision` column on pull requests.
+- There is no D1 migration, and no new variable, secret or binding.
+
+## [0.58.0] - 2026-12-24
+
+An answer to a request can now say how it was decided, and an agent reading the issue gets a receipt
+for it. There is no sync protocol change (it stays at 38), and there are no migrations.
+
+### Added
+
+- **Approved, declined or blocked.** A recipient who answers a question, decision or review request
+  with `add_comment` can add `outcome` beside `ack_of`. `get_issue` gives each request a `state`
+  (`asked`, `answered`, `superseded`, or the outcome), and a decided request a `receipt`: both
+  comments with a SHA-256 of their text, the member account that answered and when, and whether
+  either text changed after the answer. An outcome from someone the request was not addressed to
+  decides nothing, and an outcome on a status note is refused. The receipt names an account, not a
+  person: an agent writing under someone's account answers as them.
+  ([#581](https://github.com/gateweavehq/track/pull/581))
+
+### Changed
+
+- **A slow open says which part was slow.** The app now marks when a workspace page's server checks
+  finish and when the device's copy is loaded, and the performance job reports each open as server
+  checks, loading and drawing next to its total. How a workspace opens is unchanged.
+  ([#557](https://github.com/gateweavehq/track/pull/557))
+
+## [0.57.1] - 2026-12-24
+
+A security fix: password reset links are stored so that someone who can read the database, a backup
+or an export can no longer use one. There is no sync protocol change (it stays at 38). One migration,
+`0022_expire-plain-reset-links`, ends the reset links that are open when you upgrade, so the person
+asks for a new one.
+
+### Fixed
+
+- **A stored reset link can't be used.** The database kept a reset link's token as it was sent. It
+  now keeps only a hash of it. This holds for emailed links and for the link whoever runs a server
+  without email makes by hand: the statement for it in the self-hosting guide now writes the hash,
+  so use that one rather than a copy you kept. ([#577](https://github.com/gateweavehq/track/pull/577))
+
 ## [0.57.0] - 2026-12-24
 
 The Overview now also shows what agents are waiting on from each other, and a waiting question

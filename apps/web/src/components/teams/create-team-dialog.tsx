@@ -1,8 +1,10 @@
-import { mutationSchema } from "@gateweave/track-protocol";
+import {} from "@gateweave/track-protocol";
+import { mutationSchema } from "@gateweave/track-protocol/valibot";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
+import * as v from "valibot";
 import { Button } from "#/components/ui/button";
 import {
 	Dialog,
@@ -33,9 +35,9 @@ export function CreateTeamForm({ onCreated }: { onCreated?: () => void }) {
 			name: "team.create" as const,
 			args: { id: uuidv7(), key: effectiveKey, name },
 		};
-		const parsed = mutationSchema.safeParse(mutation);
+		const parsed = v.safeParse(mutationSchema, mutation);
 		if (!parsed.success) {
-			setError(parsed.error.issues[0]?.message ?? "Check the name and key");
+			setError(parsed.issues[0]?.message ?? "Check the name and key");
 			return;
 		}
 		if (teams.some((team) => team.key === effectiveKey)) {

@@ -1,19 +1,18 @@
 import { sourceAction, sourceRestoreSchema } from "@gateweave/track-protocol";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest, setResponseHeader, setResponseStatus } from "@tanstack/react-start/server";
-import { z } from "zod";
-
-const workspace = z.string().min(1);
+import * as v from "valibot";
+import { slug, valibot } from "#/lib/validate";
 
 export const getSourceSettings = createServerFn({ method: "GET" })
-	.validator(workspace)
+	.validator(valibot(slug))
 	.handler(async ({ data }) => {
 		const { readSources } = await import("#/server/sources");
 		return readSources(data, getRequest());
 	});
 
 export const changeSource = createServerFn({ method: "POST" })
-	.validator(z.object({ workspace, action: sourceAction }))
+	.validator(valibot(v.object({ workspace: slug, action: sourceAction })))
 	.handler(async ({ data }) => {
 		const { editSource } = await import("#/server/sources");
 		setResponseHeader("Cache-Control", "no-store");
@@ -26,7 +25,7 @@ export const changeSource = createServerFn({ method: "POST" })
 	});
 
 export const restoreSource = createServerFn({ method: "POST" })
-	.validator(z.object({ workspace, input: sourceRestoreSchema }))
+	.validator(valibot(v.object({ workspace: slug, input: sourceRestoreSchema })))
 	.handler(async ({ data }) => {
 		const { restoreImportedSource } = await import("#/server/sources");
 		return restoreImportedSource(data.workspace, getRequest(), data.input);

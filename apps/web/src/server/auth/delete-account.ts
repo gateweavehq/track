@@ -2,7 +2,8 @@ import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthEndpoint, freshSessionMiddleware } from "better-auth/api";
 import { deleteSessionCookie } from "better-auth/cookies";
 import { eq, sql } from "drizzle-orm";
-import { z } from "zod";
+import * as v from "valibot";
+import { rejectArrays, serverInput } from "../../lib/server-input";
 import type { Database } from "../db";
 import { schema } from "../db";
 import type { Mailer } from "../email/mailer";
@@ -62,7 +63,11 @@ export function deleteAccount({ db, mailer, onAccountDeleted }: DeleteAccountCon
 				{
 					method: "POST",
 					use: [freshSessionMiddleware],
-					body: z.strictObject({ password: z.string().max(1024).optional() }),
+					body: serverInput(
+						rejectArrays(
+							v.strictObject({ password: v.optional(v.pipe(v.string(), v.maxCodePoints(1024))) }),
+						),
+					),
 				},
 				async (ctx) => {
 					const { session, internalAdapter, password } = ctx.context;

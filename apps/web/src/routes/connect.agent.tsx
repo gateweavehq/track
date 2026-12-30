@@ -1,6 +1,5 @@
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
-import { z } from "zod";
 import { LegalLinks } from "#/components/legal-links";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
@@ -12,15 +11,12 @@ import {
 	rawConnectQuery,
 } from "#/lib/connect";
 import { approvalFailureMessage } from "#/lib/connect-request";
+import { connectAgentSearch } from "#/lib/route-search";
 import { getLegalLinks, getSession } from "#/lib/session";
 import { useDocumentTitle } from "#/lib/title";
 
-// The page another server sends an admin to, to add an agent member and its webhook in one step
-// ("Connecting an agent in one step" in docs/architecture.md). Its query is read raw, by the server:
-// the router would turn a value that looks like a number into one, and `state` must come back as
-// it was sent.
 export const Route = createFileRoute("/connect/agent")({
-	validateSearch: z.looseObject({}),
+	validateSearch: connectAgentSearch,
 	beforeLoad: async ({ location }) => {
 		if (!(await getSession()))
 			throw redirect({ to: "/login", search: { redirect: location.pathname + rawConnectQuery() } });

@@ -18,6 +18,8 @@ export interface BrowserSyncClientOptions {
 	onDeleted?: () => void;
 	/** Origin of the app. Defaults to the current page's origin. */
 	baseUrl?: string;
+	/** See `SyncClientOptions.onStoredLoaded`. */
+	onStoredLoaded?: () => void;
 }
 
 /**
@@ -26,11 +28,12 @@ export interface BrowserSyncClientOptions {
  * an in-memory replica per tab where IndexedDB or the Web Locks API is unavailable.
  */
 export function createBrowserSyncClient(options: BrowserSyncClientOptions): SyncClient {
-	const { workspace, storageKey, userId, onReject, onDeleted, baseUrl } = options;
+	const { workspace, storageKey, userId, onReject, onDeleted, baseUrl, onStoredLoaded } = options;
 	const shared = supportsBrowserTabs();
 	return new SyncClient({
 		userId,
 		onReject,
+		onStoredLoaded,
 		transport: httpTransport({ workspace, baseUrl }),
 		persistence: shared
 			? openIdbPersistence(storageKey, { onDeleted }).catch((error: unknown) => {

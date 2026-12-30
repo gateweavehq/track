@@ -193,6 +193,13 @@ describe("matchesQuery", () => {
 		expect(matchesQuery("LOGIN", "ENG-4", "Fix login redirect")).toBe(true);
 	});
 
+	it("finds a name typed without its marks, and with them", () => {
+		expect(matchesQuery("istanbul", "İstanbul turu")).toBe(true);
+		expect(matchesQuery("cicek", "Çiçek")).toBe(true);
+		expect(matchesQuery("çiçek", "Çiçek")).toBe(true);
+		expect(matchesQuery("ışık", "IŞIK")).toBe(true);
+	});
+
 	it("requires all terms", () => {
 		expect(matchesQuery("login signup", "ENG-4", "Fix login redirect")).toBe(false);
 	});

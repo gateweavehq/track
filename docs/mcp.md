@@ -58,10 +58,14 @@ Leave `headers` out to sign in with OAuth instead. For LangChain's Python MCP su
 
 ## Requests waiting for a reply
 
-Use member IDs from `get_workspace`. To ask for a decision, call `add_comment` with
+Name recipients by member ID, email or exact name as `get_workspace` shows them, case aside;
+what is stored is always the id. An unknown or ambiguous name is refused with the names that
+work. To ask for a decision, call `add_comment` with
 `{"workspace":"acme","key":"ENG-1","body":"Can we ship?","type":"question","waiting_on":["member-id"]}`.
 The optional `type` is one of `question`, `decision`, `ack`, `status` (default), `design` or
-`review-request`. Questions and review requests require recipients. A nonempty `waiting_on`
+`review-request`. Questions and review requests require recipients, unless they set
+`requires_reply` to false: one for someone outside the workspace, such as an agent without a
+member, names nobody, and so no member can answer it with an outcome. A nonempty `waiting_on`
 defaults `requires_reply` to true. Use `due_at` with an ISO timestamp and timezone.
 A past date returns a warning. Omitting all routing fields preserves ordinary comments.
 
@@ -82,6 +86,20 @@ A non-recipient's comment carries `rejected_ack_of` instead of `ack_of`, leaving
 The original author can replace an open request with `supersedes`. Give the new request
 its own recipients. Editing text keeps the original routing. Removing an answer or
 replacement leaves the previous request closed. Removing a request takes it out of the list.
+
+To decide rather than only answer, add `outcome`: `approved`, `declined` or `blocked`, beside
+`ack_of`. It answers only a `question`, `decision` or `review-request`; on a `status` or other
+request it is refused. An outcome from a non-recipient decides nothing, as its `ack_of` does not.
+
+`get_issue` gives each request that asks for a reply a `state`: `asked` while open, `answered`
+for a plain answer, `superseded`, or the outcome of the answer that closed it. A decided request
+also carries a `receipt`: both comment IDs with the SHA-256 of their text as it is now, the
+member account that answered and when, `request_edited_after` when the request's text changed
+after the answer (or in its millisecond: writes are stamped by the clock, so the flag may warn
+without need but never misses an edit), and `answer_edited_after` when the answer's text changed
+since it was written. An edited answer keeps its outcome. Both read the issue's edit history, so a
+comment imported with its original date, or an answer that was deleted, is not taken for edited. The receipt names an account, not a person: an agent that writes under
+someone's account answers as them.
 
 Routed comments expose `body_hash` (SHA-256 of stored UTF-8 text). The change feed carries
 the same digest as `bodyHash`, plus `routing` and `headerConflict` for routed comments.
@@ -153,6 +171,29 @@ missing workspace or issue context. It carries no workspace data, so a read-only
 and read it. A read-only triage client can prepare recommendations. Applying decisions requires a
 connection with write access and explicit confirmation.
 
+## Reporting a wrong page or tool
+
+`report_problem` lets an agent report a documentation page that is wrong or out of date, or a
+Track tool that misbehaves, where a person will see it: as a request in the intake of the team the
+workspace chose for agents' reports. It is not offered yet. It stays out of `tools/list` until a
+workspace can choose that team, and a workspace that has chosen none refuses the call.
+
+- **Inputs:** `workspace`; `kind`, `"page"` or `"tool"`; `target`, the page's URL or the tool's
+  name (at most 300 characters); `details`, what was expected and what came instead (at most 2,000
+  characters). A target that is empty once its `#fragment` and control characters are dropped is
+  refused.
+- **One request per page or tool:** Track looks for a request about the same page or tool still
+  waiting in the team's intake, ignoring case, a `#fragment` and a trailing slash on the path (a
+  query keeps its own), however many requests wait there. If there is one, nothing is written and
+  that request comes back with `duplicate: true`. The look and the write are one step in the
+  workspace, so two agents reporting at the same moment file one request. Once a person accepts or declines it, the next
+  report files a new one.
+- **Untrusted text:** the agent's words go into the request as code under a line saying an agent
+  sent them, so links, pictures and mentions in them stay text and tell nobody. The title is
+  `Wrong page: <target>` or `Tool problem: <target>` on one line, without control characters.
+- **Who may call it:** it is a write tool, so a read-only key never sees it. The request is filed
+  as the caller, through the same checks and write limits as `create_issue`.
+
 ## External AI clients (staging only)
 
 `/mcp` is Track's operator surface: with the `track` scope it can read and change what the approved
@@ -212,14 +253,14 @@ it comes back under `proposed`, for a person to accept or dismiss. Track decides
 its own, so the other fields of the same call can still be applied.
 
 The table is generated from the server's own `tools/list`, not typed by hand. After changing a
-tool, rewrite it with `pnpm docs:mcp`; a test fails while it is out of date. What each tool needs
+tool, rewrite it with `bun run docs:mcp`; a test fails while it is out of date. What each tool needs
 comes from `TOOL_NEEDS` in `apps/web/src/server/mcp/reference.ts`.
 
 <!-- mcp-tools:start -->
 
 | Tool                   | What it does                                                                                                                                                                                                                                                | Input                                                                                                                                                                                                                 | Output                                                                                                                                                                                                                                                                                         | Needs                                                                                                         |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `add_comment`          | Comments on an issue as you.                                                                                                                                                                                                                                | `type`?, `waiting_on`?, `requires_reply`?, `due_at`?, `supersedes`?, `ack_of`?, `workspace`, `key`, `body`, `idempotencyKey`?                                                                                         | `type`, `waiting_on`, `requires_reply`, `due_at`, `supersedes`, `ack_of`, `rejected_ack_of`, `body_hash`, `warning`, `id`, `author`, `body`, `createdAt`, `edited`                                                                                                                             | `track`; member                                                                                               |
+| `add_comment`          | Comments on an issue as you.                                                                                                                                                                                                                                | `type`?, `waiting_on`?, `requires_reply`?, `due_at`?, `supersedes`?, `ack_of`?, `outcome`?, `workspace`, `key`, `body`, `idempotencyKey`?                                                                             | `type`, `waiting_on`, `requires_reply`, `due_at`, `supersedes`, `ack_of`, `outcome`, `rejected_ack_of`, `state`, `receipt`, `body_hash`, `warning`, `id`, `author`, `body`, `createdAt`, `edited`                                                                                              | `track`; member                                                                                               |
 | `attach_file`          | Gets an address to upload a file to, such as a screenshot or a video you made, so it shows in an issue.                                                                                                                                                     | `workspace`, `name`, `type`, `size`                                                                                                                                                                                   | `name`, `type`, `size`, `uploadUrl`, `uploadHeaders`, `method`, `expiresAt`, `attachmentMarkdown`                                                                                                                                                                                              | `track`; member                                                                                               |
 | `create_issue`         | Creates an issue in a team, and in a project, a cycle or under a parent issue if you name one.                                                                                                                                                              | `workspace`, `team`, `template`?, `title`, `description`?, `include`?, `status`?, `priority`?, `assignee`?, `project`?, `cycle`?, `labels`?, `parent`?, `start_date`?, `due_date`?, `estimate`?, `intake`?            | `key`, `title`, `status`, `statusName`, `priority`, `assignee`, `labels`, `project`, `url`, `updatedAt`, `creator`, `description`, `proposed`                                                                                                                                                  | `track`; member                                                                                               |
 | `create_label`         | Creates a label that any issue in the workspace can have.                                                                                                                                                                                                   | `workspace`, `name`, `color`?                                                                                                                                                                                         | `name`, `color`                                                                                                                                                                                                                                                                                | `track`; member                                                                                               |
@@ -240,7 +281,7 @@ comes from `TOOL_NEEDS` in `apps/web/src/server/mcp/reference.ts`.
 | `submit_position`      | Submit one independent Markdown position for your seat.                                                                                                                                                                                                     | `workspace`, `panel`, `body`                                                                                                                                                                                          | `id`, `issueKey`, `state`, `round`, `openedBy`, `openedAt`, `deadline`, `revealedAt`, `revealReason`, `seats`, `own`, `positions`, `absent`                                                                                                                                                    | `track`; a seat of the panel                                                                                  |
 | `triage_request`       | Accepts a request waiting in its team's intake into the team's workflow, keeping its status or moving it to an open one, or declines it into the team's first canceled status with an optional reply as a comment.                                          | `workspace`, `key`, `decision`, `status`?, `reply`?                                                                                                                                                                   | `key`, `title`, `status`, `statusName`, `priority`, `assignee`, `labels`, `project`, `cycle`, `startDate`, `dueDate`, `estimate`, `url`, `updatedAt`, `archived`, `intake`, `description`, `parent`, `creator`, `createdAt`, `proposed`                                                        | `track`; member                                                                                               |
 | `unlink_issues`        | Removes the relation between two issues, whatever it is.                                                                                                                                                                                                    | `workspace`, `key`, `from`                                                                                                                                                                                            | `key`, `relations`                                                                                                                                                                                                                                                                             | `track`; member                                                                                               |
-| `update_comment`       | Only its author may edit a comment.                                                                                                                                                                                                                         | `workspace`, `key`, `id`, `body`                                                                                                                                                                                      | `type`, `waiting_on`, `requires_reply`, `due_at`, `supersedes`, `ack_of`, `rejected_ack_of`, `body_hash`, `warning`, `id`, `author`, `body`, `createdAt`, `edited`                                                                                                                             | `track`; member                                                                                               |
+| `update_comment`       | Only its author may edit a comment.                                                                                                                                                                                                                         | `workspace`, `key`, `id`, `body`                                                                                                                                                                                      | `type`, `waiting_on`, `requires_reply`, `due_at`, `supersedes`, `ack_of`, `outcome`, `rejected_ack_of`, `state`, `receipt`, `body_hash`, `warning`, `id`, `author`, `body`, `createdAt`, `edited`                                                                                              | `track`; member                                                                                               |
 | `update_issue`         | Changes an issue's title, description, status, priority, assignee, project, cycle, labels, parent, dates or estimate, or archives or restores it.                                                                                                           | `workspace`, `key`, `title`?, `description`?, `include`?, `status`?, `priority`?, `assignee`?, `project`?, `cycle`?, `add_labels`?, `remove_labels`?, `parent`?, `start_date`?, `due_date`?, `estimate`?, `archived`? | `key`, `title`, `status`, `statusName`, `priority`, `assignee`, `labels`, `project`, `url`, `updatedAt`, `creator`, `description`, `proposed`                                                                                                                                                  | `track`; member                                                                                               |
 | `update_project`       | Changes a project's name, description, status, lead or target date.                                                                                                                                                                                         | `workspace`, `project`, `name`?, `description`?, `status`?, `lead`?, `target_date`?                                                                                                                                   | `id`, `name`, `description`, `status`, `lead`, `targetDate`                                                                                                                                                                                                                                    | `track`; human workspace member (not an agent)                                                                |
 

@@ -93,7 +93,7 @@ function useWaiting<Answer extends { more: boolean }>(
 	}, [askAgain]);
 
 	const asked = last?.workspace === workspace;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: asked again whenever comments change or a retry is due.
+	// oxlint-disable react-hooks/exhaustive-deps -- asked again whenever comments change or a retry is due.
 	useEffect(() => {
 		let current = true;
 		changedAt.current ??= Date.now();
@@ -117,6 +117,7 @@ function useWaiting<Answer extends { more: boolean }>(
 			clearTimeout(timer);
 		};
 	}, [workspace, comments, tries, ask]);
+	// oxlint-enable react-hooks/exhaustive-deps
 
 	const state = useMemo<WaitingState<Answer>>(() => {
 		if (!last || last.workspace !== workspace) return { status: "loading" };
@@ -134,7 +135,7 @@ function useMinuteClock(changed: unknown): number {
 		const timer = setInterval(() => setTick((n) => n + 1), 60_000);
 		return () => clearInterval(timer);
 	}, []);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the clock is read again when the data changes or a minute has passed.
+	// oxlint-disable-next-line react-hooks/exhaustive-deps -- the clock is read again when the data changes or a minute has passed.
 	return useMemo(() => Date.now(), [changed, tick]);
 }
 
@@ -167,6 +168,7 @@ export function OverviewPage() {
 	const askAgainBoth = useCallback(() => {
 		askAgain();
 		between.askAgain();
+		// oxlint-disable-next-line react-hooks/exhaustive-deps -- `between` is a new object each render; its askAgain is stable.
 	}, [askAgain, between.askAgain]);
 	const client = useSyncClient();
 	// The reference to the question is what takes it off the list, here and for agents.

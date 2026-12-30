@@ -1,4 +1,4 @@
-// Turns the sample data into the mutations that fill a workspace. `pnpm dev:seed` sends them
+// Turns the sample data into the mutations that fill a workspace. `bun run dev:seed` sends them
 // through the sync gateway, and the agent's as tool calls over MCP; the demo sends them to the
 // Durable Object directly. Pure: no Node or Worker APIs, so both can use it.
 import { type Cycle, cycleState, type MutationInput, type Team } from "@gateweave/track-protocol";

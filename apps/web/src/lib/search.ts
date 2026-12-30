@@ -5,6 +5,7 @@ import {
 	type Team,
 } from "@gateweave/track-protocol";
 import { lastTouched } from "./issues";
+import { normalize } from "./normalize";
 
 /*
  * Full-text search over the browser's replica. The Durable Object indexes the same text for the
@@ -29,11 +30,6 @@ export interface SearchTables {
 	/** Archived issues are found by key and title: their description and comments stay on the server. */
 	issues: ReadonlyMap<string, SyncedIssue>;
 	comments: ReadonlyMap<string, Comment>;
-}
-
-/** Lowercase, without diacritics: "Résumé" and "İstanbul" become "resume" and "istanbul". */
-export function normalize(text: string): string {
-	return text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("ı", "i");
 }
 
 /** Maximal runs of letters and digits, after normalizing. */

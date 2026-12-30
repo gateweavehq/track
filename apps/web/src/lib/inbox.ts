@@ -1,13 +1,18 @@
 import type { InboxItem, SyncedIssue } from "@gateweave/track-protocol";
-import { z } from "zod";
+import { plain } from "@gateweave/track-protocol/valibot";
+import * as v from "valibot";
+import { lenient } from "./server-input";
 
 export const INBOX_TABS = ["inbox", "snoozed", "archived"] as const;
 export type InboxTab = (typeof INBOX_TABS)[number];
 
 /** Search params of the inbox page: which tab it shows. Malformed values are dropped. */
-export const inboxSearch = z.object({
-	tab: z.enum(["snoozed", "archived"]).optional().catch(undefined),
-});
+export const inboxSearch = plain(
+	v.object({
+		tab: lenient(v.picklist(["snoozed", "archived"])),
+	}),
+);
+export type InboxSearch = v.InferOutput<typeof inboxSearch>;
 
 export interface InboxEntry {
 	item: InboxItem;

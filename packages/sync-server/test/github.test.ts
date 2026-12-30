@@ -100,11 +100,13 @@ interface PullRequestFields {
 	draft?: boolean;
 	merged_at?: string | null;
 	branch?: string;
+	sha?: string;
 	user?: { login: string } | null;
+	author_association?: string;
 }
 
 function pullRequest(action: string, fields: PullRequestFields = {}) {
-	const { branch = "eng-1-fix-login", ...rest } = fields;
+	const { branch = "eng-1-fix-login", sha = "0".repeat(40), ...rest } = fields;
 	return {
 		action,
 		repository: { full_name: "acme/app" },
@@ -117,8 +119,9 @@ function pullRequest(action: string, fields: PullRequestFields = {}) {
 			state: "open",
 			draft: false,
 			merged_at: null,
-			head: { ref: branch },
+			head: { ref: branch, sha },
 			user: { login: "octocat" },
+			author_association: "MEMBER",
 			created_at: "2026-10-30T12:00:00Z",
 			...rest,
 		},
@@ -425,6 +428,65 @@ describe("pull requests", () => {
 	});
 
 	// TRK-79: GitHub's text is stored as typed text is, without NUL characters or lone surrogates.
+	// TRK-219: on a public repository anybody can open a pull request whose title names our issues.
+	it("from a stranger link the issues they name but move none, until one of ours merges", async () => {
+		const { workspace, deliver } = await setup();
+		const stranger = {
+			id: 9002,
+			number: 8,
+			branch: "eng-1-fix",
+			title: "ENG-2 fix",
+			author_association: "NONE",
+		};
+		await deliver("pull_request", pullRequest("opened", { ...stranger, draft: true }));
+		await deliver("pull_request", pullRequest("ready_for_review", stranger));
+		await deliver("pull_request", pullRequest("edited", { ...stranger, body: "Fixes ENG-3" }));
+		expect(await statuses(workspace)).toMatchObject({
+			"issue-1": "backlog",
+			"issue-2": "backlog",
+			"issue-3": "backlog",
+		});
+		const [linked] = await pullRequests(workspace);
+		expect(linked?.issueIds).toEqual(["issue-1", "issue-2", "issue-3"]);
+		expect(linked?.closingIssueIds).toEqual(["issue-1", "issue-3"]);
+		// A field GitHub left out counts as a stranger's, and so does a bot's or a past contributor's.
+		for (const author_association of [
+			undefined,
+			"CONTRIBUTOR",
+			"FIRST_TIME_CONTRIBUTOR",
+			"MANNEQUIN",
+		]) {
+			await deliver("pull_request", pullRequest("reopened", { ...stranger, author_association }));
+		}
+		expect((await statuses(workspace))["issue-2"]).toBe("backlog");
+		// Merging needs write access: what the pull request closes is done, the rest stays.
+		await deliver(
+			"pull_request",
+			pullRequest("closed", {
+				...stranger,
+				body: "Fixes ENG-3",
+				state: "closed",
+				merged_at: "2026-10-31T09:00:00Z",
+			}),
+		);
+		expect(await statuses(workspace)).toMatchObject({
+			"issue-1": "done",
+			"issue-2": "backlog",
+			"issue-3": "done",
+		});
+	});
+
+	it("from the repository's owner, members and collaborators move the issues they name", async () => {
+		for (const author_association of ["OWNER", "MEMBER", "COLLABORATOR"]) {
+			const { workspace, deliver } = await setup();
+			await deliver(
+				"pull_request",
+				pullRequest("opened", { branch: "login", title: "ENG-2 fix", author_association }),
+			);
+			expect((await statuses(workspace))["issue-2"], author_association).toBe("in_review");
+		}
+	});
+
 	it("are stored with their text cleaned", async () => {
 		const { workspace, deliver } = await setup();
 		await deliver(
@@ -550,6 +612,19 @@ describe("pull requests", () => {
 			"issue-3": "in_review",
 		});
 		expect((await pullRequests(workspace))[0]?.state).toBe("closed");
+	});
+
+	it("store the head revision and update it on a synchronize, without moving issues again", async () => {
+		const { workspace, as, deliver } = await setup();
+		const shaA = "a".repeat(40);
+		const shaB = "b".repeat(40);
+		await deliver("pull_request", pullRequest("opened", { sha: shaA }));
+		expect((await pullRequests(workspace))[0]?.revision).toBe(shaA);
+		// Someone moves the issue on purpose; a new commit must update the revision alone.
+		await setStatus(workspace, as, "issue-1", "in_progress");
+		await deliver("pull_request", pullRequest("synchronize", { sha: shaB }));
+		expect((await pullRequests(workspace))[0]?.revision).toBe(shaB);
+		expect((await statuses(workspace))["issue-1"]).toBe("in_progress");
 	});
 
 	it("are not kept when they mention no issue of the workspace", async () => {

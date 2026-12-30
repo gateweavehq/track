@@ -17,9 +17,10 @@ export {
 export type { RequesterNotice } from "./requesters";
 export type { SourceEventResult } from "./source-events";
 export type { MemberProfile } from "./state";
-export type { WaitingPage } from "./waiting";
+export type { RequestDecision, RequestState, WaitingPage } from "./waiting";
 export type { WebhookList, WorkspaceLink } from "./webhooks";
 export {
+	type FileOnceResult,
 	type GitHubDeliveryResult,
 	LINK_HEADER,
 	MEMBER_HEADER,

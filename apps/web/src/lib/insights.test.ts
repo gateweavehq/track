@@ -5,6 +5,7 @@ import {
 	startOfDay,
 	type WorkflowStatus,
 } from "@gateweave/track-protocol";
+import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import {
 	formatDays,
@@ -254,12 +255,12 @@ describe("projectInsights", () => {
 
 describe("insightSearch", () => {
 	it("keeps what it understands of an address and drops the rest", () => {
-		expect(insightSearch.parse({ weeks: 4, label: "l1", assignee: "none" })).toEqual({
+		expect(v.parse(insightSearch, { weeks: 4, label: "l1", assignee: "none" })).toEqual({
 			weeks: 4,
 			label: "l1",
 			assignee: "none",
 		});
-		expect(insightSearch.parse({ weeks: 7, label: "", assignee: 3 })).toEqual({});
+		expect(v.parse(insightSearch, { weeks: 7, label: "", assignee: 3 })).toEqual({});
 	});
 
 	it("keeps the issues with the label and the assignee, or with no assignee", () => {

@@ -77,6 +77,7 @@ const pullRequest = {
 		merged_at: null,
 		head: { ref: "eng-1-fix-login" },
 		user: { login: "octocat" },
+		author_association: "MEMBER",
 		created_at: "2026-10-31T09:00:00Z",
 	},
 };

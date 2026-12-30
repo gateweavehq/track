@@ -113,7 +113,7 @@ function cloneBytes(value: unknown): number {
 	if (value === null || value === undefined || typeof value === "boolean") return 1;
 	if (typeof value === "number") return 9;
 	if (typeof value === "string") {
-		// biome-ignore lint/suspicious/noControlCharactersInRegex: NUL is a one-byte character too.
+		// oxlint-disable-next-line no-control-regex -- NUL is a one-byte character too.
 		const wide = /[^\u0000-\u00ff]/.test(value);
 		const size = wide ? 2 * value.length : value.length;
 		// A two-byte string may be padded by a byte, to align it.
@@ -3895,6 +3895,25 @@ describe("server-side clients", () => {
 		expect(await ids({ limit: 1 })).toHaveLength(1);
 	});
 
+	it("finds issues by 100 statuses and 100 cycles, more than the 100 values SQL binds", async () => {
+		const { workspace, admin } = await withTeam();
+		await admin.apply({
+			name: "issue.create",
+			args: { id: "i-1", teamId: TEAM_ID, title: "Write docs", status: "todo", sortOrder: "a0" },
+		});
+		const statuses = ["todo", ...Array.from({ length: 99 }, (_, n) => `other_${n}`)];
+		const cycleIds = Array.from({ length: 100 }, (_, n) => `cycle-${n}`);
+		const ids = async (query: Parameters<Workspace["issues"]>[0]) =>
+			(await workspace.issues(query)).map((issue) => issue.id);
+
+		// Each list was a bound value per item: 100 of them with the limit and the offset is 102.
+		expect(await ids({ statuses, limit: 10 })).toEqual(["i-1"]);
+		expect(await ids({ statuses, limit: 10, offset: 1 })).toEqual([]);
+		expect(await ids({ cycleIds, limit: 10 })).toEqual([]);
+		expect(await ids({ teamId: TEAM_ID, statuses, cycleIds, text: "docs", limit: 10 })).toEqual([]);
+		expect(await ids({ teamId: TEAM_ID, statuses, text: "docs", limit: 10 })).toEqual(["i-1"]);
+	});
+
 	it("finds issues by label, and lists labels", async () => {
 		const { workspace, admin } = await withTeam();
 		await admin.apply({
@@ -4762,6 +4781,7 @@ describe("search", () => {
 			db.run(sql`drop table issue_approvals`);
 			db.run(sql`drop table hold_state`);
 			db.run(sql`drop table holds`);
+			db.run(sql`alter table pull_requests drop column revision`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${apart.when}`);
 			await migrate(db, migrations);
 			return db.all<{ issueId: string; inline: number; apart: number }>(sql`

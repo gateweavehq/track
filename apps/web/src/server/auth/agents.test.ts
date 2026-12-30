@@ -1,10 +1,11 @@
+import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import { agentKeyExpired, agentKeyExpiry, MAX_AGENT_KEY_EXPIRY } from "./agents";
 
 describe("agent key expiry input", () => {
 	it("accepts a finite representable future timestamp", () => {
-		expect(agentKeyExpiry.safeParse(Date.now() + 1000).success).toBe(true);
-		expect(agentKeyExpiry.safeParse(MAX_AGENT_KEY_EXPIRY).success).toBe(true);
+		expect(v.safeParse(agentKeyExpiry, Date.now() + 1000).success).toBe(true);
+		expect(v.safeParse(agentKeyExpiry, MAX_AGENT_KEY_EXPIRY).success).toBe(true);
 	});
 
 	it("refuses values a Date cannot represent, or one not in the future", () => {
@@ -17,7 +18,7 @@ describe("agent key expiry input", () => {
 			1.5,
 			Date.now() - 1,
 		]) {
-			expect(agentKeyExpiry.safeParse(value).success).toBe(false);
+			expect(v.safeParse(agentKeyExpiry, value).success).toBe(false);
 		}
 	});
 });

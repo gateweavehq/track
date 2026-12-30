@@ -1,4 +1,4 @@
-// Fills a local workspace with sample people, teams and issues: `pnpm dev:seed`. It goes through
+// Fills a local workspace with sample people, teams and issues: `bun run dev:seed`. It goes through
 // the same doors as the app, Better Auth over HTTP and sync mutations through the gateway, so
 // the data obeys every server rule and the run doubles as a smoke test. The one exception: with
 // email on, it marks the sample addresses verified in the local database, having no mailbox to
@@ -38,7 +38,7 @@ const { values: args } = parseArgs({
 });
 
 if (args.help) {
-	console.log(`Usage: pnpm dev:seed [--url http://localhost:4710] [--slug acme] [--issues 0]
+	console.log(`Usage: bun run dev:seed [--url http://localhost:4710] [--slug acme] [--issues 0]
 
   --url     where the dev server runs
   --slug    the workspace to create; an existing one is left alone
@@ -78,7 +78,7 @@ try {
 } catch (error) {
 	const cause = error instanceof TypeError ? (error.cause as { code?: unknown } | undefined) : null;
 	if (cause?.code === "ECONNREFUSED") {
-		fail(`Nothing answers at ${base.origin}. Start the app with \`pnpm dev\`, or pass --url.`);
+		fail(`Nothing answers at ${base.origin}. Start the app with \`bun run dev\`, or pass --url.`);
 	}
 	throw error;
 }
@@ -293,7 +293,7 @@ async function needsVerifiedEmail(response: Response): Promise<boolean> {
 
 /**
  * Marks the sample people's addresses as proven, in the local database the dev server uses (the
- * one `pnpm dev:setup` migrates). The only write that skips the app's doors, and only to the
+ * one `bun run dev:setup` migrates). The only write that skips the app's doors, and only to the
  * published sample accounts on this machine.
  */
 function verifySampleAddresses() {
@@ -303,12 +303,12 @@ function verifySampleAddresses() {
 	console.log("Email is on, so the sample people's addresses are marked as verified first.");
 	try {
 		execSync(
-			`pnpm exec wrangler d1 execute DB --local --persist-to "${state}" --command "UPDATE user SET email_verified = 1 WHERE email IN (${emails})"`,
+			`bun run wrangler d1 execute DB --local --persist-to "${state}" --command "UPDATE user SET email_verified = 1 WHERE email IN (${emails})"`,
 			{ stdio: "ignore" },
 		);
 	} catch {
 		fail(
-			"Could not mark the sample addresses as verified in the local database. Run `pnpm dev:setup`, or comment out EMAIL_FROM in .dev.vars and restart `pnpm dev`.",
+			"Could not mark the sample addresses as verified in the local database. Run `bun run dev:setup`, or comment out EMAIL_FROM in .dev.vars and restart `bun run dev`.",
 		);
 	}
 }

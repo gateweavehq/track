@@ -20,10 +20,10 @@ import {
 import {
 	and,
 	asc,
+	type Column,
 	count,
 	desc,
 	eq,
-	inArray,
 	isNotNull,
 	isNull,
 	max,
@@ -58,6 +58,7 @@ import {
 	toTeam,
 	toTemplate,
 } from "./state";
+import { type RequestDecision, requestDecisions } from "./waiting";
 
 // Reads for server-side clients, which ask for a slice of the workspace instead of a replica.
 
@@ -172,6 +173,11 @@ export function findIssuePage(db: Db, query: IssueQuery): IssuePage {
 	};
 }
 
+/** Whether the column holds one of these values, given as one bound JSON array. */
+function isOneOf(column: Column, values: readonly string[]): SQL {
+	return sql`${column} in (select value from json_each(${JSON.stringify([...new Set(values)])}))`;
+}
+
 function findIssueRows(
 	db: Db,
 	query: IssueQuery,
@@ -180,7 +186,9 @@ function findIssueRows(
 ): schema.IssueRow[] {
 	const filters: SQL[] = [isNull(schema.issues.deletedAt)];
 	if (query.teamId !== undefined) filters.push(eq(schema.issues.teamId, query.teamId));
-	if (query.statuses?.length) filters.push(inArray(schema.issues.status, [...query.statuses]));
+	// Each list is one bound value: SQL in a Durable Object takes at most 100, and 100 statuses
+	// with 100 cycles, the limit and the offset are more.
+	if (query.statuses?.length) filters.push(isOneOf(schema.issues.status, query.statuses));
 	if (query.assigneeId === null) filters.push(isNull(schema.issues.assigneeId));
 	else if (query.assigneeId !== undefined) {
 		filters.push(eq(schema.issues.assigneeId, query.assigneeId));
@@ -188,7 +196,7 @@ function findIssueRows(
 	if (query.projectId !== undefined) filters.push(eq(schema.issues.projectId, query.projectId));
 	if (query.cycleIds !== undefined) {
 		filters.push(
-			query.cycleIds.length > 0 ? inArray(schema.issues.cycleId, [...query.cycleIds]) : sql`0`,
+			query.cycleIds.length > 0 ? isOneOf(schema.issues.cycleId, query.cycleIds) : sql`0`,
 		);
 	}
 	if (query.parentId !== undefined) filters.push(eq(schema.issues.parentId, query.parentId));
@@ -269,6 +277,33 @@ function findIssueRows(
 	return found;
 }
 
+/**
+ * The id of a request still waiting in a team's intake with this title, ignoring ASCII case and
+ * the title's outer spaces; the oldest if there are several. Every waiting request is looked at,
+ * however many there are: the index on team and number narrows the rows to the team's.
+ */
+export function findWaitingRequestByTitle(
+	db: Db,
+	teamId: string,
+	title: string,
+): string | undefined {
+	return db
+		.select({ id: schema.issues.id })
+		.from(schema.issues)
+		.where(
+			and(
+				eq(schema.issues.teamId, teamId),
+				eq(schema.issues.intake, true),
+				isNull(schema.issues.archivedAt),
+				isNull(schema.issues.deletedAt),
+				sql`trim(${schema.issues.title}) = ${title.trim()} collate nocase`,
+			),
+		)
+		.orderBy(asc(schema.issues.createdAt), schema.issues.id)
+		.limit(1)
+		.get()?.id;
+}
+
 export function findIssueById(db: Db, id: string): Issue | undefined {
 	const row = findIssueRowById(db, id);
 	return row && toIssue(row, isOutboundExcluded(db, row.id));
@@ -346,15 +381,32 @@ export function findInsightSource(
 }
 
 /** A live issue's comments, oldest first. Empty for a deleted or unknown issue. */
-export function findComments(db: Db, issueId: string): (Comment & { routing?: CommentRouting })[] {
+export type CommentWithRouting = Comment & {
+	routing?: CommentRouting;
+	/** For a request that asks for a reply: where it stands and what closed it. */
+	decision?: RequestDecision;
+};
+
+export function findComments(db: Db, issueId: string): CommentWithRouting[] {
 	if (!findIssueById(db, issueId)) return [];
-	return db
+	const rows = db
 		.select()
 		.from(schema.comments)
 		.where(and(eq(schema.comments.issueId, issueId), isNull(schema.comments.deletedAt)))
 		.orderBy(asc(schema.comments.createdAt), asc(schema.comments.id))
-		.all()
-		.map((row) => ({ ...toComment(row), ...(row.routing && { routing: row.routing }) }));
+		.all();
+	const decisions = requestDecisions(
+		db,
+		rows.filter((row) => row.routing?.requires_reply).map((row) => row.id),
+	);
+	return rows.map((row) => {
+		const decision = decisions.get(row.id);
+		return {
+			...toComment(row),
+			...(row.routing && { routing: row.routing }),
+			...(row.routing?.requires_reply && decision && { decision }),
+		};
+	});
 }
 
 /** A live project's updates, the latest first. */

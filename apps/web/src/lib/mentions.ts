@@ -1,5 +1,5 @@
 import { type Member, mentionLink } from "@gateweave/track-protocol";
-import { normalize } from "./search";
+import { normalize } from "./normalize";
 
 /** The mention being typed before the caret: where its "@" is, and what follows it. */
 export interface MentionQuery {

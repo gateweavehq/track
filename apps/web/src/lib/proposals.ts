@@ -1,10 +1,14 @@
 import type { Issue, Proposal } from "@gateweave/track-protocol";
-import { z } from "zod";
+import { plain } from "@gateweave/track-protocol/valibot";
+import * as v from "valibot";
+import { lenient } from "./server-input";
 
 /** Search params of the proposals page: the agent it is filtered to. Malformed values are dropped. */
-export const proposalsSearch = z.object({
-	agent: z.string().min(1).max(64).optional().catch(undefined),
-});
+export const proposalsSearch = plain(
+	v.object({
+		agent: lenient(v.pipe(v.string(), v.minLength(1), v.maxLength(64))),
+	}),
+);
 
 export interface ProposalGroup {
 	issue: Issue;

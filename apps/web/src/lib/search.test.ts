@@ -1,6 +1,7 @@
 import type { Comment, Issue, Team } from "@gateweave/track-protocol";
 import { describe, expect, it } from "vitest";
-import { excerpt, normalize, search, tokenize } from "./search";
+import { normalize } from "./normalize";
+import { excerpt, search, tokenize } from "./search";
 
 function issue(overrides: Partial<Issue>): Issue {
 	return {

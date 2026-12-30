@@ -393,8 +393,7 @@ function Bar({ issue, issueLabel, start }: { issue: Issue; issueLabel: string; s
 	return (
 		// The pointer handlers are an extra for mouse and touch: keyboard and screen reader users
 		// reach the issue through the link inside, and change its dates on the issue page.
-		// biome-ignore lint/a11y/noStaticElementInteractions: see above
-		// biome-ignore lint/a11y/useKeyWithClickEvents: the click only forwards to the link
+		// oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events -- the click only forwards to the link
 		<div
 			onPointerDown={begin}
 			onPointerMove={track}

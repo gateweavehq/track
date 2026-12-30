@@ -2,9 +2,11 @@ import { env } from "cloudflare:workers";
 import { cleanText } from "@gateweave/track-protocol";
 import { eq } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
-import { z } from "zod";
+import * as v from "valibot";
 import { legalEntries } from "#/lib/legal";
+import { rejectArrays } from "#/lib/server-input";
 import turnstileTestKeys from "#/lib/turnstile-test-keys.json";
+import { emailPattern } from "#/server/email/address";
 import { legalLinks } from "#/server/legal";
 import { db } from "./auth";
 import { readText } from "./body";
@@ -21,11 +23,22 @@ const MAX_FORM_BODY = 128 * 1024;
 const TURNSTILE_VERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
 /** What a person types into the form. */
-const submission = z.object({
-	title: z.string().trim().min(1, "Give the request a title.").max(512, "Shorten the title."),
-	description: z.string().max(20_000, "Shorten the description."),
-	email: z.union([z.literal(""), z.email("Check the email address.").max(254)]),
-});
+export const submission = rejectArrays(
+	v.object({
+		title: v.pipe(
+			v.string(),
+			v.trim(),
+			v.minCodePoints(1, "Give the request a title."),
+			v.maxCodePoints(512, "Shorten the title."),
+		),
+		description: v.pipe(v.string(), v.maxCodePoints(20_000, "Shorten the description.")),
+		email: v.pipe(
+			v.string(),
+			v.check((value) => value === "" || emailPattern.test(value), "Check the email address."),
+			v.maxCodePoints(254, "Check the email address."),
+		),
+	}),
+);
 
 export function isIntakeFormRequest(url: URL): boolean {
 	return url.pathname.startsWith("/request/");
@@ -116,9 +129,9 @@ export async function handleIntakeFormRequest(request: Request): Promise<Respons
 		description: field("description"),
 		email: field("email").trim(),
 	};
-	const parsed = submission.safeParse(values);
+	const parsed = v.safeParse(submission, values);
 	if (!parsed.success) {
-		return formPage(400, where, values, parsed.error.issues[0]?.message ?? "Check the form.");
+		return formPage(400, where, values, parsed.issues[0]?.message ?? "Check the form.");
 	}
 
 	// Cloudflare sets this to the address it saw; clients cannot choose it.
@@ -131,7 +144,7 @@ export async function handleIntakeFormRequest(request: Request): Promise<Respons
 		return formPage(403, where, values, "We could not tell you are a person. Try again.");
 	}
 
-	const { title, description, email } = parsed.data;
+	const { title, description, email } = parsed.output;
 	const filed = await stub.fileRequest({
 		via: "form",
 		key: formKey,

@@ -5,16 +5,18 @@ import {
 	webhookInput,
 	webhookPatch,
 } from "@gateweave/track-protocol";
+import { maxChars, minChars } from "@gateweave/track-protocol/valibot";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
-import { z } from "zod";
+import * as v from "valibot";
+import { rejectArrays } from "#/lib/server-input";
+import { slug, valibot } from "#/lib/validate";
 
 export type { Webhook, WebhookDelivery } from "@gateweave/track-protocol";
 
 /** An action's outcome, as the workspace's Durable Object decided it. */
 export type WebhookOutcome<T> =
-	| { ok: true; value: T }
-	| { ok: false; reason: RejectReason; message: string };
+	{ ok: true; value: T } | { ok: false; reason: RejectReason; message: string };
 
 export interface WorkspaceWebhooks {
 	admin: boolean;
@@ -24,8 +26,8 @@ export interface WorkspaceWebhooks {
 	deliveries: WebhookDelivery[];
 }
 
-const slug = z.string().min(1);
-const id = z.string().min(1).max(64);
+const id = v.pipe(v.string(), minChars(1), maxChars(64));
+const webhookTarget = valibot(rejectArrays(v.object({ workspace: slug, id })));
 
 const notMember: WebhookOutcome<never> = {
 	ok: false,
@@ -45,7 +47,7 @@ async function access(workspace: string) {
 
 /** The workspace's webhooks and their latest deliveries, for admins. Null for non-members. */
 export const getWorkspaceWebhooks = createServerFn({ method: "GET" })
-	.validator(slug)
+	.validator(valibot(slug))
 	.handler(async ({ data: workspace }): Promise<WorkspaceWebhooks | null> => {
 		const { access: found, enabled } = await access(workspace);
 		if (!found) return null;
@@ -57,7 +59,7 @@ export const getWorkspaceWebhooks = createServerFn({ method: "GET" })
 	});
 
 export const createWebhook = createServerFn({ method: "POST" })
-	.validator(z.object({ workspace: slug, input: webhookInput }))
+	.validator(valibot(v.object({ workspace: slug, input: webhookInput })))
 	.handler(async ({ data }): Promise<WebhookOutcome<{ webhook: Webhook; secret: string }>> => {
 		const { access: found, enabled } = await access(data.workspace);
 		if (!found) return notMember;
@@ -66,7 +68,7 @@ export const createWebhook = createServerFn({ method: "POST" })
 	});
 
 export const updateWebhook = createServerFn({ method: "POST" })
-	.validator(z.object({ workspace: slug, id, patch: webhookPatch }))
+	.validator(valibot(v.object({ workspace: slug, id: id, patch: webhookPatch })))
 	.handler(async ({ data }): Promise<WebhookOutcome<Webhook>> => {
 		const { access: found, enabled } = await access(data.workspace);
 		if (!found) return notMember;
@@ -75,7 +77,7 @@ export const updateWebhook = createServerFn({ method: "POST" })
 	});
 
 export const deleteWebhook = createServerFn({ method: "POST" })
-	.validator(z.object({ workspace: slug, id }))
+	.validator(webhookTarget)
 	.handler(async ({ data }): Promise<WebhookOutcome<null>> => {
 		const { access: found } = await access(data.workspace);
 		if (!found) return notMember;
@@ -83,7 +85,7 @@ export const deleteWebhook = createServerFn({ method: "POST" })
 	});
 
 export const rotateWebhookSecret = createServerFn({ method: "POST" })
-	.validator(z.object({ workspace: slug, id }))
+	.validator(webhookTarget)
 	.handler(async ({ data }): Promise<WebhookOutcome<string>> => {
 		const { access: found, enabled } = await access(data.workspace);
 		if (!found) return notMember;
@@ -92,7 +94,7 @@ export const rotateWebhookSecret = createServerFn({ method: "POST" })
 	});
 
 export const testWebhook = createServerFn({ method: "POST" })
-	.validator(z.object({ workspace: slug, id }))
+	.validator(webhookTarget)
 	.handler(async ({ data }): Promise<WebhookOutcome<null>> => {
 		const { access: found, enabled } = await access(data.workspace);
 		if (!found) return notMember;

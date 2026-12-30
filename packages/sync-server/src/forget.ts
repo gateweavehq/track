@@ -246,8 +246,8 @@ function scrubLog(db: Db, person: Person, forgotten: schema.MemberRow): void {
 }
 
 /**
- * Deliveries are kept a while for settings to show, with the names they went out with. The ones
- * still waiting go out without the name: `deliverDue` reads each one just before sending it, and
+ * A delivery holds its body, and the names in it, until it is finished. The ones still waiting go
+ * out without the name: `deliverDue` reads each one just before sending it, and
  * the signature is made then. What is already on its way to a receiver cannot be called back, any
  * more than what reached it a moment earlier.
  */

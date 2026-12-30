@@ -526,7 +526,7 @@ function DescriptionField({ issue }: { issue: ActiveIssue }) {
 	if (!editing && field.value.trim()) {
 		return (
 			<div className="group/description relative">
-				{/* biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: a click in the text is a shortcut; the edit button is the way for keyboards */}
+				{/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- a click in the text is a shortcut; the edit button is the way for keyboards */}
 				<div
 					className="cursor-text pr-8"
 					onClick={(event) => {

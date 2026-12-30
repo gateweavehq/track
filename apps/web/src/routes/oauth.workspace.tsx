@@ -1,15 +1,13 @@
 import { createFileRoute, Link, useLocation } from "@tanstack/react-router";
 import { useState } from "react";
 import { toast } from "sonner";
-import { z } from "zod";
 import { LegalLinks } from "#/components/legal-links";
 import { Button } from "#/components/ui/button";
 import { authClient, inAuthorizationFlow } from "#/lib/auth-client";
 import { signedOAuthQuery } from "#/lib/oauth-query";
+import { oauthWorkspaceSearch } from "#/lib/route-search";
 import { getLegalLinks } from "#/lib/session";
 import { useDocumentTitle } from "#/lib/title";
-
-const workspaceSearch = z.looseObject({});
 
 function signedQuery(searchStr: string): string | null {
 	// TanStack re-serializes repeated authorization parameters in the browser. The address bar
@@ -19,7 +17,7 @@ function signedQuery(searchStr: string): string | null {
 }
 
 export const Route = createFileRoute("/oauth/workspace")({
-	validateSearch: workspaceSearch,
+	validateSearch: oauthWorkspaceSearch,
 	loader: () => getLegalLinks(),
 	component: WorkspacePage,
 });

@@ -9,6 +9,7 @@ import {
 } from "@gateweave/track-protocol";
 import { generateKeyBetween } from "fractional-indexing";
 import { addDays, today } from "./dates";
+import { normalize } from "./normalize";
 import { type StatusMap, statusOf } from "./statuses";
 
 /** The human-readable identifier of an issue, e.g. `ENG-42`. */
@@ -134,9 +135,9 @@ export function planPlacement<F extends object>(
  * ignoring case. An empty query matches everything.
  */
 export function matchesQuery(query: string, ...fields: readonly string[]): boolean {
-	const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+	const terms = normalize(query).split(/\s+/).filter(Boolean);
 	if (terms.length === 0) return true;
-	const haystack = fields.map((field) => field.toLowerCase());
+	const haystack = fields.map(normalize);
 	return terms.every((term) => haystack.some((field) => field.includes(term)));
 }
 

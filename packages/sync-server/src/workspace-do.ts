@@ -45,15 +45,17 @@ import {
 	type Snapshot,
 	type Source,
 	type SourceRestore,
-	statusKey,
+	STATUS_KEY_PATTERN,
 	type Webhook,
 	type WebhookInput,
 	type WebhookPatch,
 	workRunTokenHash,
 } from "@gateweave/track-protocol";
+import { formatIssues } from "@gateweave/track-protocol/valibot";
 import { eq, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
+import * as v from "valibot";
 import { z } from "zod";
 import migrations from "../drizzle/migrations";
 import { findArchivedIssues, findArchivedIssuesPage, findIssueDetails } from "./archive";
@@ -165,6 +167,7 @@ import {
 	findProjectUpdates,
 	findPullRequests,
 	findRelations,
+	findWaitingRequestByTitle,
 	type InsightScope,
 	type IssuePage,
 	type IssueQuery,
@@ -321,7 +324,17 @@ export type SocketSession = z.infer<typeof socketSession>;
 
 const issueQuery = z.object({
 	teamId: shortId.optional(),
-	statuses: z.array(statusKey).max(100).optional(),
+	statuses: z
+		.array(
+			z
+				.string()
+				.regex(
+					STATUS_KEY_PATTERN,
+					"Lowercase letters, digits and underscores, starting with a letter",
+				),
+		)
+		.max(100)
+		.optional(),
 	assigneeId: shortId.nullable().optional(),
 	projectId: shortId.optional(),
 	cycleIds: z.array(shortId).max(100).optional(),
@@ -354,12 +367,19 @@ export type MutateResult =
 	| { ok: false; reason: RejectReason; message: string };
 
 /**
+ * The outcome of filing a request once: the new request, or with `existing` the id of the one
+ * with the same title already waiting, in which case nothing was written.
+ */
+export type FileOnceResult =
+	| { ok: true; version: number; proposed: Proposal[]; existing: string | null }
+	| { ok: false; reason: RejectReason; message: string };
+
+/**
  * The outcome of managing webhooks or GitHub connections, which only admins may do, or a
  * person's own notification settings.
  */
 export type WebhookResult<T> =
-	| { ok: true; value: T }
-	| { ok: false; reason: RejectReason; message: string };
+	{ ok: true; value: T } | { ok: false; reason: RejectReason; message: string };
 
 /**
  * How a GitHub delivery went, as the HTTP status to answer GitHub with: accepted, not shaped like
@@ -560,10 +580,10 @@ export class WorkspaceDO extends DurableObject {
 	 * workspace's, is not found.
 	 */
 	issueDetails(member: MemberProfile, input: unknown): WebhookResult<IssueDetails> {
-		const request = issueDetailsRequest.safeParse(input);
+		const request = v.safeParse(issueDetailsRequest, input);
 		if (!request.success) return { ok: false, reason: "invalid", message: "Invalid issue id" };
 		return this.#read(member, () => {
-			const details = findIssueDetails(this.#db, request.data.issueId);
+			const details = findIssueDetails(this.#db, request.output.issueId);
 			return details
 				? { ok: true, value: details }
 				: { ok: false, reason: "not_found", message: "Issue not found" };
@@ -580,11 +600,11 @@ export class WorkspaceDO extends DurableObject {
 		member: MemberProfile,
 		input: unknown,
 	): WebhookResult<ArchivedIssues | "too_large"> {
-		const request = archivedIssuesRequest.safeParse(input);
+		const request = v.safeParse(archivedIssuesRequest, input);
 		if (!request.success) return { ok: false, reason: "invalid", message: "Invalid team id" };
 		return this.#read(member, () => ({
 			ok: true,
-			value: findArchivedIssues(this.#db, request.data.teamId),
+			value: findArchivedIssues(this.#db, request.output.teamId),
 		}));
 	}
 
@@ -593,11 +613,11 @@ export class WorkspaceDO extends DurableObject {
 	 * exports. Paged so that no answer outgrows the RPC limit, however large the archive.
 	 */
 	archivedIssuesPage(member: MemberProfile, input: unknown): WebhookResult<ArchivedIssuesPage> {
-		const request = archivedIssuesPageRequest.safeParse(input);
+		const request = v.safeParse(archivedIssuesPageRequest, input);
 		if (!request.success) return { ok: false, reason: "invalid", message: "Invalid archive page" };
 		return this.#read(member, () => ({
 			ok: true,
-			value: findArchivedIssuesPage(this.#db, request.data),
+			value: findArchivedIssuesPage(this.#db, request.output),
 		}));
 	}
 
@@ -660,7 +680,7 @@ export class WorkspaceDO extends DurableObject {
 	 * no draft, issue, comment, rule log, counter, notification or delivery.
 	 */
 	rulePreview(member: MemberProfile, input: unknown): WebhookResult<RulePreview> {
-		const request = rulePreviewRequest.safeParse(input);
+		const request = v.safeParse(rulePreviewRequest, input);
 		if (!request.success) return { ok: false, reason: "invalid", message: "Invalid rule preview" };
 		return this.#read(member, () => {
 			const row = activeMember(this.#db, member.id);
@@ -672,7 +692,7 @@ export class WorkspaceDO extends DurableObject {
 				};
 			}
 			try {
-				const preview = evaluateRulePreview(this.#db, request.data);
+				const preview = evaluateRulePreview(this.#db, request.output);
 				return preview
 					? { ok: true, value: preview }
 					: { ok: false, reason: "not_found", message: "Issue not found" };
@@ -871,16 +891,16 @@ export class WorkspaceDO extends DurableObject {
 		const row = activeMember(this.#db, profile.id);
 		if (!row) return { ok: false, reason: "forbidden", message: "Not a workspace member" };
 
-		const mutation = mutationSchema.safeParse(body);
+		const mutation = v.safeParse(mutationSchema, body);
 		if (!mutation.success) {
-			return { ok: false, reason: "invalid", message: z.prettifyError(mutation.error) };
+			return { ok: false, reason: "invalid", message: formatIssues(mutation.issues) };
 		}
 		try {
 			const group =
 				profile.role === "agent" && undoGroup && /^[a-f0-9]{64}$/.test(undoGroup)
 					? undoGroup
 					: undefined;
-			const result = await this.#enqueueMutation(row, clientId, mutationId, mutation.data, group);
+			const result = await this.#enqueueMutation(row, clientId, mutationId, mutation.output, group);
 			return { ok: true, version: result.version, proposed: result.proposed ?? [] };
 		} catch (error) {
 			if (!(error instanceof MutationRejected)) throw error;
@@ -907,6 +927,59 @@ export class WorkspaceDO extends DurableObject {
 			if (!result.ok) break;
 		}
 		return results;
+	}
+
+	/**
+	 * Files a request in a team's intake, as {@link mutate} would, unless one with the same title
+	 * (ignoring ASCII case) is still waiting there: then nothing is written and `existing` names
+	 * it. The look happens inside the write's own queue item and transaction, so of two callers at
+	 * the same moment the second gets the first one's request. For reports many agents may send
+	 * about the same thing. A skipped call needs no receipt because it writes nothing and
+	 * the MCP gateway assigns a fresh mutation id to every call.
+	 */
+	async fileRequestOnce(
+		member: MemberProfile,
+		clientId: string,
+		mutationId: string,
+		body: unknown,
+	): Promise<FileOnceResult> {
+		const profile = memberProfile.parse(member);
+		shortId.parse(clientId);
+		shortId.parse(mutationId);
+		const mutation = v.safeParse(mutationSchema, body);
+		if (!mutation.success) {
+			return { ok: false, reason: "invalid", message: formatIssues(mutation.issues) };
+		}
+		const create = mutation.output;
+		if (create.name !== "issue.create" || create.args.intake !== true) {
+			return {
+				ok: false,
+				reason: "invalid",
+				message: "Only a new request in intake is filed once",
+			};
+		}
+		this.#write(() => upsertMember(this.#db, profile, Date.now()));
+		const row = activeMember(this.#db, profile.id);
+		if (!row) return { ok: false, reason: "forbidden", message: "Not a workspace member" };
+		const { teamId, title } = create.args;
+		let existing: string | null = null;
+		try {
+			const result = await this.#enqueueMutation(
+				row,
+				clientId,
+				mutationId,
+				create,
+				undefined,
+				() => {
+					existing = findWaitingRequestByTitle(this.#db, teamId, title) ?? null;
+					return existing !== null;
+				},
+			);
+			return { ok: true, version: result.version, proposed: result.proposed ?? [], existing };
+		} catch (error) {
+			if (!(error instanceof MutationRejected)) throw error;
+			return { ok: false, reason: error.reason, message: error.message };
+		}
 	}
 
 	sourcesForAdmin(
@@ -1248,15 +1321,15 @@ export class WorkspaceDO extends DurableObject {
 
 	/** Keeps an event the gateway reports, after its change was made. False for an invalid one. */
 	audit(event: unknown): boolean {
-		const parsed = gatewayAuditEvent.safeParse(event);
+		const parsed = v.safeParse(gatewayAuditEvent, event);
 		if (!parsed.success) return false;
-		this.ctx.storage.transactionSync(() => recordAudit(this.#db, parsed.data, Date.now()));
+		this.ctx.storage.transactionSync(() => recordAudit(this.#db, parsed.output, Date.now()));
 		return true;
 	}
 
 	/** A page of the audit log, the newest first, for admins. Nothing is written. */
 	auditLog(member: MemberProfile, input: unknown): WebhookResult<AuditPage> {
-		const request = auditPageRequest.safeParse(input);
+		const request = v.safeParse(auditPageRequest, input);
 		if (!request.success) return { ok: false, reason: "invalid", message: "Invalid page" };
 		const row = activeMember(this.#db, memberProfile.parse(member).id);
 		if (!row || !isAdminRole(row.role)) {
@@ -1266,7 +1339,7 @@ export class WorkspaceDO extends DurableObject {
 				message: "Only workspace admins can read the audit log",
 			};
 		}
-		return { ok: true, value: readAuditPage(this.#db, request.data.before) };
+		return { ok: true, value: readAuditPage(this.#db, request.output.before) };
 	}
 
 	// RPC for a person's own notification settings. Agents have none: webhooks tell them.
@@ -1279,11 +1352,11 @@ export class WorkspaceDO extends DurableObject {
 		member: MemberProfile,
 		patch: unknown,
 	): WebhookResult<NotificationSettings> {
-		const parsed = notificationSettingsPatch.safeParse(patch);
+		const parsed = v.safeParse(notificationSettingsPatch, patch);
 		if (!parsed.success) {
 			return { ok: false, reason: "invalid", message: "Invalid notification settings" };
 		}
-		return this.#own(member, (id) => updateSettings(this.#db, id, parsed.data, Date.now()));
+		return this.#own(member, (id) => updateSettings(this.#db, id, parsed.output, Date.now()));
 	}
 
 	/**
@@ -1372,17 +1445,17 @@ export class WorkspaceDO extends DurableObject {
 	#panel<T>(
 		member: MemberProfile,
 		input: unknown,
-		shape: z.ZodType<T>,
+		shape: v.GenericSchema<unknown, T>,
 		fn: (row: schema.MemberRow, data: T) => PanelView,
 	): WebhookResult<PanelView> {
 		if (this.#move) return { ok: false, reason: "conflict", message: MOVING_MESSAGE };
 		const profile = memberProfile.safeParse(member);
-		const parsed = shape.safeParse(input);
+		const parsed = v.safeParse(shape, input);
 		if (!profile.success || !parsed.success)
 			return {
 				ok: false,
 				reason: "invalid",
-				message: parsed.error ? z.prettifyError(parsed.error) : "Invalid member profile",
+				message: parsed.issues ? formatIssues(parsed.issues) : "Invalid member profile",
 			};
 		// A delayed panel request cannot re-admit a member removed since the gateway lookup.
 		const existing = this.#db
@@ -1395,7 +1468,7 @@ export class WorkspaceDO extends DurableObject {
 		const row = activeMember(this.#db, profile.data.id);
 		if (!row) return { ok: false, reason: "forbidden", message: "Not a workspace member" };
 		try {
-			return { ok: true, value: fn(row, parsed.data) };
+			return { ok: true, value: fn(row, parsed.output) };
 		} catch (error) {
 			if (!(error instanceof MutationRejected)) throw error;
 			return { ok: false, reason: error.reason, message: error.message };
@@ -1404,57 +1477,57 @@ export class WorkspaceDO extends DurableObject {
 
 	// The work-run gateway checks the workspace and actor before calling these methods.
 	registerWorkRun(actor: string, input: unknown) {
-		const parsed = registerWorkRunInput.safeParse(input);
+		const parsed = v.safeParse(registerWorkRunInput, input);
 		if (!parsed.success) return { status: 400, error: "Invalid registration" } as const;
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
 		return this.#write(() =>
-			registerWorkRun(this.#db, shortId.parse(actor), parsed.data, Date.now()),
+			registerWorkRun(this.#db, shortId.parse(actor), parsed.output, Date.now()),
 		).response;
 	}
 
 	findWorkRun(actor: string, input: unknown) {
-		const parsed = findWorkRunInput.safeParse(input);
+		const parsed = v.safeParse(findWorkRunInput, input);
 		if (!parsed.success) return { status: 400, error: "Invalid lookup" } as const;
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
-		return findWorkRun(this.#db, shortId.parse(actor), parsed.data.issue);
+		return findWorkRun(this.#db, shortId.parse(actor), parsed.output.issue);
 	}
 
 	/** An owner or admin's read of the issue's current approval, for the issue page. */
 	workRunApproval(actor: string, input: unknown) {
-		const parsed = findWorkRunInput.safeParse(input);
+		const parsed = v.safeParse(findWorkRunInput, input);
 		if (!parsed.success) return { status: 400, error: "Invalid lookup" } as const;
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
-		return workRunApproval(this.#db, shortId.parse(actor), parsed.data.issue);
+		return workRunApproval(this.#db, shortId.parse(actor), parsed.output.issue);
 	}
 
 	claimWorkRun(actor: string, input: unknown, hash: string) {
-		const parsed = claimWorkRunInput.safeParse(input);
-		if (!parsed.success || !workRunTokenHash.safeParse(hash).success) {
+		const parsed = v.safeParse(claimWorkRunInput, input);
+		if (!parsed.success || !v.safeParse(workRunTokenHash, hash).success) {
 			return { status: 400, error: "Invalid claim" } as const;
 		}
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
 		return this.#write(() =>
-			claimWorkRun(this.#db, shortId.parse(actor), parsed.data, hash, Date.now()),
+			claimWorkRun(this.#db, shortId.parse(actor), parsed.output, hash, Date.now()),
 		).response;
 	}
 
 	reportWorkRun(actor: string, input: unknown, hash: string) {
-		const parsed = reportWorkRunInput.safeParse(input);
-		if (!parsed.success || !workRunTokenHash.safeParse(hash).success) {
+		const parsed = v.safeParse(reportWorkRunInput, input);
+		if (!parsed.success || !v.safeParse(workRunTokenHash, hash).success) {
 			return { status: 400, error: "Invalid report" } as const;
 		}
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
 		return this.#write(() =>
-			reportWorkRun(this.#db, shortId.parse(actor), parsed.data, hash, Date.now()),
+			reportWorkRun(this.#db, shortId.parse(actor), parsed.output, hash, Date.now()),
 		).response;
 	}
 
 	reconcileWorkRun(actor: string, input: unknown) {
-		const parsed = reconcileWorkRunInput.safeParse(input);
+		const parsed = v.safeParse(reconcileWorkRunInput, input);
 		if (!parsed.success) return { status: 400, error: "Invalid reconciliation" } as const;
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
 		return this.#write(() =>
-			reconcileWorkRun(this.#db, shortId.parse(actor), parsed.data, Date.now()),
+			reconcileWorkRun(this.#db, shortId.parse(actor), parsed.output, Date.now()),
 		).response;
 	}
 
@@ -1498,8 +1571,8 @@ export class WorkspaceDO extends DurableObject {
 	 * stores anything. Writes nothing.
 	 */
 	intakeDelivered(deliveryId: string): boolean {
-		const parsed = emailDeliveryId.safeParse(deliveryId);
-		return parsed.success && wasDelivered(this.#db, parsed.data);
+		const parsed = v.safeParse(emailDeliveryId, deliveryId);
+		return parsed.success && wasDelivered(this.#db, parsed.output);
 	}
 
 	/**
@@ -1507,9 +1580,9 @@ export class WorkspaceDO extends DurableObject {
 	 * filed already is taken again and files nothing.
 	 */
 	async fileRequest(input: unknown): Promise<boolean> {
-		const parsed = intakeRequest.safeParse(input);
+		const parsed = v.safeParse(intakeRequest, input);
 		if (!parsed.success) return false;
-		const request = parsed.data;
+		const request = parsed.output;
 		const { deliveryId } = request;
 		if (deliveryId && wasDelivered(this.#db, deliveryId)) return true;
 		// The key resolves beside the transaction, since its digest is asynchronous. What the
@@ -1559,9 +1632,9 @@ export class WorkspaceDO extends DurableObject {
 	 * filed already is taken again and files nothing.
 	 */
 	async fileReply(input: unknown): Promise<boolean> {
-		const parsed = requesterReply.safeParse(input);
+		const parsed = v.safeParse(requesterReply, input);
 		if (!parsed.success) return false;
-		const reply = parsed.data;
+		const reply = parsed.output;
 		const { deliveryId } = reply;
 		if (deliveryId && wasDelivered(this.#db, deliveryId)) return true;
 		// The key resolves beside the transaction, since opening seals is asynchronous. What the
@@ -1718,8 +1791,8 @@ export class WorkspaceDO extends DurableObject {
 		const session = socketSession.safeParse(parseJson(request.headers.get(SESSION_HEADER)));
 		if (!session.success) return new Response("Missing session", { status: 400 });
 
-		const link = workspaceLink.safeParse(parseJson(request.headers.get(LINK_HEADER)));
-		if (link.success) this.ctx.storage.transactionSync(() => saveLink(this.#db, link.data));
+		const link = v.safeParse(workspaceLink, parseJson(request.headers.get(LINK_HEADER)));
+		if (link.success) this.ctx.storage.transactionSync(() => saveLink(this.#db, link.output));
 
 		const { 0: client, 1: server } = new WebSocketPair();
 		this.ctx.acceptWebSocket(server);
@@ -1740,14 +1813,14 @@ export class WorkspaceDO extends DurableObject {
 			ws.close(1012, "Workspace moving");
 			return;
 		}
-		const message = typeof raw === "string" ? clientMessage.safeParse(parseJson(raw)) : null;
+		const message = typeof raw === "string" ? v.safeParse(clientMessage, parseJson(raw)) : null;
 		if (!message?.success) {
 			ws.close(CloseCode.InvalidMessage, "Invalid message");
 			return;
 		}
 		try {
-			if (message.data.type === "hello") this.#hello(ws, message.data);
-			else this.#mutate(ws, message.data.id, message.data.mutation);
+			if (message.output.type === "hello") this.#hello(ws, message.output);
+			else this.#mutate(ws, message.output.id, message.output.mutation);
 		} catch (error) {
 			// The client reconnects and resends pending mutations; mutation ids keep that safe.
 			console.error("sync: unexpected error", error);
@@ -1968,14 +2041,14 @@ export class WorkspaceDO extends DurableObject {
 			ws.close(CloseCode.Forbidden, "Not a workspace member");
 			return;
 		}
-		const mutation = mutationSchema.safeParse(body);
+		const mutation = v.safeParse(mutationSchema, body);
 		if (!mutation.success) {
-			send(ws, { type: "reject", id, reason: "invalid", message: z.prettifyError(mutation.error) });
+			send(ws, { type: "reject", id, reason: "invalid", message: formatIssues(mutation.issues) });
 			return;
 		}
 
 		const clientId = state.clientId;
-		void this.#enqueueMutation(member, clientId, id, mutation.data).then(
+		void this.#enqueueMutation(member, clientId, id, mutation.output).then(
 			(result) => {
 				send(ws, { type: "ack", id, version: result.version });
 			},
@@ -2000,22 +2073,24 @@ export class WorkspaceDO extends DurableObject {
 		mutationId: string,
 		mutation: Mutation,
 		undoGroup?: string,
+		/** Checked inside the transaction, just before the write: true skips it, writing nothing. */
+		skip?: () => boolean,
 	): Promise<WriteResult> {
 		const task = this.#mutationQueue.then(async () => {
 			const preparation = await this.#prepareMutation(mutation);
-			return this.#write(() =>
-				applyMutation(
+			return this.#write(() => {
+				// Membership can change while queued. Even a skipped write can reveal an issue.
+				const current = revalidateMember(this.#db, member);
+				return applyMutation(
 					this.#db,
-					// The member the caller was read as can outlive a role or membership change
-					// while the write awaited preparation: what the transaction grants is the
-					// row as it stands inside it.
-					{ member: revalidateMember(this.#db, member), clientId, undoGroup },
+					{ member: current, clientId, undoGroup },
 					mutationId,
 					mutation,
 					Date.now(),
 					preparation,
-				),
-			);
+					skip,
+				);
+			});
 		});
 		this.#mutationQueue = task.then(
 			() => undefined,

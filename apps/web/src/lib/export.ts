@@ -5,8 +5,6 @@ import {
 	type Comment,
 	type Cycle,
 	compareStatuses,
-	exportedSignalSchema,
-	exportedSourceSchema,
 	type Issue,
 	type IssueRelation,
 	isActiveIssue,
@@ -20,7 +18,9 @@ import {
 	type Team,
 	type WorkflowStatus,
 } from "@gateweave/track-protocol";
+import { exportedSignal, exportedSource } from "@gateweave/track-protocol/valibot";
 import type { SyncState } from "@gateweave/track-sync-client";
+import * as v from "valibot";
 import { PRIORITY_META } from "#/components/issues/meta";
 import { issueKey } from "./issues";
 import { statusOf } from "./statuses";
@@ -531,8 +531,8 @@ export function workspaceToJson(
 			// travels — not who follows the intake, not whether one is on, and none of the keys a
 			// row persisted before they left the protocol could still carry.
 			teams: slice.teams.map((row) => portableTeam(row)),
-			sources: sources.map((row) => exportedSourceSchema.parse(row)),
-			signals: signals.map((row) => exportedSignalSchema.parse(row)),
+			sources: sources.map((row) => v.parse(exportedSource, row)),
+			signals: signals.map((row) => v.parse(exportedSignal, row)),
 			statuses: slice.statuses,
 			members: slice.members.map(({ id, name, email, role }) => ({ id, name, email, role })),
 			labels: slice.labels,

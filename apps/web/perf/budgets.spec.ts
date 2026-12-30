@@ -7,7 +7,11 @@ import { newBrowserContext } from "../e2e/fixtures";
 import { syncBadge, waitForHydration } from "../e2e/helpers";
 import { PASSWORD, PEOPLE } from "../scripts/seed-data";
 // The one app module the tests import: it has no imports of its own.
-import { MARK_ISSUE_LIST_SHOWN } from "../src/lib/timing";
+import {
+	MARK_ISSUE_LIST_SHOWN,
+	MARK_LOCAL_COPY_LOADED,
+	MARK_SERVER_CHECKED,
+} from "../src/lib/timing";
 import { BUDGETS, ISSUES, RUNS } from "./budgets";
 
 const SLUG = "load";
@@ -24,11 +28,22 @@ interface Result {
 	runsMs: number[];
 	/** Edit propagation only: writer socket send to reader socket frame, then frame to title rendered. */
 	stageRunsMs?: { socketMs: number | null; renderMs: number | null }[];
+	/**
+	 * Opening only: navigation start to the server's checks, then to the local copy read into the
+	 * client, then to the list on screen. They add up to the run.
+	 */
+	segmentRunsMs?: OpenSegments[];
 	medianMs: number;
 	note: string;
 	since: number;
 	until: number;
 }
+interface OpenSegments {
+	serverMs: number | null;
+	loadMs: number | null;
+	renderMs: number | null;
+}
+
 const results: Result[] = [];
 let machineProbe: ChildProcess | undefined;
 
@@ -65,6 +80,15 @@ function record(result: Omit<Result, "medianMs" | "until">): Result {
 }
 
 function stageRuns(result: Result): string {
+	if (result.segmentRunsMs) {
+		return result.segmentRunsMs
+			.map(({ serverMs, loadMs, renderMs }) =>
+				serverMs === null || loadMs === null || renderMs === null
+					? "unavailable"
+					: `${Math.round(serverMs)}+${Math.round(loadMs)}+${Math.round(renderMs)}`,
+			)
+			.join(", ");
+	}
 	if (!result.stageRunsMs) return "—";
 	return result.stageRunsMs
 		.map(({ socketMs, renderMs }) =>
@@ -202,15 +226,38 @@ async function openAs(browser: Browser, person: keyof typeof PEOPLE, timeIssueDe
 	return { context, page };
 }
 
-/** Waits for the issue list and returns the mark's time since navigation start, and the rows. */
-async function listShown(page: Page): Promise<{ startTime: number; count: number }> {
-	const handle = await page.waitForFunction((name) => {
-		const [mark] = performance.getEntriesByName(name);
-		if (!mark) return null;
-		const detail = (mark as PerformanceMark).detail as { count: number };
-		return { startTime: mark.startTime, count: detail.count };
-	}, MARK_ISSUE_LIST_SHOWN);
-	return (await handle.jsonValue()) as { startTime: number; count: number };
+/**
+ * Waits for the issue list and returns the mark's time since navigation start, the rows, and the
+ * segments the open splits into. A segment whose mark is missing is null.
+ */
+async function listShown(
+	page: Page,
+): Promise<{ startTime: number; count: number; segments: OpenSegments }> {
+	const handle = await page.waitForFunction(
+		({ shown, server, local }) => {
+			const [mark] = performance.getEntriesByName(shown);
+			if (!mark) return null;
+			const detail = (mark as PerformanceMark).detail as { count: number };
+			const at = (name: string) => performance.getEntriesByName(name)[0]?.startTime ?? null;
+			const checked = at(server);
+			const loaded = at(local);
+			return {
+				startTime: mark.startTime,
+				count: detail.count,
+				segments: {
+					serverMs: checked,
+					loadMs: checked === null || loaded === null ? null : loaded - checked,
+					renderMs: loaded === null ? null : mark.startTime - loaded,
+				},
+			};
+		},
+		{ shown: MARK_ISSUE_LIST_SHOWN, server: MARK_SERVER_CHECKED, local: MARK_LOCAL_COPY_LOADED },
+	);
+	return (await handle.jsonValue()) as {
+		startTime: number;
+		count: number;
+		segments: OpenSegments;
+	};
 }
 
 test.beforeAll(async () => {
@@ -263,7 +310,7 @@ test.afterAll(async () => {
 		[
 			"## Performance budgets",
 			"",
-			"| Measurement | Median | Budget | Runs (ms) | Stages socket+render (ms) | Machine | |",
+			"| Measurement | Median | Budget | Runs (ms) | Stages (ms): server+load+render to open, socket+render to edit | Machine | |",
 			"| --- | --- | --- | --- | --- | --- | --- |",
 			...rows,
 			"",
@@ -285,17 +332,20 @@ test("opening a large workspace from the local copy stays within budget", async 
 
 		const since = Date.now();
 		const times: number[] = [];
+		const segments: OpenSegments[] = [];
 		let rows = 0;
 		for (let run = 0; run < RUNS; run++) {
 			await page.reload();
-			const { startTime, count } = await listShown(page);
-			times.push(startTime);
-			rows = count;
+			const shown = await listShown(page);
+			times.push(shown.startTime);
+			segments.push(shown.segments);
+			rows = shown.count;
 		}
 		const result = record({
 			name: "Open a workspace from cache",
 			budgetMs: BUDGETS.openFromCacheMs,
 			runsMs: times,
+			segmentRunsMs: segments,
 			note: `${ISSUES}+ issues in the workspace, ${rows} in the list`,
 			since,
 		});

@@ -168,7 +168,8 @@ export function batchFailure(
 
 /** Says why a change could not even be queued: invalid input, or a tab no longer syncing. */
 function notSent(error: unknown) {
-	if (error instanceof Error && error.name === "ZodError") toast.error("That change is not valid");
+	if (error instanceof Error && (error.name === "ValiError" || error.name === "ZodError"))
+		toast.error("That change is not valid");
 	else toast.error("This tab has stopped syncing", { description: "Reload the page to go on." });
 }
 

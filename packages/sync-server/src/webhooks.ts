@@ -14,7 +14,9 @@ import {
 	webhookInput,
 	webhookPatch,
 } from "@gateweave/track-protocol";
+import { formatIssues, maxChars, minChars } from "@gateweave/track-protocol/valibot";
 import { and, asc, count, desc, eq, inArray, isNotNull, lt, lte, min, ne, sql } from "drizzle-orm";
+import * as v from "valibot";
 import { z } from "zod";
 import * as schema from "./db/schema";
 import { MutationRejected } from "./rejected";
@@ -41,11 +43,25 @@ export interface WorkspaceLink {
 	origin: string;
 }
 
-export const workspaceLink = z.object({
-	id: z.string().min(1).max(64),
-	slug: z.string().min(1).max(64),
-	origin: z.url({ protocol: /^https?$/ }),
-});
+/**
+ * An http or https URL as Zod's `url({ protocol: /^https?$/ })` read one: trimmed, with `://`
+ * after the scheme, parsed by the runtime, and given back with tabs and line breaks taken out.
+ */
+const httpUrl = v.pipe(
+	v.string(),
+	v.rawTransform(({ dataset, addIssue, NEVER }) => {
+		const trimmed = dataset.value.trim();
+		const url = /^https?:\/\//i.test(trimmed) ? URL.parse(trimmed) : null;
+		if (!url || !/^https?:$/.test(url.protocol)) {
+			addIssue({ message: "Invalid URL" });
+			return NEVER;
+		}
+		return trimmed.replace(/[\t\n\r]/g, "");
+	}),
+);
+
+const linkPart = v.pipe(v.string(), minChars(1), maxChars(64));
+export const workspaceLink = v.object({ id: linkPart, slug: linkPart, origin: httpUrl });
 
 /** What a mutation did, in the terms webhooks report. Handlers add these to their change set. */
 export type ChangeEvent =
@@ -76,8 +92,14 @@ const HOUR = 60 * MINUTE;
 /** The waits before each retry, so a delivery gets one attempt more than there are delays. */
 export const RETRY_DELAYS_MS = [5_000, 5 * MINUTE, 30 * MINUTE, 2 * HOUR, 5 * HOUR, 10 * HOUR];
 
-/** Finished deliveries are kept this long, for settings to show. */
+/** Finished deliveries are kept this long, without their bodies, for settings to show. */
 export const DELIVERY_RETENTION_MS = 7 * 24 * HOUR;
+
+/**
+ * What a finished delivery holds for a body. Nothing sends or shows it again, and a comment's
+ * holds the comment and its whole issue, so a week of them outgrew the comments themselves.
+ */
+const NO_BODY = "";
 
 const RECENT_DELIVERIES = 10;
 const BATCH_SIZE = 50;
@@ -94,7 +116,7 @@ const SECRET_PREFIX = "whsec_";
 
 /** Records where the workspace lives. Cheap when nothing changed, so gateways call it freely. */
 export function saveLink(db: Db, link: WorkspaceLink): void {
-	const value = JSON.stringify(workspaceLink.parse(link));
+	const value = JSON.stringify(v.parse(workspaceLink, link));
 	db.insert(schema.meta)
 		.values({ key: LINK_KEY, value })
 		.onConflictDoUpdate({ target: schema.meta.key, set: { value } })
@@ -109,7 +131,7 @@ export function renameLink(db: Db, slug: string): void {
 
 export function readLink(db: Db): WorkspaceLink | undefined {
 	const row = db.select().from(schema.meta).where(eq(schema.meta.key, LINK_KEY)).get();
-	return row ? workspaceLink.parse(JSON.parse(row.value)) : undefined;
+	return row ? v.parse(workspaceLink, JSON.parse(row.value)) : undefined;
 }
 
 function activeWebhooks(db: Db) {
@@ -277,7 +299,14 @@ class Payloads {
 			payload = {
 				type: event.type,
 				timestamp: this.#timestamp,
-				data: { ...change, comment: toComment(event.comment) },
+				data: {
+					...change,
+					comment: {
+						...toComment(event.comment),
+						// Left out when unset, so receivers of ordinary comments see no difference.
+						...(event.comment.routing && { routing: event.comment.routing }),
+					},
+				},
 			};
 		} else {
 			payload = { type: event.type, timestamp: this.#timestamp, data: change };
@@ -592,10 +621,10 @@ function findWebhook(db: Db, id: string): schema.WebhookRow {
 	return webhook;
 }
 
-function parse<T extends z.ZodType>(schemaOf: T, value: unknown): z.output<T> {
-	const result = schemaOf.safeParse(value);
-	if (!result.success) throw new MutationRejected("invalid", z.prettifyError(result.error));
-	return result.data;
+function parse<T extends v.GenericSchema>(schemaOf: T, value: unknown): v.InferOutput<T> {
+	const result = v.safeParse(schemaOf, value);
+	if (!result.success) throw new MutationRejected("invalid", formatIssues(result.issues));
+	return result.output;
 }
 
 /** Why a delivery that was waiting no longer goes, as settings show it. */
@@ -652,7 +681,7 @@ function dropUnwanted(db: Db, webhook: schema.WebhookRow, now: number): void {
 	for (const [error, ids] of dropped) {
 		for (let start = 0; start < ids.length; start += ID_CHUNK) {
 			db.update(d)
-				.set({ status: "failed", error, nextAttemptAt: null, updatedAt: now })
+				.set({ status: "failed", error, payload: NO_BODY, nextAttemptAt: null, updatedAt: now })
 				.where(and(inArray(d.id, ids.slice(start, start + ID_CHUNK)), eq(d.status, "pending")))
 				.run();
 		}
@@ -762,13 +791,25 @@ export function nextDeliveryAt(db: Db): number | null {
 	return row?.at ?? null;
 }
 
-/** Drops finished deliveries past their retention. Runs with compaction. */
+/**
+ * Drops finished deliveries past their retention, and the bodies of those that finished before
+ * bodies went with the last attempt. Runs with compaction.
+ */
 export function pruneDeliveries(db: Db, now: number): void {
 	db.delete(schema.webhookDeliveries)
 		.where(
 			and(
 				ne(schema.webhookDeliveries.status, "pending"),
 				lt(schema.webhookDeliveries.updatedAt, now - DELIVERY_RETENTION_MS),
+			),
+		)
+		.run();
+	db.update(schema.webhookDeliveries)
+		.set({ payload: NO_BODY })
+		.where(
+			and(
+				ne(schema.webhookDeliveries.status, "pending"),
+				ne(schema.webhookDeliveries.payload, NO_BODY),
 			),
 		)
 		.run();
@@ -882,6 +923,7 @@ function recordOutcome(db: Db, claim: Claim, outcome: Outcome, now: number): voi
 	db.update(schema.webhookDeliveries)
 		.set({
 			status,
+			...(status !== "pending" && { payload: NO_BODY }),
 			attempts: claim.attempts,
 			responseStatus: outcome.responseStatus,
 			error: outcome.error,

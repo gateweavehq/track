@@ -3,11 +3,12 @@
  * Server-only bookkeeping (field versions, soft-delete markers) never leaves the server.
  */
 
-import type { IssueDisplay } from "./display";
-import type { IssueFilters } from "./filters";
+import type { IssueDisplay } from "./display-schema";
+import type { IssueFilters } from "./filters-schema";
 import type { TemplateRepeat } from "./repeat";
 import type { Rule, RuleLog } from "./rules";
-import type { Signal, SignalState, Source } from "./sources";
+import type { SignalState } from "./source-limits";
+import type { Signal, Source } from "./sources";
 import type { WorkflowStatus } from "./statuses";
 
 /** The key of one of a team's statuses: see `WorkflowStatus`. */
@@ -493,6 +494,11 @@ export interface PullRequest {
 	url: string;
 	state: PullRequestState;
 	branch: string;
+	/**
+	 * The head commit's SHA as the last delivery reported it. A review verdict can name the exact
+	 * revision it judged; null only on rows written before the field existed.
+	 */
+	revision: string | null;
 	/** The GitHub login of whoever opened it. */
 	author: string | null;
 	issueIds: string[];

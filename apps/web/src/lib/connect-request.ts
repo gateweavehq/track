@@ -1,9 +1,10 @@
 import {
 	type SourceProduct,
-	sourceSettingsSchema,
 	WEBHOOK_EVENTS,
 	type WebhookEventType,
 } from "@gateweave/track-protocol";
+import { origin, sourceSettingsEntries } from "@gateweave/track-protocol/valibot";
+import * as v from "valibot";
 
 /**
  * What another server asks of `/connect/agent` ("Connecting an agent in one step" in
@@ -107,7 +108,11 @@ export function checkConnectRequest(query: string, trackOrigin: string): Connect
 	};
 }
 
-const sourceFields = sourceSettingsSchema.pick({ product: true, name: true, linkOrigins: true });
+const sourceFields = v.strictObject({
+	product: sourceSettingsEntries.product,
+	name: sourceSettingsEntries.name,
+	linkOrigins: v.array(origin),
+});
 const SOURCE_KEYS = ["product", "name", "links", "return", "state", "challenge"];
 
 interface SourceConnectRequest {
@@ -136,13 +141,17 @@ export function checkSourceConnectRequest(
 	const links = params.get("links")?.split(",") ?? [returnTo.origin];
 	if (links.length > 5) return refuse("The request names more than five link origins.");
 	const product = params.get("product");
-	const settings = sourceFields.safeParse({
+	const settings = v.safeParse(sourceFields, {
 		product,
 		name: params.get("name")?.trim() || product,
 		linkOrigins: links.map((link) => link.trim()),
 	});
 	if (!settings.success) {
-		const field = settings.error.issues[0]?.path[0];
+		const issue = settings.issues?.[0];
+		const field =
+			issue?.path?.[0] && typeof issue.path[0] === "object"
+				? (issue.path[0] as { key?: unknown }).key
+				: undefined;
 		if (field === "product") return refuse("The request names an unknown product.");
 		if (field === "name")
 			return refuse("The source name must fit on one line of 1 to 64 characters.");
@@ -150,11 +159,11 @@ export function checkSourceConnectRequest(
 			"Each link must be an http or https origin without credentials, path, query or fragment.",
 		);
 	}
-	const linkOrigins = [...new Set(settings.data.linkOrigins)];
+	const linkOrigins = [...new Set(settings.output.linkOrigins)];
 	return {
 		ok: true,
 		request: {
-			...settings.data,
+			...settings.output,
 			linkOrigins,
 			otherLinkOrigins: linkOrigins.filter((link) => link !== returnTo.origin),
 			returnTo: returnTo.href,

@@ -564,6 +564,8 @@ export const pullRequests = sqliteTable("pull_requests", {
 	url: text("url").notNull(),
 	state: text("state", { enum: PULL_REQUEST_STATES }).notNull(),
 	branch: text("branch").notNull(),
+	/** The head commit's SHA, so a review can name the exact revision it judged. Null on rows written before this column. */
+	revision: text("revision"),
 	author: text("author"),
 	issueIds: text("issue_ids", { mode: "json" }).$type<string[]>().notNull(),
 	closingIssueIds: text("closing_issue_ids", { mode: "json" }).$type<string[]>().notNull(),
@@ -601,7 +603,7 @@ export const webhookDeliveries = sqliteTable(
 			.notNull()
 			.references(() => webhooks.id),
 		event: text("event").$type<WebhookDelivery["event"]>().notNull(),
-		/** The exact body, which the signature covers. */
+		/** The exact body, which the signature covers. Empty once the delivery is finished. */
 		payload: text("payload").notNull(),
 		status: text("status", { enum: ["pending", "delivered", "failed"] }).notNull(),
 		attempts: integer("attempts").notNull().default(0),

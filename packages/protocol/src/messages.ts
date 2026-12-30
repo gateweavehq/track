@@ -1,4 +1,3 @@
-import { z } from "zod";
 import type {
 	Activity,
 	Comment,
@@ -20,19 +19,9 @@ import type {
 	SyncedIssue,
 	Team,
 } from "./domain";
-import {
-	type MutationInput,
-	ruleActionSchema,
-	ruleConditionSchema,
-	ruleTriggerSchema,
-} from "./mutations";
-import {
-	MAX_RULE_ACTIONS,
-	MAX_RULE_CONDITIONS,
-	RULE_TRIGGER_FIELDS,
-	type Rule,
-	type RuleLog,
-} from "./rules";
+import type { HelloMessage } from "./messages-schema";
+import type { MutationInput } from "./mutations";
+import type { Rule, RuleLog } from "./rules";
 import type { Signal, Source } from "./sources";
 import type { WorkflowStatus } from "./statuses";
 
@@ -64,31 +53,9 @@ export const CloseCode = {
 	InvalidMessage: 4400,
 } as const;
 
-// Client -> server
+// Client -> server. The schemas live in messages-schema.ts, so the browser loads no Zod for the
+// constants here.
 
-export const helloMessage = z.object({
-	type: z.literal("hello"),
-	protocol: z.number().int(),
-	/** Stable id for this client instance (one per tab/device), used to order its own writes. */
-	clientId: z.string().min(1).max(64),
-	/** Highest workspace version the client has applied. 0 means "nothing yet". */
-	since: z.number().int().nonnegative(),
-});
-
-/**
- * Envelope for a mutation. The mutation body is validated separately so an invalid body can be
- * rejected by id instead of tearing down the connection.
- */
-export const mutateEnvelope = z.object({
-	type: z.literal("mutate"),
-	/** Client-generated, globally unique. Resending the same id is safe and returns the original result. */
-	id: z.string().min(1).max(64),
-	mutation: z.unknown(),
-});
-
-export const clientMessage = z.discriminatedUnion("type", [helloMessage, mutateEnvelope]);
-
-export type HelloMessage = z.infer<typeof helloMessage>;
 export type MutateMessage = { type: "mutate"; id: string; mutation: MutationInput };
 export type ClientMessage = HelloMessage | MutateMessage;
 
@@ -193,9 +160,6 @@ export const SNAPSHOT_KEYS = {
 // rest of it from the server when there is a connection, for a page or an export, and are never
 // written into a replica. They are additions, so clients that do not ask for them are unaffected.
 
-/** What `GET /api/sync/:slug/issues/:issueId` takes: one live issue's id. */
-export const issueDetailsRequest = z.object({ issueId: z.string().min(1).max(64) });
-
 /**
  * The most archived issues one page of `GET /api/sync/:slug/archive` holds. A page also ends once
  * its issues, comments and history come to about `ARCHIVE_PAGE_BUDGET` characters of JSON, so an
@@ -203,44 +167,6 @@ export const issueDetailsRequest = z.object({ issueId: z.string().min(1).max(64)
  */
 export const ARCHIVE_PAGE_SIZE = 200;
 export const ARCHIVE_PAGE_BUDGET = 4 * 1024 * 1024;
-
-/**
- * What `GET /api/sync/:slug/archive` takes without asking for pages: every team's archived issues,
- * or one team's (`?team=`), all in one answer (`ArchivedIssues`). This is how v0.21.0 asks, and
- * browsers can stay on that build after a deploy, since the protocol version did not change. It
- * stays for them until a later `PROTOCOL_VERSION` bump; newer clients ask for pages.
- */
-export const archivedIssuesRequest = z.object({ teamId: z.string().min(1).max(64).nullable() });
-
-/**
- * What `GET /api/sync/:slug/archive?page=1` takes: the same, a page at a time
- * (`ArchivedIssuesPage`). `after` (`?after=`, which also asks for pages) is the `next` of the page
- * before; leave it out for the first. `limit` makes pages smaller than `ARCHIVE_PAGE_SIZE`, for
- * tests.
- */
-export const archivedIssuesPageRequest = archivedIssuesRequest.extend({
-	after: z.string().min(1).max(64).nullable().default(null),
-	limit: z.number().int().min(1).max(ARCHIVE_PAGE_SIZE).default(ARCHIVE_PAGE_SIZE),
-});
-
-/**
- * What a read-only rule preview takes. `changedFields` says which issue fields the imagined
- * update changed; `actorId` says who acted when a condition or comment template needs them.
- */
-export const rulePreviewRequest = z.object({
-	issueId: z.string().min(1).max(64),
-	trigger: ruleTriggerSchema,
-	conditions: z.array(ruleConditionSchema).max(MAX_RULE_CONDITIONS),
-	actions: z.array(ruleActionSchema).min(1).max(MAX_RULE_ACTIONS),
-	changedFields: z.array(z.enum(RULE_TRIGGER_FIELDS)).max(RULE_TRIGGER_FIELDS.length),
-	actorId: z.string().min(1).max(64).nullable(),
-});
-
-export type RulePreviewRequest = z.infer<typeof rulePreviewRequest>;
-
-export type IssueDetailsRequest = z.infer<typeof issueDetailsRequest>;
-export type ArchivedIssuesRequest = z.infer<typeof archivedIssuesRequest>;
-export type ArchivedIssuesPageRequest = z.input<typeof archivedIssuesPageRequest>;
 
 /**
  * A live issue whole, as the server holds it, with its comments and history (oldest first), its
@@ -273,22 +199,3 @@ export interface ArchivedIssuesPage extends ArchivedIssues {
 	/** Present on every page: absent, the answer is not a page (an older server's, say). */
 	next: string | null;
 }
-
-/**
- * What a client checks an `ArchivedIssuesPage` against before it reads it, or asks for the page
- * after: the lists, the fields that place each row, and a `next` that is there, an id or null.
- * The server built the rows from its own entities, so their other fields are taken as sent.
- */
-export const archivedIssuesPage = z.object({
-	issues: z.array(
-		z.looseObject({
-			id: z.string().min(1),
-			teamId: z.string().min(1),
-			number: z.number(),
-			archivedAt: z.number().nullable(),
-		}),
-	),
-	comments: z.array(z.looseObject({ id: z.string().min(1), issueId: z.string().min(1) })),
-	activities: z.array(z.looseObject({ id: z.string().min(1), issueId: z.string().min(1) })),
-	next: z.string().min(1).max(64).nullable(),
-});

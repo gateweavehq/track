@@ -37,7 +37,7 @@ Where Gateweave Track is going, in order. Dates are deliberately absent; each ph
   workspace requires a verified address, so an invitation link on its own is no longer enough.
   Self-hosters can run without it.
 - **Self-hosting.** A "Deploy to Cloudflare" button, tested from a fresh copy through Workers
-  Builds to a working app, and `pnpm run deploy` for the command line. Both apply D1 migrations
+  Builds to a working app, and `bun run deploy` for the command line. Both apply D1 migrations
   before the new code goes live. [self-hosting.md](self-hosting.md) covers domains, agents,
   GitHub sign-in, email and updating.
 - **End-to-end tests.** Playwright drives Chromium against the production build: sign-up,

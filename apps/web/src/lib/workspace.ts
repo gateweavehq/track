@@ -1,7 +1,8 @@
 import { isAdminRole } from "@gateweave/track-protocol";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
-import { z } from "zod";
+import * as v from "valibot";
+import { serverInput } from "./server-input";
 
 /**
  * The signed-in user's membership in the workspace with this slug. `null` means signed in but
@@ -14,7 +15,7 @@ import { z } from "zod";
  * never read a workspace out of it.
  */
 export const getWorkspace = createServerFn({ method: "GET" })
-	.validator(z.string().min(1))
+	.validator(serverInput(v.pipe(v.string(), v.minCodePoints(1))))
 	.handler(async ({ data: slug }) => {
 		const { getAuth, db } = await import("#/server/auth");
 		const auth = getAuth();
@@ -49,7 +50,7 @@ export const getWorkspace = createServerFn({ method: "GET" })
  * that show Track by doing, assigned to the caller. For admins; a workspace gets it once.
  */
 export const startGuidedTeam = createServerFn({ method: "POST" })
-	.validator(z.string().min(1))
+	.validator(serverInput(v.pipe(v.string(), v.minCodePoints(1))))
 	.handler(async ({ data: slug }) => {
 		const { getAuth, db, mcpResource } = await import("#/server/auth");
 		const { findMembership } = await import("#/server/workspaces");

@@ -17,6 +17,7 @@ import {
 	withOfflineFallback,
 } from "#/lib/offline";
 import { forgetWorkspace, replicaKey } from "#/lib/replica";
+import { MARK_LOCAL_COPY_LOADED, MARK_SERVER_CHECKED, markOnce } from "#/lib/timing";
 import { getWorkspace } from "#/lib/workspace";
 
 // The workspace app runs entirely on the sync client: data comes from IndexedDB first, edits
@@ -47,6 +48,8 @@ export const Route = createFileRoute("/$workspace")({
 			throw notFound();
 		}
 		rememberWorkspace(params.workspace, entry);
+		// Opening from the local copy waits for these checks, so the perf budgets time them apart.
+		markOnce(MARK_SERVER_CHECKED);
 		return entry;
 	},
 	component: WorkspaceLayout,
@@ -131,6 +134,7 @@ function useWorkspaceClient(slug: string, workspaceId: string, userId: string) {
 			storageKey: replicaKey(userId, workspaceId),
 			userId,
 			onReject: (error) => report(error),
+			onStoredLoaded: () => markOnce(MARK_LOCAL_COPY_LOADED),
 			// Another tab deleted this device's copy, and this one cannot go on from memory: tabs opened
 			// after it would read an empty database and wait for it. Reloading lets go of what it holds,
 			// and of the lock, and finds out where it belongs now.

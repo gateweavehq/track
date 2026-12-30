@@ -2,8 +2,9 @@
 
 From a fresh clone, this page gets you Track on your own Cloudflare account, at a workers.dev
 address, deployed from the command line, with you signed in as its first account and a workspace
-that holds your first issue. Following this page on 26 November 2026 took about 3 minutes, starting
-from an empty package cache, not counting installing the tools below or signing in to Cloudflare.
+that holds your first issue. Following steps 1 to 7 on 26 November 2026 took about 3 minutes,
+starting from an empty package cache, not counting installing the tools below or signing in to
+Cloudflare. Step 8 turns on the endpoint that AI agents, Gateweave Agents among them, connect to.
 
 This is the shortest path: no custom domain, no sign-in provider and no email. The rest is in
 [self-hosting.md](self-hosting.md).
@@ -14,7 +15,7 @@ This is the shortest path: no custom domain, no sign-in provider and no email. T
   password sign-in; [self-hosting.md](self-hosting.md) has the numbers. R2 must be turned on once in
   the dashboard, under R2 Object Storage, because Track keeps attached files there.
 - [Git](https://git-scm.com/downloads).
-- [Node.js](https://nodejs.org) 24, the version in `.node-version`, and [pnpm](https://pnpm.io/installation) 12.
+- [Node.js](https://nodejs.org) 24, the version in `.node-version`, and [Bun](https://bun.com/docs/installation) 1.5. Bun installs the packages; Node runs Wrangler and Vite.
 - A browser, for signing in to Cloudflare and for Track itself.
 
 ## For AI agents
@@ -56,26 +57,22 @@ through [mcp.md](mcp.md).
 2. Install the dependencies.
 
    ```sh
-   pnpm install
+   bun install
    ```
 
    <details>
    <summary>Expected output</summary>
 
    ```text
-   Packages: +…
-   ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-   Progress: resolved …, reused …, downloaded …, added …, done
+   bun install v1.5.0 (…)
 
-   devDependencies:
-   + @biomejs/biome 2.6.10
-   + typescript 7.0.2
+   + @biomejs/biome@2.6.10
+   + typescript@7.0.2
 
-   Done in …s using pnpm v12.4.2
+   … packages installed […s]
    ```
 
-   Postinstall lines for esbuild and workerd may come before `devDependencies`. The numbers and the
-   time vary with the release and the network.
+   The numbers and the time vary with the release and the network.
 
    </details>
 
@@ -83,7 +80,7 @@ through [mcp.md](mcp.md).
    its request there.
 
    ```sh
-   pnpm wrangler login
+   bun run wrangler login
    ```
 
    <details>
@@ -100,11 +97,11 @@ through [mcp.md](mcp.md).
 4. Deploy.
 
    If your login can reach more than one Cloudflare account, the deploy can't ask which to use, and
-   fails. Run `pnpm wrangler whoami` to see your accounts with their ids, then
+   fails. Run `bun run wrangler whoami` to see your accounts with their ids, then
    `export CLOUDFLARE_ACCOUNT_ID=<id>` for the one to deploy to.
 
    ```sh
-   pnpm run deploy
+   bun run deploy
    ```
 
    Nothing else needs setting first. The deploy builds Track, creates the database, the file bucket and
@@ -221,8 +218,48 @@ through [mcp.md](mcp.md).
 
    </details>
 
+8. Turn on the endpoint for AI agents. Track's MCP endpoint, `/mcp`, stays off until Track knows
+   its own address, because an agent's token is bound to that one address. Until then `/mcp`
+   answers `404`, and Gateweave Agents' **Connect Track** cannot finish. From the repository root,
+   in the same terminal as step 4:
+
+   ```sh
+   bun run wrangler secret put BETTER_AUTH_URL
+   ```
+
+   When Wrangler asks for the value, paste the address from step 4, such as
+   `https://gateweave-track.<your-subdomain>.workers.dev`, with `https://` and without a slash at
+   the end. Wrangler deploys the change at once. It also signs you out once, because the session
+   cookie gets a new name, so sign in to Track again. If you move Track to your own domain later,
+   set `BETTER_AUTH_URL` to that address instead.
+
+   Then check the endpoint, with your address:
+
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://gateweave-track.<your-subdomain>.workers.dev/mcp
+   ```
+
+   <details>
+   <summary>Expected output</summary>
+
+   ```text
+   ...
+   ✨ Success! Uploaded secret BETTER_AUTH_URL
+   ```
+
+   and from `curl`:
+
+   ```text
+   401
+   ```
+
+   `401` means the endpoint is on and asks an agent to sign in. `404` means `BETTER_AUTH_URL` is
+   not set on this Worker yet.
+
+   </details>
+
 ## Next
 
 - [self-hosting.md](self-hosting.md): your own domain, GitHub or single sign-on, email, who may sign
   up, updating and backups.
-- [mcp.md](mcp.md): connect an AI agent to your Track, once `BETTER_AUTH_URL` names your address.
+- [mcp.md](mcp.md): connect an AI agent to your Track at `<your address>/mcp`, which step 8 turned on.

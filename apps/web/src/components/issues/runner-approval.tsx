@@ -74,6 +74,7 @@ export function RunnerApproval({
 	useEffect(() => {
 		load();
 		return () => {
+			// oxlint-disable-next-line react-hooks/exhaustive-deps -- a counter, not a DOM node: answers to an older request are dropped.
 			asked.current++;
 		};
 	}, [load]);
