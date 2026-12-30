@@ -62,6 +62,17 @@ export async function settled(workspace: Workspace) {
 	});
 }
 
+/**
+ * Has the workspace's alarm do nothing until the mock is restored, for a test that looks at what a
+ * run would change. A write can ask for an alarm now, which fires on its own.
+ */
+export async function holdAlarm(workspace: Workspace) {
+	await settled(workspace);
+	return runInDurableObject(workspace, (instance) =>
+		vi.spyOn(instance, "alarm").mockResolvedValue(),
+	);
+}
+
 type Of<T extends ServerMessage["type"]> = Extract<ServerMessage, { type: T }>;
 
 /** Minimal sync client for driving a WorkspaceDO over a real WebSocket. */
