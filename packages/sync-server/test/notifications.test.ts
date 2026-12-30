@@ -21,7 +21,7 @@ import {
 } from "../src";
 import * as schema from "../src/db/schema";
 import { remindDue } from "../src/reminders";
-import { freshWorkspace, SESSION, type Workspace, whole } from "./client";
+import { freshWorkspace, SESSION, settled, type Workspace, whole } from "./client";
 
 const owner: MemberProfile = {
 	id: "user-owner",
@@ -130,17 +130,6 @@ async function emailAt(workspace: Workspace, member: MemberProfile) {
 			.where(sql`${schema.inboxItems.id} = ${privateId(ISSUE_ID, member.id)}`)
 			.get();
 		return row?.emailAt ?? null;
-	});
-}
-
-/**
- * Waits for an alarm run under way, such as one a write asked for, to finish. Each run schedules
- * the next one ahead of now.
- */
-async function settled(workspace: Workspace) {
-	await vi.waitFor(async () => {
-		const alarm = await runInDurableObject(workspace, (_, state) => state.storage.getAlarm());
-		expect(alarm).toBeGreaterThan(Date.now());
 	});
 }
 

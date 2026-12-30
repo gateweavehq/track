@@ -4,7 +4,14 @@ import type { MutationInput } from "@gateweave/track-protocol";
 import { describe, expect, it } from "vitest";
 import { MEMBER_HEADER, type MemberProfile, moveWorkspace, SESSION_HEADER } from "../src";
 import { type MoveManifest, type MoveRows, moveStateAtStart } from "../src/move";
-import { freshWorkspace, SESSION, storedHistory, TestClient, type Workspace } from "./client";
+import {
+	freshWorkspace,
+	SESSION,
+	settled,
+	storedHistory,
+	TestClient,
+	type Workspace,
+} from "./client";
 
 // Moving a workspace to another Durable Object (src/move.ts), as the app does to keep it in a
 // jurisdiction. Local workerd has no jurisdictions, so these move between two names instead: to
@@ -133,6 +140,9 @@ function moveTo(from: Workspace, to: ReturnType<typeof tampered>) {
 describe("moving a workspace", () => {
 	it("copies every row, with its rowid, the versions and the search index", async () => {
 		const from = await filledWorkspace();
+		// Its first alarm notes when compaction is due. Without that, the copy notes it on its own first
+		// run, which can come before the rows are compared.
+		expect(await runDurableObjectAlarm(from)).toBe(true);
 		const to = freshWorkspace();
 		const before = await from.snapshot(owner);
 		const history = await storedHistory(from, "i-1");
@@ -159,7 +169,8 @@ describe("moving a workspace", () => {
 		expect(first?.version).toBe(before.version + 1);
 		expect((await to.issue("i-13"))?.number).toBe(13);
 		client.close();
-		// Its alarm runs there now.
+		// Its alarm runs there now: once on its own, as the move asks, and then as that run planned.
+		await settled(to);
 		expect(await runDurableObjectAlarm(to)).toBe(true);
 	});
 

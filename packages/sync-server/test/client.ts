@@ -13,6 +13,7 @@ import {
 } from "@gateweave/track-protocol";
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
+import { expect, vi } from "vitest";
 import { MEMBER_HEADER, type MemberProfile, SESSION_HEADER, type SocketSession } from "../src";
 import * as schema from "../src/db/schema";
 import { toActivity } from "../src/state";
@@ -47,6 +48,18 @@ export function storedHistory(workspace: Workspace, issueId: string): Promise<Ac
 			.all()
 			.map(toActivity),
 	);
+}
+
+/**
+ * Waits for an alarm run under way, such as one a write asked for, to finish. While it runs, no
+ * alarm is set and `runDurableObjectAlarm` answers false. Each run schedules the next one ahead
+ * of now.
+ */
+export async function settled(workspace: Workspace) {
+	await vi.waitFor(async () => {
+		const alarm = await runInDurableObject(workspace, (_, state) => state.storage.getAlarm());
+		expect(alarm).toBeGreaterThan(Date.now());
+	});
 }
 
 type Of<T extends ServerMessage["type"]> = Extract<ServerMessage, { type: T }>;
