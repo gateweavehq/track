@@ -1,12 +1,13 @@
 import { runInDurableObject } from "cloudflare:test";
 import {
+	type EntityName,
 	MAX_LABELS_PER_ISSUE,
 	MAX_RULE_DEPTH,
 	type MutationInput,
 	RULE_FIRES_PER_HOUR,
 	ruleActorId,
 } from "@gateweave/track-protocol";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { describe, expect, it } from "vitest";
 import type { MemberProfile } from "../src";
@@ -14,12 +15,12 @@ import * as schema from "../src/db/schema";
 import { freshWorkspace, type Workspace, whole } from "./client";
 
 /** The oplog rows of one entity, as the workspace stores them. */
-function oplogActors(workspace: Workspace, entity: string, entityId: string) {
+function oplogActors(workspace: Workspace, entity: EntityName, entityId: string) {
 	return runInDurableObject(workspace, (_, state) =>
 		drizzle(state.storage, { schema })
 			.select({ actorId: schema.oplog.actorId })
 			.from(schema.oplog)
-			.where(eq(schema.oplog.entityId, entityId))
+			.where(and(eq(schema.oplog.entity, entity), eq(schema.oplog.entityId, entityId)))
 			.all()
 			.map((row) => row.actorId),
 	);
@@ -278,7 +279,7 @@ describe("rules", () => {
 	});
 
 	it("fails as a whole when an action does not fit the issue's team", async () => {
-		const { as, ok, createIssue, issue, ruleLogs } = await setup();
+		const { ok, createIssue, issue, ruleLogs } = await setup();
 		await ok(owner, {
 			name: "rule.create",
 			args: {
@@ -408,8 +409,11 @@ describe("rules", () => {
 	it("writes what it does in the oplog as the rule, not as the person who set it off", async () => {
 		const { workspace, ok, createIssue } = await setup();
 		await ok(owner, assignOnBug(coder.id));
-		await createIssue("i-1", { labelIds: ["bug"] });
-		const actors = await oplogActors(workspace, "issue", "i-1");
+		// The owner created the label in setup. Its ID can also be the ID of an issue.
+		await createIssue("bug", { labelIds: ["bug"] });
+		expect(await oplogActors(workspace, "label", "bug")).toContain(owner.id);
+		const actors = await oplogActors(workspace, "issue", "bug");
+		expect(actors).not.toContain(owner.id);
 		expect(actors).toContain(ruleActorId("rule-1"));
 		// The person's own write is still theirs.
 		expect(actors).toContain(alice.id);
