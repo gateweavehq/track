@@ -95,6 +95,29 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         run: bun run build
 
+  windows:
+    needs: changes
+    if: needs.changes.outputs.code != 'false'
+    runs-on: windows-latest
+    defaults:
+      run:
+        # The password reset test starts Bash itself. Keep Git for Windows ahead of WSL on PATH.
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
+      - run: bun run verify
+        env:
+          # Deep temporary paths prevent workerd from opening its test databases on Windows.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+
   # A pull request that adds Durable Object migrations or changes PROTOCOL_VERSION must come
   # after what its base already has, so parallel branches renumber before they merge, not after.
   # It checks the branch's own commit, not the merge GitHub makes, and needs the base's history.

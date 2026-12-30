@@ -521,8 +521,11 @@ export async function startTrack(
 		fetch: (input: string | URL | Request, init?: RequestInit) => fetchIn(0, input, init),
 		fetchIn,
 		/** Sends an oversized request after restoring its exact bytes inside workerd. */
-		fetchLarge: (url: string, init: { method: "POST"; headers: HeadersInit; body: string }) => {
-			const body = Buffer.from(init.body, "utf8");
+		fetchLarge: (
+			url: string,
+			init: { method: "POST" | "PUT"; headers: HeadersInit; body: string | Uint8Array },
+		) => {
+			const body = typeof init.body === "string" ? Buffer.from(init.body, "utf8") : init.body;
 			const headers = new Headers(init.headers);
 			headers.set("x-test-body-sha256", createHash("sha256").update(body).digest("hex"));
 			return mf.dispatchFetch(`http://large-request.test/?to=${encodeURIComponent(url)}`, {

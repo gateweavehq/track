@@ -1453,35 +1453,44 @@ function auditAny() {
 	};
 }
 
-const RUNS = 20_000;
+// Keep all 20,000 seeded inputs per pair. Run them in smaller batches so a busy
+// Windows runner can check the most deeply nested inputs within the normal test limit.
+const BATCH_SIZE = 5_000;
 
 describe("Valibot twins answer as the Zod schemas do", () => {
 	for (const pair of pairs) {
-		it(`${pair.name}: the same decision, output and own messages on ${RUNS} inputs`, () => {
-			let accepted = 0;
-			let refused = 0;
-			for (let run = 0; run < RUNS; run++) {
-				const input = pair.input();
-				const label = `${pair.name} ${JSON.stringify(input)}`;
-				const old = pair.zod.safeParse(input);
-				const next = v.safeParse(pair.twin, input);
-				expect(next.success, label).toBe(old.success);
-				if (old.success && next.success) {
-					accepted++;
-					expect(next.output, label).toStrictEqual(old.data);
-				} else if (!old.success && !next.success) {
-					refused++;
-					const ours = old.error.issues
-						.map((issue) => issue.message)
-						.filter((m) => OUR_MESSAGES.includes(m));
-					const kept = next.issues.map((issue) => issue.message);
-					for (const message of ours) expect(kept, label).toContain(message);
+		it.each([1, 2, 3, 4])(
+			`${pair.name}: the same decision, output and own messages on ${BATCH_SIZE} inputs (batch %i)`,
+			() => {
+				let accepted = 0;
+				let refused = 0;
+				for (let run = 0; run < BATCH_SIZE; run++) {
+					const input = pair.input();
+					const old = pair.zod.safeParse(input);
+					const next = v.safeParse(pair.twin, input);
+					// Avoid building assertion chains and formatting large inputs on every matching value.
+					const label = () => `${pair.name} ${JSON.stringify(input)}`;
+					if (next.success !== old.success) expect(next.success, label()).toBe(old.success);
+					if (old.success && next.success) {
+						accepted++;
+						if (!Object.is(next.output, old.data))
+							expect(next.output, label()).toStrictEqual(old.data);
+					} else if (!old.success && !next.success) {
+						refused++;
+						const ours = old.error.issues
+							.map((issue) => issue.message)
+							.filter((m) => OUR_MESSAGES.includes(m));
+						const kept = next.issues.map((issue) => issue.message);
+						for (const message of ours) {
+							if (!kept.includes(message)) expect(kept, label()).toContain(message);
+						}
+					}
 				}
-			}
-			// Both sides must be exercised, or the comparison proves nothing.
-			expect(accepted, "accepted inputs").toBeGreaterThan(RUNS / 20);
-			expect(refused, "refused inputs").toBeGreaterThan(RUNS / 20);
-		});
+				// Both sides must be exercised, or the comparison proves nothing.
+				expect(accepted, "accepted inputs").toBeGreaterThan(BATCH_SIZE / 20);
+				expect(refused, "refused inputs").toBeGreaterThan(BATCH_SIZE / 20);
+			},
+		);
 	}
 
 	it("takes a question or review request that names nobody only with requires_reply: false (#615)", () => {
