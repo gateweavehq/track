@@ -6,7 +6,7 @@ import type { MemberProfile, WebhookResult } from "../src";
 import * as schema from "../src/db/schema";
 import { ChangeSet } from "../src/log";
 import { randomBelow, revealPanel } from "../src/panels";
-import { freshWorkspace, TestClient } from "./client";
+import { freshWorkspace, holdAlarm, TestClient } from "./client";
 
 function member(id: string, role: MemberProfile["role"]): MemberProfile {
 	return { id, name: `Seat ${id}`, role, email: `${id}@example.com`, image: null };
@@ -194,6 +194,8 @@ it("webhooks get the reveal comments and no hidden position", async () => {
 		runInDurableObject(ws, (_, s) =>
 			s.storage.sql.exec("select event,payload from webhook_deliveries").toArray(),
 		);
+	// A delivery that succeeded keeps its row but not its payload, so none is sent.
+	await holdAlarm(ws);
 	const id = await open();
 	ok(await submit(id, a, secret));
 	expect(JSON.stringify(await deliveries())).not.toContain(secret);
