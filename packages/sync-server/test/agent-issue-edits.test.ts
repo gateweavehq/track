@@ -12,7 +12,7 @@ import { expect, it, vi } from "vitest";
 import migrations from "../drizzle/migrations";
 import { type MemberProfile, moveWorkspace } from "../src";
 import * as schema from "../src/db/schema";
-import { DELIVERY_RETENTION_MS } from "../src/webhooks";
+import { DELIVERY_RETENTION_MS, pruneDeliveries } from "../src/webhooks";
 import { freshWorkspace, TestClient, type Workspace, whole } from "./client";
 
 const owner: MemberProfile = {
@@ -41,6 +41,16 @@ function batch(...activityIds: string[]) {
 		name: "activity.undoBatch",
 		args: { issueId: ISSUE_ID, activityIds },
 	} satisfies MutationInput;
+}
+
+/** Records the bodies a webhook receiver gets; finished deliveries no longer store them. */
+function webhookReceiver() {
+	const bodies: string[] = [];
+	const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+		bodies.push(await new Request(input, init).text());
+		return new Response(null, { status: 204 });
+	});
+	return { fetch, bodies };
 }
 
 it("restores priority and estimate together with the same human write stamp", async () => {
@@ -1177,9 +1187,7 @@ it("never offers undo for an edit that queued a webhook, even after pruning the 
 	expect(await update(agent, "before-hook", { priority: 1 })).toMatchObject({ ok: true });
 	const priority = await target(workspace, "priority");
 	expect(priority.undoUntil).toEqual(expect.any(Number));
-	const fetch = vi
-		.spyOn(globalThis, "fetch")
-		.mockResolvedValue(new Response(null, { status: 204 }));
+	const { fetch, bodies } = webhookReceiver();
 	try {
 		const hook = await workspace.createWebhook(
 			owner,
@@ -1194,19 +1202,28 @@ it("never offers undo for an edit that queued a webhook, even after pruning the 
 		expect(hook.ok).toBe(true);
 		expect(await update(agent, "delivered", { estimate: 5 })).toMatchObject({ ok: true });
 		const edit = await stored(workspace, "delivered");
+		await vi.waitFor(async () => {
+			await runDurableObjectAlarm(workspace);
+			const status = await runInDurableObject(workspace, (_, state) =>
+				drizzle(state.storage, { schema })
+					.select({ status: schema.webhookDeliveries.status })
+					.from(schema.webhookDeliveries)
+					.all()
+					.map((row) => row.status),
+			);
+			expect(status).toEqual(["delivered"]);
+		});
+		expect(bodies).toHaveLength(1);
+		expect(JSON.parse(bodies[0] ?? "")).toMatchObject({
+			data: { version: edit.applied?.version },
+		});
 		await runInDurableObject(workspace, (_, state) => {
 			const db = drizzle(state.storage, { schema });
-			const [delivery] = db.select().from(schema.webhookDeliveries).all();
-			expect(delivery).toBeDefined();
-			expect(JSON.parse(delivery?.payload ?? "{}")).toMatchObject({
-				data: { version: edit.applied?.version },
-			});
 			db.update(schema.webhookDeliveries)
-				.set({ status: "delivered", updatedAt: Date.now() - DELIVERY_RETENTION_MS - 1 })
+				.set({ updatedAt: Date.now() - DELIVERY_RETENTION_MS - 1 })
 				.run();
-			return state.storage.setAlarm(Date.now());
+			pruneDeliveries(db, Date.now());
 		});
-		expect(await runDurableObjectAlarm(workspace)).toBe(true);
 		expect(await workspace.webhooks(owner)).toMatchObject({ ok: true, value: { deliveries: [] } });
 		const activity = await target(workspace, "estimate");
 		expect(activity.undoUntil).toBeUndefined();
@@ -1214,18 +1231,18 @@ it("never offers undo for an edit that queued a webhook, even after pruning the 
 			await workspace.mutate(owner, "owner-client", "undo-delivered", undo(activity.id)),
 		).toMatchObject({ ok: false, reason: "not_found" });
 		const reversed = await ok(owner, "undo-before-hook", undo(priority.id));
-		await runInDurableObject(workspace, (_, state) => {
-			const db = drizzle(state.storage, { schema });
-			const [delivery] = db.select().from(schema.webhookDeliveries).all();
-			expect(JSON.parse(delivery?.payload ?? "{}")).toMatchObject({
-				type: "issue.updated",
-				data: {
-					version: reversed.version,
-					actor: { id: owner.id, type: "person" },
-					issue: { priority: 3 },
-					updatedFrom: { priority: 1 },
-				},
-			});
+		await vi.waitFor(async () => {
+			await runDurableObjectAlarm(workspace);
+			expect(bodies).toHaveLength(2);
+		});
+		expect(JSON.parse(bodies[1] ?? "")).toMatchObject({
+			type: "issue.updated",
+			data: {
+				version: reversed.version,
+				actor: { id: owner.id, type: "person" },
+				issue: { priority: 3 },
+				updatedFrom: { priority: 1 },
+			},
 		});
 	} finally {
 		fetch.mockRestore();
@@ -1234,9 +1251,7 @@ it("never offers undo for an edit that queued a webhook, even after pruning the 
 
 it("coalesces direct edits that queue webhooks and preserves their payload versions", async () => {
 	const { workspace, ok, baseVersion } = await setup();
-	const fetch = vi
-		.spyOn(globalThis, "fetch")
-		.mockResolvedValue(new Response(null, { status: 204 }));
+	const { fetch, bodies } = webhookReceiver();
 	const link = { id: "test", slug: "test", origin: "https://track.test" };
 	const url = "https://hooks.test/updates";
 	try {
@@ -1282,15 +1297,11 @@ it("coalesces direct edits that queue webhooks and preserves their payload versi
 		).toMatchObject({ ok: false, reason: "not_found" });
 		const second = await update(agent, "back", 3, first.version);
 		expect((await workspace.snapshot(owner)).activities).toEqual([eligible]);
-		const deliveries = await runInDurableObject(workspace, (_, state) => {
-			const db = drizzle(state.storage, { schema });
-			return db
-				.select()
-				.from(schema.webhookDeliveries)
-				.orderBy(sql`rowid`)
-				.all()
-				.map(({ payload }) => JSON.parse(payload));
+		await vi.waitFor(async () => {
+			await runDurableObjectAlarm(workspace);
+			expect(bodies).toHaveLength(2);
 		});
+		const deliveries = bodies.map((body) => JSON.parse(body));
 		expect(deliveries).toEqual(
 			[
 				[3, 1],
