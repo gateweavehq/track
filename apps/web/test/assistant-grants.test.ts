@@ -222,7 +222,9 @@ async function register(name: string, from?: string) {
 async function allow(provider: MemoryProvider, cookie: string) {
 	const authorize = provider.authorizationUrl;
 	if (!authorize) throw new Error("The app was never sent to authorize");
-	const toConsent = await track.fetch(authorize, { headers: { cookie } });
+	const toConsent = await track.fetch(authorize, {
+		headers: { cookie, accept: "application/json" },
+	});
 	const consent = new URL(((await toConsent.json()) as { url: string }).url, origin);
 	const decision = await authApi("/oauth2/consent", cookie, {
 		accept: true,

@@ -190,7 +190,9 @@ async function connectExternal(
 	// Ask for every identity scope a client may plausibly request; the external resource itself
 	// decides which of them may reach the token.
 	authorize.searchParams.set("scope", "openid profile email offline_access track:external-read");
-	const toWorkspace = await track.fetch(authorize, { headers: { cookie: person.cookie } });
+	const toWorkspace = await track.fetch(authorize, {
+		headers: { cookie: person.cookie, accept: "application/json" },
+	});
 	expect(toWorkspace.status).toBe(200);
 	const choose = new URL(((await toWorkspace.json()) as { url: string }).url, origin);
 	expect(choose.pathname).toBe("/oauth/workspace");
@@ -514,7 +516,7 @@ describe("the read-only external MCP façade", () => {
 			state: "mixed-default",
 		}).toString();
 		const defaulted = await track.fetch(noScope, {
-			headers: { cookie: owner.cookie },
+			headers: { cookie: owner.cookie, accept: "application/json" },
 			redirect: "manual",
 		});
 		expect(defaulted.status).toBe(200);
@@ -540,6 +542,7 @@ describe("the read-only external MCP façade", () => {
 				cookie: owner.cookie,
 				origin,
 				"content-type": "application/x-www-form-urlencoded",
+				accept: "application/json",
 			},
 			body: postParameters,
 			redirect: "manual",
@@ -636,7 +639,7 @@ describe("the read-only external MCP façade", () => {
 			state: "narrow-default",
 		}).toString();
 		const narrowDefault = await track.fetch(narrowRequest, {
-			headers: { cookie: owner.cookie },
+			headers: { cookie: owner.cookie, accept: "application/json" },
 			redirect: "manual",
 		});
 		expect(narrowDefault.status).toBe(200);
