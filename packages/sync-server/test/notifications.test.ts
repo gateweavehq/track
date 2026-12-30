@@ -227,8 +227,9 @@ describe("inbox email", () => {
 
 		const at = await emailAt(workspace, alice);
 		expect(at).toBeGreaterThanOrEqual(before + EMAIL_DELAY_MS);
-		// The email's time is never sent to the browser.
+		// Delivery timing is never sent to the browser.
 		expect((await workspace.snapshot(alice)).inbox[0]).not.toHaveProperty("emailAt");
+		expect((await workspace.snapshot(alice)).inbox[0]).not.toHaveProperty("pushAt");
 		await alarm(workspace);
 		expect(sent.alice).toEqual([]);
 		// The alarm comes back for it.
