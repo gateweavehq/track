@@ -27,7 +27,7 @@ import {
 	writeRequesterNotices,
 } from "../src/requesters";
 import { sealedKeyId } from "../src/webhook-secrets";
-import { freshWorkspace, SESSION, type Workspace } from "./client";
+import { freshWorkspace, SESSION, settled, type Workspace } from "./client";
 import { webhookSecretSettings } from "./worker";
 
 // What people hear of a decision on a request (TRK-41): the members who follow it, in their
@@ -709,6 +709,12 @@ describe("the notice sweep's exact claim", () => {
 	it("leaves a same-label decision changed during preparation for the next sweep", async () => {
 		const { workspace, as, file, sent } = await setup();
 		const request = await file("Export to PDF", "sam@customer.test");
+		// Declining asks for an alarm now, which fires on its own. Before the decision changes below,
+		// it would mail the first one, so the alarm does nothing until the test runs it.
+		await settled(workspace);
+		const held = await runInDurableObject(workspace, (instance: WorkspaceDO) =>
+			vi.spyOn(instance, "alarm").mockResolvedValue(),
+		);
 		await as(owner, {
 			name: "issue.decline",
 			args: { id: request.id, reply: { id: "c-1", body: "Not now." } },
@@ -745,6 +751,8 @@ describe("the notice sweep's exact claim", () => {
 		expect(row?.notice).toBe("declined");
 		expect(row?.reply).toBe("Actually, never.");
 		// The next sweep mails the decision as it stands, not as it was first read.
+		held.mockRestore();
+		await runInDurableObject(workspace, (_, state) => state.storage.setAlarm(Date.now() + 60_000));
 		await runAlarm(workspace);
 		expect(sent).toHaveLength(1);
 		expect(sent[0]?.reply).toBe("Actually, never.");
