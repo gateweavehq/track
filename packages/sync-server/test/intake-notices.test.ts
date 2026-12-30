@@ -107,16 +107,12 @@ async function setup({ link = true } = {}) {
 }
 
 /**
- * Runs the alarm, which emails decisions, and waits for it to finish. A decision wakes the alarm
- * on its own, so a run may already be under way, in which case there is none to start: then this
- * waits for that run, which schedules the next one ahead of now when it ends.
+ * Runs the alarm, which emails decisions. Entering the object already waits for a run the
+ * runtime started on its own, and `runDurableObjectAlarm` awaits the one it starts, so the
+ * alarm time itself is not a completion signal: continuing work may schedule it for now.
  */
 async function runAlarm(workspace: Workspace) {
 	await runDurableObjectAlarm(workspace);
-	await vi.waitFor(async () => {
-		const alarm = await runInDurableObject(workspace, (_, state) => state.storage.getAlarm());
-		expect(alarm).toBeGreaterThan(Date.now());
-	});
 }
 
 async function proposedDecline(draft: string, agent = triage) {
