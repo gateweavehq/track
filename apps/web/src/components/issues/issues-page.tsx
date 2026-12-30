@@ -9,7 +9,16 @@ import {
 	Search,
 	Table2,
 } from "lucide-react";
-import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type ReactNode,
+	type RefObject,
+	useDeferredValue,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { Button } from "#/components/ui/button";
 import {
 	DropdownMenu,
@@ -108,8 +117,11 @@ export function IssuesPage({
 	const deferredQuery = useDeferredValue(query);
 	const filterRef = useRef<HTMLInputElement>(null);
 	const pageRef = useRef<HTMLDivElement>(null);
-	// A board scrolls inside its columns; a list or a calendar scrolls the page.
-	useDragAutoScroll(pageRef, view !== "board");
+	const toolbarRef = useRef<HTMLDivElement>(null);
+	const toolbarHeight = useHeight(toolbarRef);
+	// A board scrolls inside its columns; a list or a calendar scrolls the page, and so does a
+	// board below an intro.
+	useDragAutoScroll(pageRef, view !== "board" || Boolean(intro));
 
 	useHotkeys({
 		"/": () => filterRef.current?.focus(),
@@ -179,16 +191,22 @@ export function IssuesPage({
 
 	return (
 		<div ref={pageRef} className="flex h-full flex-col overflow-y-auto">
-			<div className="sticky top-0 z-30 shrink-0 bg-background">
-				<header className="flex h-12 items-center gap-2 border-b px-3 sm:px-4">
-					<h1 className="truncate text-sm font-medium">{title}</h1>
-					{badge}
-					<span
-						className="text-sm text-muted-foreground tabular-nums"
-						title={text || filtering ? `${filtered.length} of ${issues.length} issues` : undefined}
-					>
-						{text || filtering ? `${filtered.length}/${issues.length}` : issues.length}
-					</span>
+			<div ref={toolbarRef} className="sticky top-0 z-30 shrink-0 bg-background">
+				{/* On a narrow screen the controls take a row of their own when they do not fit beside
+				    the title, which would otherwise shrink to nothing. */}
+				<header className="flex min-h-12 flex-wrap items-center gap-2 border-b px-3 py-1.5 sm:px-4 xl:flex-nowrap">
+					<div className="flex min-w-0 items-center gap-2">
+						<h1 className="truncate text-sm font-medium">{title}</h1>
+						{badge}
+						<span
+							className="text-sm text-muted-foreground tabular-nums"
+							title={
+								text || filtering ? `${filtered.length} of ${issues.length} issues` : undefined
+							}
+						>
+							{text || filtering ? `${filtered.length}/${issues.length}` : issues.length}
+						</span>
+					</div>
 					<div className="ml-auto flex items-center gap-1.5 sm:gap-2">
 						<div className="relative">
 							<Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -213,7 +231,11 @@ export function IssuesPage({
 							<DisplayMenu display={display} onChange={onDisplayChange} layout={view} />
 						)}
 						<ViewSwitch view={view} onChange={onViewChange} />
-						<Button size="sm" onClick={() => actions.createIssue(issueDefaults)}>
+						<Button
+							size="sm"
+							aria-label="New issue"
+							onClick={() => actions.createIssue(issueDefaults)}
+						>
 							<Plus />
 							<span className="hidden sm:inline">New issue</span>
 						</Button>
@@ -227,7 +249,14 @@ export function IssuesPage({
 			</div>
 			{intro}
 			{view === "board" ? (
-				<div className="min-h-0 flex-1">
+				// Below an intro, the board is as high as the space under the toolbar instead of what the
+				// intro leaves, so the intro scrolls away and the columns get the whole page.
+				<div
+					className={intro && filtered.length > 0 ? "shrink-0" : "min-h-0 flex-1"}
+					style={
+						intro && filtered.length > 0 ? { height: `calc(100% - ${toolbarHeight}px)` } : undefined
+					}
+				>
 					<IssueBoard
 						issues={filtered}
 						display={display}
@@ -257,6 +286,21 @@ export function IssuesPage({
 			)}
 		</div>
 	);
+}
+
+/** An element's height in pixels, kept up to date as its content wraps or changes. */
+function useHeight(ref: RefObject<HTMLElement | null>): number {
+	const [height, setHeight] = useState(0);
+	useLayoutEffect(() => {
+		const element = ref.current;
+		if (!element) return;
+		const measure = () => setHeight(element.offsetHeight);
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [ref]);
+	return height;
 }
 
 const VIEW_OPTIONS: { view: IssueView; label: string; icon: LucideIcon }[] = [
