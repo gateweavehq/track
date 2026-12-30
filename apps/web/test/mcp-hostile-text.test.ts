@@ -148,7 +148,9 @@ async function connectAsPerson(cookie: string): Promise<Client> {
 	const authorize = provider.authorizationUrl;
 	if (!authorize) throw new Error("The client was never sent to authorize");
 	authorize.searchParams.set("scope", "track offline_access");
-	const toConsent = await track.fetch(authorize, { headers: { cookie } });
+	const toConsent = await track.fetch(authorize, {
+		headers: { cookie, accept: "application/json" },
+	});
 	const consent = new URL(((await toConsent.json()) as { url: string }).url, origin);
 	const decision = await authApi("/oauth2/consent", cookie, {
 		accept: true,

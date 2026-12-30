@@ -64,9 +64,10 @@ test("a table picks issues too: all at once, and the closed ones archived", asyn
 	await page.getByRole("button", { name: "Table" }).click();
 	await expect(page.getByRole("link", { name: footer })).toBeVisible();
 
-	// Ctrl/Cmd+A picks every issue shown; the filter field keeps it for its own text.
+	// Ctrl/Cmd+A picks every issue shown; the filter field keeps it for its own text. The
+	// query cannot occur in a title's random suffix, so no stale deferred filter can pick a subset.
 	const bar = page.getByRole("region", { name: "Selected issues" });
-	await page.getByPlaceholder("Filter issues").fill("x");
+	await page.getByPlaceholder("Filter issues").fill("~");
 	await page.keyboard.press("ControlOrMeta+a");
 	await expect(bar).toBeHidden();
 	await page.getByPlaceholder("Filter issues").fill("");

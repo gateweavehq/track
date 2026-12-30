@@ -156,13 +156,17 @@ describe("Client ID Metadata Documents", () => {
 			authorize.searchParams.set("scope", "track offline_access");
 			const unconfigured = new URL(authorize);
 			unconfigured.searchParams.set("client_id", "https://client.example.com/another.json");
-			const refused = await pilot.fetch(unconfigured, { headers: { cookie } });
+			const refused = await pilot.fetch(unconfigured, {
+				headers: { cookie, accept: "application/json" },
+			});
 			const failure = new URL(((await refused.json()) as { url: string }).url, origin);
 			expect(failure.origin).toBe(origin);
 			expect(failure.searchParams.get("error")).toBe("invalid_client");
 			expect(metadataRequests).toHaveLength(0);
 
-			const toConsent = await pilot.fetch(authorize, { headers: { cookie } });
+			const toConsent = await pilot.fetch(authorize, {
+				headers: { cookie, accept: "application/json" },
+			});
 			expect(toConsent.status, "metadata client authorization").toBe(200);
 			const consent = new URL(((await toConsent.json()) as { url: string }).url, origin);
 			expect(consent.pathname).toBe("/oauth/consent");
@@ -227,10 +231,12 @@ describe("MCP over OAuth, in the Workers runtime", () => {
 		if (!authorize) throw new Error("The agent was never sent to authorize");
 		expect(authorize.searchParams.get("resource")).toBe(`${origin}/mcp`);
 
-		// Signed in, the person lands on the consent page and allows the agent. Requests from this
-		// test arrive as fetches (undici sets Sec-Fetch-Mode), so Better Auth answers with where to
-		// go next, as it does for its own client, instead of redirecting.
-		const toConsent = await track.fetch(authorize, { headers: { cookie } });
+		// Signed in, the person lands on the consent page and allows the agent. The test asks for
+		// JSON, so Better Auth answers with where to go next, as it does for its own client,
+		// instead of redirecting.
+		const toConsent = await track.fetch(authorize, {
+			headers: { cookie, accept: "application/json" },
+		});
 		const consent = new URL(((await toConsent.json()) as { url: string }).url, origin);
 		expect(consent.pathname).toBe("/oauth/consent");
 		const decision = await authApi("/oauth2/consent", cookie, {
