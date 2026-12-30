@@ -786,10 +786,18 @@ describe("the sweep under each key configuration", () => {
 		// A decision made on an unsealed deployment, then the key is set to garbage: the sweep
 		// must not generate or persist a plaintext key where the operator means sealing.
 		webhookSecretSettings.SECRETS_KEY = KEY_A;
-		const { workspace, as, file, key, sent } = await decidedRequest();
+		const { workspace, file, key, sent } = await decidedRequest();
 		void key;
 		const second = await file("Dark mode", "lee@customer.test");
-		await as(owner, { name: "issue.accept", args: { id: second.id } });
+		// Seed the decision itself: an accept mutation wakes the alarm, which the runtime may
+		// now run before the test can make the key invalid. The sweep is what is under test.
+		await runInDurableObject(workspace, (_, state) =>
+			drizzle(state.storage, { schema })
+				.update(schema.requesters)
+				.set({ notice: "accepted" })
+				.where(eq(schema.requesters.issueId, second.id))
+				.run(),
+		);
 		webhookSecretSettings.SECRETS_KEY = "not base64 at all!!!";
 		const broken = await restartWorkspace(workspace);
 		await hookNotices(broken, sent);
