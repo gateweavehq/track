@@ -24,7 +24,8 @@ test("a visitor opens a demo workspace and edits it live in two tabs", async ({
 	await explore.click();
 	// The card names Gateweave Cloud too, and stays in the page while it fades out.
 	await expect(explore).toBeHidden();
-	await expect(page.getByRole("link", { name: "Gateweave Cloud" })).toBeVisible();
+	// Exact, so the welcome card's "Use it on Gateweave Cloud" can never collide with the bar's.
+	await expect(page.getByRole("link", { name: "Gateweave Cloud", exact: true })).toBeVisible();
 	await expect(page.getByRole("link", { name: "Deploy your own" })).toBeVisible();
 	const workspace = new URL(page.url()).pathname;
 
