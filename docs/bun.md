@@ -57,6 +57,8 @@ always fails. So does a high one: Bun's report leaves out the paths that an exce
 | `esbuild`     | 0.25.12 | Up to 0.24.2 any website can read a running esbuild dev server (GHSA-67mh-4wv8-2f99). drizzle-kit brings 0.18.20 through `@esbuild-kit/core-utils`, which only transforms and never starts that server. |
 | `cross-spawn` | 7.1.1   | GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f.                                                                                                                                          |
 | `ws` 8        | 8.23.0  | GHSA-37g9-w4hg-h9qr.                                                                                                                                                                                    |
+| `semver` 6    | 6.3.2   | Babel pins an affected patch. GHSA-rfgr-cjwv-66j6.                                                                                                                                                      |
+| `semver` 7    | 7.8.6   | sharp pins an affected patch. GHSA-rfgr-cjwv-66j6.                                                                                                                                                      |
 
 ## Copies made with the Deploy button
 

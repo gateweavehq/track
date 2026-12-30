@@ -401,16 +401,13 @@ describe("attaching files over MCP", () => {
 		const token = file.uploadHeaders["x-track-upload"] ?? "";
 		const fields = fieldsOf(token).map((value, i) => (i === 4 ? size : value));
 		const url = new URL(file.uploadUrl);
-		const answer = await put(
-			file.uploadUrl,
-			new Uint8Array(size),
-			uploadHeaders(file, { ...binary, "x-track-upload": await signToken(fields) }),
-		).then(
-			async (response) => (await response.json()) as unknown,
-			(error: unknown) =>
-				String(error).includes("fetch failed") ? "closed" : Promise.reject(error),
-		);
-		expect([{ error: "Files can be up to 25 MB" }, "closed"]).toContainEqual(answer);
+		const answer = await track.fetchLarge(file.uploadUrl, {
+			method: "PUT",
+			headers: uploadHeaders(file, { ...binary, "x-track-upload": await signToken(fields) }),
+			body: new Uint8Array(size),
+		});
+		expect(answer.status).toBe(413);
+		expect(await answer.json()).toEqual({ error: "Files can be up to 25 MB" });
 		expect(await track.fileKeys(`${acme}/${url.pathname.split("/")[4]}/`)).toEqual([]);
 	});
 
