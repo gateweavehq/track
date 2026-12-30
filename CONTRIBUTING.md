@@ -62,6 +62,20 @@ Fill in the pull request template: it asks how you tested the change and whether
 protocol bump or a migration. You don't need to edit `CHANGELOG.md`; it is written when a
 version is released.
 
+### Running the tests on Windows
+
+Run `bun run verify` from Git Bash so tests that start Bash use Git for Windows.
+If many Worker tests fail at once with `internal error` or `Worker readiness snapshot failed: 500`,
+check the length of the temporary directory path. Miniflare creates a database several folders
+below it. Use a short, writable folder for this run. For example, in Git Bash:
+
+```sh
+temp_dir="$(mktemp -d "$HOME/track-XXXXXX")" || exit 1
+TEMP="$(cygpath -w "$temp_dir")" TMP="$(cygpath -w "$temp_dir")" bun run verify
+```
+
+These settings apply only to that command. The Windows job uses the runner's temporary folder.
+
 ### Intermittent test failures on Windows
 
 These are previous reports to compare against if a test fails on Windows. Run the matching
@@ -70,9 +84,10 @@ command from the repository root to check the file in isolation.
 - The oversized GitHub delivery from [issue #384](https://github.com/gateweavehq/track/issues/384)
   runs in memory. To check the size limit, run
   `bun run --cwd apps/web vitest run src/server/github.test.ts`.
-- For `ECONNRESET` in either MCP Worker test, run
-  `bun run --cwd apps/web vitest run --project worker test/mcp-external.test.ts test/mcp-machine-clients.test.ts`.
-  Their oversized requests now enter the compiled Worker through a test-only workerd binding.
+- For `ECONNRESET` in the MCP or file upload tests, run
+  `bun run --cwd apps/web vitest run --project worker test/mcp-external.test.ts test/mcp-machine-clients.test.ts test/attach-file.test.ts test/files.test.ts`.
+  A test-only workerd binding delivers oversized requests to the compiled Worker so that
+  rejecting a large body early cannot reset the test client's connection.
 - If an auth or database unit test times out during `bun run verify`, wait for the full run to stop,
   then rerun the failing file on its own. For example, run
   `bun run --cwd apps/web vitest run --project unit src/server/auth/config.test.ts`.
