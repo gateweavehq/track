@@ -26,6 +26,7 @@ import {
 	UserRound,
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
+import { toast } from "sonner";
 import { useUnreadInboxCount } from "#/components/inbox/hooks";
 import { MemberAvatar } from "#/components/members/member-avatar";
 import { usePendingInvitationCount } from "#/components/pending-invitations";
@@ -376,9 +377,14 @@ function WorkspaceMenu() {
 	const invitations = usePendingInvitationCount(!demo);
 
 	async function signOut() {
+		// A sign-out that failed leaves the session on this device: say so, and keep the replica.
+		const result = await authClient.signOut();
+		if (result.error) {
+			toast.error("Could not sign out", { description: result.error.message });
+			return;
+		}
 		// Close the replica first so its storage can be deleted.
 		await client.close();
-		await authClient.signOut();
 		clearPendingInvitations();
 		// Workspace replicas are cached per user; leave nothing behind on a shared device.
 		await forgetEverything();

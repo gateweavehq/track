@@ -1,5 +1,6 @@
 import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
+import { toast } from "sonner";
 import { LegalLinks } from "#/components/legal-links";
 import { PendingInvitations } from "#/components/pending-invitations";
 import { Button } from "#/components/ui/button";
@@ -52,7 +53,12 @@ function WorkspacesPage() {
 						variant="ghost"
 						size="sm"
 						onClick={async () => {
-							await authClient.signOut();
+							// A sign-out that failed leaves the session on this device: say so, and stay.
+							const result = await authClient.signOut();
+							if (result.error) {
+								toast.error("Could not sign out", { description: result.error.message });
+								return;
+							}
 							clearPendingInvitations();
 							// Workspace replicas are cached per user; leave nothing behind on a shared device.
 							await forgetEverything();
