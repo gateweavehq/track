@@ -397,7 +397,7 @@ export function createAuth(config: AuthConfig) {
 		async (userId, sessionIds) => config.onSessionsEnded?.(userId, sessionIds),
 		config.runInBackground,
 	);
-	const oidcHooks = oidcDatabaseHooks();
+	const oidcHooks = oidcDatabaseHooks(config.db);
 
 	return betterAuth({
 		secret: config.secret,

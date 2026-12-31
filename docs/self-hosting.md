@@ -490,6 +490,9 @@ sign up at the provider with that address cannot take over the account. Without
 [email](#email) nobody can verify an address in Track, so existing accounts stay with their
 passwords.
 
+A person keeps to one account at the provider. If another one with the same address tries to sign in,
+Track refuses it and the sign-in page says so.
+
 If the provider is down, its button says so, and everything else keeps working. People already
 signed in stay signed in, because Track asks the provider nothing except when someone uses that
 button or the provider signs someone out. With the back-channel logout URI registered, signing out

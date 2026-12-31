@@ -1,7 +1,7 @@
 import type { Account, GenericEndpointContext, Session } from "better-auth";
 import { createAuthEndpoint, NO_STORE_HEADERS } from "better-auth/api";
 import { genericOAuth } from "better-auth/plugins/generic-oauth";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { decodeJwt, errors, jwtVerify } from "jose";
 import * as v from "valibot";
 import { rejectArrays, serverInput } from "../../lib/server-input";
@@ -244,12 +244,13 @@ const NO_TOKENS = {
 
 /**
  * The database hooks sign-in through a provider needs. The account hook keeps none of any provider's
- * tokens, GitHub's included. It is also the only place that sees the ID token, which by then has been
+ * tokens, GitHub's included, and gives a user no second account at the provider.
+ * It is also the only place that sees the ID token, which by then has been
  * checked against the provider's keys and this request's nonce, so it takes the provider's session id
  * from it, for the session row made next in the same request. That row's `oidcSid` is what a logout
  * token names.
  */
-export function oidcDatabaseHooks() {
+export function oidcDatabaseHooks(db: Database) {
 	// By the request's context, which each endpoint call gets a copy of, so that sign-ins running at
 	// once in an isolate cannot take each other's session id.
 	const sessionIds = new WeakMap<object, string>();
@@ -265,9 +266,30 @@ export function oidcDatabaseHooks() {
 		return { data: NO_TOKENS };
 	};
 
+	/** Whether the user already has another of the provider's accounts than this one. */
+	const hasAnotherAccount = async ({ providerId, accountId, userId }: Account) => {
+		if (providerId !== OIDC_PROVIDER) return false;
+		const other = await db
+			.select({ id: schema.account.id })
+			.from(schema.account)
+			.where(
+				and(
+					eq(schema.account.userId, userId),
+					eq(schema.account.providerId, OIDC_PROVIDER),
+					ne(schema.account.accountId, accountId),
+				),
+			)
+			.get();
+		return other !== undefined;
+	};
+
 	return {
 		account: {
-			create: { before: fromProvider },
+			create: {
+				// `false` writes no row, which Better Auth answers with "unable to link account".
+				before: async (account: Account, context: GenericEndpointContext | null) =>
+					(await hasAnotherAccount(account)) ? false : fromProvider(account, context),
+			},
 			update: { before: fromProvider },
 		},
 		session: {
