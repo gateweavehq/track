@@ -8,6 +8,17 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.66.2] - 2026-12-31
+
+Signing in and out says so when it did not work.
+
+### Fixed
+
+- **Signing in without an answer.** When a request got no answer, for example without a connection, the button stayed
+  busy and the page said nothing. It now says so and can be pressed again.
+- **Signing out.** A sign-out that failed looked like one that worked. The page now says so, stays, and keeps the
+  workspace on the device. ([#659](https://github.com/gateweavehq/track/pull/659))
+
 ## [0.66.1] - 2026-12-31
 
 Names in emails no longer turn into links, and a visitor who leaves early can no longer cause errors for others.
