@@ -1678,8 +1678,9 @@ function closeRequest(db: Db, changes: ChangeSet, routing: schema.CommentRow["ro
 		.set({ closedAt: closed.closedAt })
 		.where(eq(schema.comments.id, targetId))
 		.run();
-	// Only replicas are told: the request's text did not change.
-	if (closed.via === "mcp" && findLiveIssue(db, closed.issueId)) {
+	// Only replicas are told: the request's text did not change. They hold no comments of an
+	// archived issue, and get this one as it is now when the issue is restored.
+	if (closed.via === "mcp" && findLiveIssue(db, closed.issueId)?.archivedAt === null) {
 		changes.put("comment", toComment(closed), { quiet: true });
 	}
 }

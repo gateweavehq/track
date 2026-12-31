@@ -138,8 +138,10 @@ function ActivitySection({
 	// The agents' talk goes into a closed log, so a card opens with the work and what waits for
 	// people. Nothing is hidden for good: the log opens with a click, or by itself for a link.
 	const logged = useMemo(() => {
-		const people = personNames(members.values());
-		const ids = personIds(members.values());
+		// Nobody waits for a member who left; the server counts them the same way.
+		const present = [...members.values()].filter((member) => member.removedAt === null);
+		const people = personNames(present);
+		const ids = personIds(present);
 		return comments.filter((comment) =>
 			inAgentLog(comment, members.get(comment.authorId), people, ids),
 		);

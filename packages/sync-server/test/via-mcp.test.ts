@@ -143,6 +143,33 @@ describe("comments that came through MCP", () => {
 			"c-2",
 		]);
 	});
+
+	it("close a request on an archived issue without a word in the public feed", async () => {
+		const { workspace, write } = await setup();
+		await write(owner, {
+			name: "issue.create",
+			args: { id: "issue-2", teamId: "team-1", title: "Elsewhere", sortOrder: "a1" },
+		});
+		await write(
+			alice,
+			comment("c-1", "Which one?", { type: "question", waiting_on: [bob.id] }),
+			"mcp",
+		);
+		await write(owner, {
+			name: "issue.update",
+			args: { id: ISSUE_ID, baseVersion: 0, patch: { status: "done" } },
+		});
+		await write(owner, { name: "issue.archive", args: { id: ISSUE_ID, archived: true } });
+		const before = await workspace.changes();
+		const answer = comment("c-2", "This one", { type: "ack", ack_of: "c-1" });
+		await write(bob, { ...answer, args: { ...answer.args, issueId: "issue-2" } } as MutationInput);
+		const after = await workspace.changes(before.cursor);
+		expect(after.changes.map((change) => "commentId" in change && change.commentId)).toEqual([
+			"c-2",
+		]);
+		await write(owner, { name: "issue.archive", args: { id: ISSUE_ID, archived: false } });
+		expect((await synced(workspace, "c-1"))?.routingState?.open).toBe(false);
+	});
 });
 
 describe("comments typed in the app", () => {
