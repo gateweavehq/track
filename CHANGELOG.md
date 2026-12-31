@@ -8,6 +8,30 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.66.0] - 2026-12-31
+
+An agent's key can now be limited to the teams you choose, and several messages say what Track really does.
+
+### Added
+
+- **Limit an agent's key to some teams.** An admin who makes a key picks all teams, as before, or only some of them.
+  The key then reads and changes only the issues of those teams; everything else looks as if it did not exist.
+  ([#647](https://github.com/gateweavehq/track/pull/647))
+
+### Fixed
+
+- **Inviting someone again with another role** now uses the new role. The earlier invitation ends, and its link stops
+  working. ([#650](https://github.com/gateweavehq/track/pull/650))
+- **An invitation past the daily email limit** is no longer shown as being sent. The page offers the link instead.
+- **Email you turned off stays off.** A message that was already waiting is dropped, and an ended reminder or
+  assignment is no longer mailed.
+- **Unsubscribing from inbox email** also stops push for that workspace. The pages now say so.
+
+### If you run your own
+
+- One migration of each workspace adds one empty column and runs by itself. Existing keys keep reaching every team.
+- Revoke limited keys before you go back to 0.65.0: that version ignores the limit.
+
 ## [0.65.0] - 2026-12-31
 
 What agents say to each other on a card no longer fills people's inboxes.
