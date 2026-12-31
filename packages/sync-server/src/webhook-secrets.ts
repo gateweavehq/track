@@ -33,7 +33,12 @@ export class SecretsKeyError extends Error {
 export const MIN_SECRET_KEY_BYTES = 32;
 const KEY_ID_INFO = new TextEncoder().encode("gateweave-track/webhook-secret-key-id");
 const SALT = new TextEncoder().encode("gateweave-track/webhook-secrets/v1");
-const made = new Map<string, Promise<SecretsKey>>();
+/**
+ * Each key, made once for the isolate. Only a finished key is kept, never its promise: the
+ * runtime settles a promise only in the request that made it, so one from a cancelled request would
+ * leave every later request waiting. Requests at the same moment each make their own.
+ */
+const made = new Map<string, SecretsKey>();
 
 export function toBase64(bytes: Uint8Array): string {
 	return btoa(String.fromCharCode(...bytes));
@@ -65,28 +70,25 @@ function keyBytes(text: string | undefined, name: string): Uint8Array<ArrayBuffe
 	return bytes;
 }
 
-function keyOf(text: string | undefined, name: string): Promise<SecretsKey> | null {
+async function keyOf(text: string | undefined, name: string): Promise<SecretsKey | null> {
 	if (text === undefined) return null;
 	const bytes = keyBytes(text, name);
 	if (!bytes) return null;
-	let key = made.get(text);
-	if (!key) {
-		key = (async () => {
-			const mac = await crypto.subtle.importKey(
-				"raw",
-				bytes,
-				{ name: "HMAC", hash: "SHA-256" },
-				false,
-				["sign"],
-			);
-			const digest = new Uint8Array(await crypto.subtle.sign("HMAC", mac, KEY_ID_INFO));
-			return {
-				id: toBase64(digest.subarray(0, 8)),
-				hkdf: await crypto.subtle.importKey("raw", bytes, "HKDF", false, ["deriveKey"]),
-			};
-		})();
-		made.set(text, key);
-	}
+	const kept = made.get(text);
+	if (kept) return kept;
+	const mac = await crypto.subtle.importKey(
+		"raw",
+		bytes,
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		["sign"],
+	);
+	const digest = new Uint8Array(await crypto.subtle.sign("HMAC", mac, KEY_ID_INFO));
+	const key = {
+		id: toBase64(digest.subarray(0, 8)),
+		hkdf: await crypto.subtle.importKey("raw", bytes, "HKDF", false, ["deriveKey"]),
+	};
+	made.set(text, key);
 	return key;
 }
 
@@ -96,7 +98,7 @@ async function keysOf(settings: SecretsKeySettings): Promise<SecretsKeys> {
 		keyOf(settings.SECRETS_KEY_PREVIOUS, "SECRETS_KEY_PREVIOUS"),
 	]);
 	return {
-		current: current ?? null,
+		current,
 		previous: previous && previous.id !== current?.id ? previous : null,
 	};
 }

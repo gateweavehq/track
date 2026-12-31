@@ -23,23 +23,25 @@ const TTL_SECONDS = 24 * 60 * 60;
 
 const encoder = new TextEncoder();
 
-let cached: { setting: string; key: Promise<VapidKey | null> } | undefined;
+/**
+ * The key read from the setting, or null for one that can't be used. Only a finished key is kept, never its promise: the
+ * runtime settles a promise only in the request that made it, so one from a cancelled request would
+ * leave every later request waiting. Requests at the same moment each make their own.
+ */
+let cached: { setting: string; key: VapidKey | null } | undefined;
 
 /** The server's push key, or null where push is off: no `PUSH_VAPID_KEY`, or the public demo. */
-export function pushKey(): Promise<VapidKey | null> {
+export async function pushKey(): Promise<VapidKey | null> {
 	const setting = env.PUSH_VAPID_KEY;
-	if (!setting || demoEnabled()) return Promise.resolve(null);
-	if (cached?.setting !== setting) {
-		cached = {
-			setting,
-			key: readVapidKey(setting).catch((error: unknown) => {
-				// The message says what is wrong with the setting, never the key.
-				console.error("push: off,", error instanceof Error ? error.message : "unreadable key");
-				return null;
-			}),
-		};
-	}
-	return cached.key;
+	if (!setting || demoEnabled()) return null;
+	if (cached?.setting === setting) return cached.key;
+	const key = await readVapidKey(setting).catch((error: unknown) => {
+		// The message says what is wrong with the setting, never the key.
+		console.error("push: off,", error instanceof Error ? error.message : "unreadable key");
+		return null;
+	});
+	cached = { setting, key };
+	return key;
 }
 
 /** The public key browsers subscribe with, or null where push is off. */
