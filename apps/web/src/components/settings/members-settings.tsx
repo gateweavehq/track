@@ -18,6 +18,7 @@ import { ConfirmDialog } from "#/components/workspace/confirm-dialog";
 import { isAdmin, useMyRole, useWorkspace } from "#/components/workspace/context";
 import { authClient } from "#/lib/auth-client";
 import { formatRelative, formatShortDate } from "#/lib/dates";
+import { inviteWithRole } from "#/lib/invite";
 import {
 	invitationUrl,
 	type PendingInvitation,
@@ -45,6 +46,7 @@ export function MembersSettings({
 	invitations,
 	inviteByEmail,
 	emailEnabled,
+	invitationEmailsSpent,
 	focusInvite,
 }: {
 	members: WorkspaceMember[];
@@ -53,6 +55,8 @@ export function MembersSettings({
 	inviteByEmail: boolean;
 	/** Whether the server sends email at all. */
 	emailEnabled: boolean;
+	/** Whether this user sent as many invitations today as Track emails. */
+	invitationEmailsSpent: boolean;
 	/** Puts the cursor in the invite form, for links like "Invite people". */
 	focusInvite: boolean;
 }) {
@@ -61,7 +65,8 @@ export function MembersSettings({
 	const owners = members.filter((member) => member.role === "owner").length;
 	const myEmail = members.find((member) => member.userId === userId)?.email;
 	// Invitations wait for the inviter's own address to be verified before they are emailed.
-	const verifyFirst = emailEnabled && !inviteByEmail && myEmail ? myEmail : null;
+	const verifyFirst =
+		emailEnabled && !inviteByEmail && !invitationEmailsSpent && myEmail ? myEmail : null;
 	return (
 		<div className="space-y-12">
 			{isAdmin(role) && (
@@ -117,15 +122,21 @@ function InviteSection({
 		setError(null);
 		// `resend` returns the pending invitation for this address, with a fresh expiry, instead
 		// of failing, so asking for a link twice gives the same link (and emails it again).
-		const result = await authClient.organization.inviteMember({
-			email: email.trim(),
+		const result = await inviteWithRole(
+			{
+				invite: (args) =>
+					authClient.organization.inviteMember({ ...args, organizationId, resend: true }),
+				cancel: (invitationId) => authClient.organization.cancelInvitation({ invitationId }),
+			},
+			invitations,
+			email.trim(),
 			role,
-			organizationId,
-			resend: true,
-		});
+		);
 		setPending(false);
 		if (result.error || !result.data) {
 			setError(result.error?.message ?? "Could not create the invitation");
+			// A replaced invitation may already be cancelled, so the list is read again.
+			await router.invalidate();
 			return;
 		}
 		setCreated({ id: result.data.id, email: result.data.email });

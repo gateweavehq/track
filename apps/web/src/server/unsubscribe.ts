@@ -30,7 +30,7 @@ export async function handleUnsubscribeRequest(request: Request): Promise<Respon
 		return page(
 			200,
 			"Stop inbox emails?",
-			"You will no longer get emails about unread news in this workspace. Your inbox stays as it is, and you can turn email back on in your notification settings.",
+			"You will no longer get emails about unread news in this workspace. Push notifications from this workspace stop too. Your inbox stays as it is, and you can turn email back on in your notification settings.",
 			true,
 		);
 	}
@@ -46,7 +46,7 @@ export async function handleUnsubscribeRequest(request: Request): Promise<Respon
 		return page(
 			200,
 			"Inbox emails are off",
-			"You will no longer get emails about unread news in this workspace. You can turn them back on in your notification settings.",
+			"You will no longer get emails about unread news in this workspace. Push notifications from this workspace stop too. You can turn them back on in your notification settings.",
 		);
 	}
 	return page(404, "This link does not work", "You may no longer be a member of the workspace.");

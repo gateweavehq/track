@@ -313,6 +313,35 @@ describe("deciding on a request", () => {
 		const inbox = (await workspace.snapshot(alice)).inbox;
 		expect(inbox.find((item) => item.issueId === "issue-1")).toBeUndefined();
 	});
+
+	it.each([
+		{
+			change: "closing a status",
+			mutation: {
+				name: "status.update",
+				args: { teamId: TEAM_ID, key: "backlog", patch: { category: "canceled" } },
+			},
+		},
+		{
+			change: "removing a status into a closed one",
+			mutation: {
+				name: "status.delete",
+				args: { teamId: TEAM_ID, key: "backlog", moveTo: "canceled" },
+			},
+		},
+	] as const)("leaves no decision to make after $change", async ({ mutation }) => {
+		const { workspace, as } = await setup();
+		await workspace.syncMember(triage);
+		await as(alice, {
+			name: "issue.create",
+			args: { id: "issue-1", teamId: TEAM_ID, title: "Request", sortOrder: "a0", intake: true },
+		});
+		await as(triage, { name: "issue.accept", args: { id: "issue-1" } });
+		expect((await workspace.snapshot(alice)).proposals).toHaveLength(1);
+
+		await as(owner, mutation);
+		expect((await workspace.snapshot(alice)).proposals).toEqual([]);
+	});
 });
 
 // A requester's reply to the decision email becomes a comment on their request (TRK-55).

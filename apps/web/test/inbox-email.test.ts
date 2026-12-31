@@ -100,7 +100,9 @@ describe("inbox email", () => {
 		// Opening the link asks first, so a link scanner changes nothing.
 		const page = await track.fetch(unsubscribe ?? "");
 		expect(page.status).toBe(200);
-		expect(await page.text()).toContain('<form method="post">');
+		const asked = await page.text();
+		expect(asked).toContain('<form method="post">');
+		expect(asked).toContain("Push notifications from this workspace stop too.");
 		expect(await settings()).toMatchObject({ assigned: "email", comment: "email" });
 
 		// A forged or altered link changes nothing.
@@ -117,7 +119,9 @@ describe("inbox email", () => {
 			body: "List-Unsubscribe=One-Click",
 		});
 		expect(done.status).toBe(200);
-		expect(await done.text()).toContain("Inbox emails are off");
+		const told = await done.text();
+		expect(told).toContain("Inbox emails are off");
+		expect(told).toContain("Push notifications from this workspace stop too.");
 		expect(await settings()).toMatchObject({ assigned: "inbox", comment: "inbox" });
 		expect(track.outbound).toEqual([]);
 	});

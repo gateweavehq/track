@@ -296,6 +296,49 @@ describe("inbox email", () => {
 		]);
 	});
 
+	it("drops what waits for a kind of news a person turns away from email", async () => {
+		const { workspace, update, as, sent } = await setup();
+		await as(alice, { name: "issue.subscribe", args: { issueId: ISSUE_ID, subscribed: true } });
+		await as(bob, comment("comment-1"));
+		expect(await emailAt(workspace, alice)).not.toBeNull();
+		// Other kinds still reach email.
+		await workspace.updateNotificationSettings(alice, { comment: "inbox" });
+		expect(await emailAt(workspace, alice)).toBeNull();
+
+		// News by email that news for the inbox alone followed is kept when another kind changes.
+		await update(owner, { assigneeId: alice.id });
+		await update(bob, { status: "in_progress" });
+		const at = await emailAt(workspace, alice);
+		await workspace.updateNotificationSettings(alice, { mention: "off" });
+		expect(await emailAt(workspace, alice)).toBe(at);
+		expect(sent.alice).toEqual([]);
+	});
+
+	it.each([
+		{ news: "a due reminder", ended: "completed", remind: true, patch: { status: "done" } },
+		{ news: "an assignment", ended: "given up", remind: false, patch: { assigneeId: null } },
+	])("leaves out $news the member has since $ended", async ({ remind, patch }) => {
+		const { workspace, update, sent } = await setup();
+		await update(owner, { assigneeId: alice.id, dueDate: "2030-03-04" });
+		if (remind) {
+			await runInDurableObject(workspace, (_, state) => {
+				state.storage.transactionSync(() =>
+					remindDue(drizzle(state.storage, { schema }), Date.parse("2030-03-04T09:00:00Z")),
+				);
+			});
+		}
+		await update(alice, patch);
+		await later(workspace, EMAIL_DELAY_MS);
+		await alarm(workspace);
+		expect(sent.alice).toEqual([]);
+		// Nothing went, so the next news does not wait out the hour between emails.
+		await update(owner, { assigneeId: null });
+		await update(bob, { assigneeId: alice.id, status: "todo" });
+		await later(workspace, EMAIL_DELAY_MS);
+		await alarm(workspace);
+		expect(sent.alice).toHaveLength(1);
+	});
+
 	it("emails a person at most once an hour from a workspace", async () => {
 		const { workspace, update, as, sent } = await setup();
 		await update(owner, { assigneeId: alice.id });

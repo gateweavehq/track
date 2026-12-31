@@ -11,9 +11,10 @@ import {
 	SYSTEM_ACTOR_ID,
 	statusId,
 } from "@gateweave/track-protocol";
-import { and, asc, eq, isNotNull, lte, min } from "drizzle-orm";
+import { and, asc, eq, isNotNull, lte, min, or } from "drizzle-orm";
 import * as schema from "./db/schema";
 import type { Db } from "./state";
+import { isClosedStatus } from "./statuses";
 import { readLink, type WorkspaceLink } from "./webhooks";
 
 /**
@@ -70,8 +71,8 @@ export function readSettings(db: Db, memberId: string): NotificationSettings {
 }
 
 /**
- * Changes a member's settings. When no kind of news reaches email any more, email that is waiting
- * is dropped too.
+ * Changes a member's settings. Email and pushes waiting for a kind of news that no longer reaches
+ * email are dropped, and all of them when no kind does.
  */
 export function updateSettings(
 	db: Db,
@@ -88,14 +89,39 @@ export function updateSettings(
 			set: { levels, updatedAt: now },
 		})
 		.run();
+	const before = { ...DEFAULT_NOTIFICATIONS, ...row?.levels };
 	const settings = { ...DEFAULT_NOTIFICATIONS, ...levels };
-	if (!NOTIFICATION_KINDS.some((kind) => settings[kind] === "email")) {
+	dropWaiting(db, memberId, before, settings);
+	return settings;
+}
+
+function dropWaiting(
+	db: Db,
+	memberId: string,
+	before: NotificationSettings,
+	settings: NotificationSettings,
+): void {
+	const none = !NOTIFICATION_KINDS.some((kind) => settings[kind] === "email");
+	const waiting = db
+		.select()
+		.from(schema.inboxItems)
+		.where(
+			and(
+				eq(schema.inboxItems.memberId, memberId),
+				or(isNotNull(schema.inboxItems.emailAt), isNotNull(schema.inboxItems.pushAt)),
+			),
+		)
+		.all();
+	for (const { id, event } of waiting) {
+		// News for the inbox alone may sit on an item whose email was set by earlier news, so only a
+		// kind this change turned away from email takes its item's email with it.
+		const turnedAway = before[event.type] === "email" && settings[event.type] !== "email";
+		if (!none && !turnedAway) continue;
 		db.update(schema.inboxItems)
-			.set({ emailAt: null })
-			.where(and(eq(schema.inboxItems.memberId, memberId), isNotNull(schema.inboxItems.emailAt)))
+			.set({ emailAt: null, pushAt: null })
+			.where(eq(schema.inboxItems.id, id))
 			.run();
 	}
-	return settings;
 }
 
 /** Turns email off for a member: what went to email goes to the inbox alone. */
@@ -201,6 +227,10 @@ export function takeDueDigests(db: Db, now: number): InboxDigest[] {
 			.where(eq(schema.members.userId, memberId))
 			.get();
 		if (!workspace || !member || member.removedAt !== null || member.role === "agent") continue;
+		const described = items
+			.sort((a, b) => b.updatedAt - a.updatedAt)
+			.flatMap((item) => describe(db, item) ?? []);
+		if (described.length === 0) continue;
 		db.insert(schema.notificationSettings)
 			.values({ memberId, levels: {}, emailedAt: now, updatedAt: now })
 			.onConflictDoUpdate({
@@ -211,12 +241,10 @@ export function takeDueDigests(db: Db, now: number): InboxDigest[] {
 		digests.push({
 			workspace,
 			member: { id: member.userId, name: member.name, email: member.email },
-			items: items
-				.sort((a, b) => b.updatedAt - a.updatedAt)
-				.flatMap((item) => describe(db, item) ?? []),
+			items: described,
 		});
 	}
-	return digests.filter((digest) => digest.items.length > 0);
+	return digests;
 }
 
 function describe(db: Db, item: schema.InboxItemRow): DigestItem | undefined {
@@ -226,6 +254,8 @@ function describe(db: Db, item: schema.InboxItemRow): DigestItem | undefined {
 			number: schema.issues.number,
 			teamId: schema.issues.teamId,
 			team: schema.teams.key,
+			status: schema.issues.status,
+			assigneeId: schema.issues.assigneeId,
 			deletedAt: schema.issues.deletedAt,
 		})
 		.from(schema.issues)
@@ -233,6 +263,12 @@ function describe(db: Db, item: schema.InboxItemRow): DigestItem | undefined {
 		.where(eq(schema.issues.id, item.issueId))
 		.get();
 	if (!issue || issue.deletedAt !== null) return undefined;
+	// A member's own change writes them no news, so what waits may no longer be so.
+	const type = item.event.type;
+	if ((type === "assigned" || type === "due") && issue.assigneeId !== item.memberId) {
+		return undefined;
+	}
+	if (type === "due" && isClosedStatus(db, issue.teamId, issue.status)) return undefined;
 	let comment: string | null = null;
 	const commentId = "commentId" in item.event ? item.event.commentId : null;
 	if (commentId !== null) {

@@ -490,7 +490,12 @@ the digest is sent, and never from the public demo. Each carries `List-Unsubscri
 which Email Service requires. The link (`/api/unsubscribe/:token`, in
 `apps/web/src/server/unsubscribe.ts`) needs no session: its token names the workspace and the
 member and is an HMAC of both under `BETTER_AUTH_SECRET`. A POST, as mail clients send, turns that person's email off in that
-workspace; opening the link shows a page with a button, so link scanners change nothing.
+workspace; opening the link shows a page with a button, so link scanners change nothing. Push follows the
+same levels, so it stops too, and both pages say so.
+
+A kind of news turned away from email takes the email waiting for it. When the digest goes out, a
+due reminder or an assignment the member has since ended (completed, or no longer assigned to
+them) is left out.
 
 ### Rate limits
 
@@ -1558,7 +1563,7 @@ team's intake page (`/$workspace/team/$teamKey/intake`), oldest first. Search fi
   whoever sends it, an accepted proposal included. GitHub leaves requests where they are. A change
   to the workflow that makes a request's status closing, by changing its category or removing it
   into a closed one, takes the request out of intake as declined, with a history entry and no
-  inbox news, as it restores archived issues. A team whose first status closes takes no requests
+  inbox news, and dismisses the open decisions agents proposed on it, as it restores archived issues. A team whose first status closes takes no requests
   from its form or address.
 - **Decisions are stamped.** Accepting into another status and declining stamp the status like
   any change to it, so an offline edit made before them conflicts.
