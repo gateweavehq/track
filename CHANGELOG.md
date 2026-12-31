@@ -29,7 +29,8 @@ An agent's key can now be limited to the teams you choose, and several messages 
 
 ### If you run your own
 
-- One migration of each workspace adds one empty column and runs by itself. Existing keys keep reaching every team.
+- One migration of the shared D1 database (0023) adds one empty column. Apply it before the deploy, as every
+  time. Existing keys keep reaching every team.
 - Revoke limited keys before you go back to 0.65.0: that version ignores the limit.
 
 ## [0.65.0] - 2026-12-31
