@@ -351,6 +351,8 @@ export function fileReply(
 		body: reply.body,
 		routing: null,
 		idempotencyFingerprint: null,
+		via: null,
+		closedAt: null,
 		createdAt: now,
 		updatedAt: now,
 		deletedAt: null,

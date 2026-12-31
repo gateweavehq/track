@@ -338,7 +338,7 @@ export function accessFor(
 				submitPosition: (input) => stub.submitPosition(membership.profile, input),
 				getPanel: (input) => stub.getPanel(membership.profile, input),
 				mutate: (mutation: MutationInput) =>
-					stub.mutate(membership.profile, clientId, uuidv7(), mutation, undoGroup),
+					stub.mutate(membership.profile, clientId, uuidv7(), mutation, undoGroup, "mcp"),
 				fileReport: (mutation: MutationInput) =>
 					stub.fileRequestOnce(membership.profile, clientId, uuidv7(), mutation),
 			};

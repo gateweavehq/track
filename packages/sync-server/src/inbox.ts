@@ -2,10 +2,13 @@ import {
 	EMAIL_DELAY_MS,
 	INTAKE_EMAIL_ACTOR_ID,
 	type InboxEvent,
+	inAgentLog,
 	type MutationArgs,
 	mentionedIds,
 	type NotificationSettings,
 	newMentions,
+	personIds,
+	personNames,
 	privateId,
 	SYSTEM_ACTOR_ID,
 } from "@gateweave/track-protocol";
@@ -14,7 +17,7 @@ import * as schema from "./db/schema";
 import type { ChangeSet } from "./log";
 import { readSettings } from "./notifications";
 import { MutationRejected } from "./rejected";
-import { type Db, toInboxItem, toSubscription, toTeam } from "./state";
+import { type Db, toComment, toInboxItem, toSubscription, toTeam } from "./state";
 import { isClosedStatus } from "./statuses";
 
 /**
@@ -93,7 +96,12 @@ export function notify(db: Db, changes: ChangeSet, actorId: string, imported: bo
 				inbox.subscribe(comment.issueId, actorId);
 				// Those the comment mentions hear of it as a mention, not twice.
 				const told = inbox.mention(comment.issueId, mentionedIds(comment.body), comment.id);
-				inbox.tellSubscribers(comment.issueId, { type: "comment", commentId: comment.id }, told);
+				const news = { type: "comment", commentId: comment.id } as const;
+				inbox.tellWaitedFor(comment, news, told);
+				// What belongs in the agents' log is nobody else's news.
+				if (comment.via !== "mcp" || !inbox.inLog(comment, actorId)) {
+					inbox.tellSubscribers(comment.issueId, news, told);
+				}
 				break;
 			}
 			case "comment.updated": {
@@ -349,6 +357,38 @@ class Inbox {
 		const existing = findSubscription(this.db, issueId, memberId);
 		if (existing?.subscribed || (existing && !force)) return;
 		writeSubscription(this.db, this.changes, issueId, memberId, true);
+	}
+
+	/** Whether a new comment belongs in its card's agent log, by the rule the browser uses. */
+	inLog(comment: schema.CommentRow, authorId: string): boolean {
+		const members = this.db
+			.select({
+				id: schema.members.userId,
+				name: schema.members.name,
+				role: schema.members.role,
+			})
+			.from(schema.members)
+			.where(isNull(schema.members.removedAt))
+			.all();
+		return inAgentLog(
+			toComment(comment),
+			members.find((member) => member.id === authorId),
+			personNames(members),
+			personIds(members),
+		);
+	}
+
+	/**
+	 * Tells the people a request that came through MCP waits for, whether or not they followed the
+	 * issue, and adds them to `told`.
+	 */
+	tellWaitedFor(comment: schema.CommentRow, event: InboxEvent, told: Set<string>): void {
+		if (comment.via !== "mcp" || !comment.routing?.requires_reply) return;
+		for (const memberId of comment.routing.waiting_on) {
+			if (told.has(memberId) || !this.tell(comment.issueId, memberId, event)) continue;
+			this.subscribe(comment.issueId, memberId);
+			told.add(memberId);
+		}
 	}
 
 	subscribed(issueId: string, memberId: string): boolean {

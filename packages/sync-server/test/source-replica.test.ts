@@ -127,6 +127,7 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 		const teamsTable = tables().find(({ name }) => name === "teams");
 		const commentsTable = tables().find(({ name }) => name === "comments");
 		const pullRequestsTable = tables().find(({ name }) => name === "pull_requests");
+		const oplogTable = tables().find(({ name }) => name === "oplog");
 		db.run(sql`drop table panel_seats`);
 		db.run(sql`drop table panels`);
 		db.run(sql`drop table work_run_attempts`);
@@ -149,6 +150,9 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 		db.run(sql`drop table outbound_excluded_issues`);
 		db.run(sql`drop index comments_routed_idx`);
 		db.run(sql`alter table comments drop column routing`);
+		db.run(sql`alter table comments drop column via`);
+		db.run(sql`alter table comments drop column closed_at`);
+		db.run(sql`alter table oplog drop column quiet`);
 		db.run(sql`alter table comments drop column idempotency_fingerprint`);
 		db.run(sql`drop table flows_transitions`);
 		db.run(sql`drop table flows_release_links`);
@@ -157,7 +161,15 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 		db.run(sql`drop table holds`);
 		db.run(sql`alter table pull_requests drop column revision`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
-		const altered = ["activities", "webhooks", "requesters", "teams", "comments", "pull_requests"];
+		const altered = [
+			"activities",
+			"webhooks",
+			"requesters",
+			"teams",
+			"comments",
+			"pull_requests",
+			"oplog",
+		];
 		const previous = tables().filter(({ name }) => !altered.includes(name));
 		await migrate(db, migrations);
 		const current = tables();
@@ -189,6 +201,7 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 		expect(current.find(({ name }) => name === "teams")).toEqual(teamsTable);
 		expect(current.find(({ name }) => name === "comments")).toEqual(commentsTable);
 		expect(current.find(({ name }) => name === "pull_requests")).toEqual(pullRequestsTable);
+		expect(current.find(({ name }) => name === "oplog")).toEqual(oplogTable);
 		expect(
 			current
 				.filter(({ name }) => added.includes(name))
@@ -272,6 +285,9 @@ it("WEB-86: attempts claimed before numbering get their number, and other runs k
 		db.run(sql`drop table outbound_excluded_issues`);
 		db.run(sql`drop index comments_routed_idx`);
 		db.run(sql`alter table comments drop column routing`);
+		db.run(sql`alter table comments drop column via`);
+		db.run(sql`alter table comments drop column closed_at`);
+		db.run(sql`alter table oplog drop column quiet`);
 		db.run(sql`alter table comments drop column idempotency_fingerprint`);
 		db.run(sql`drop table flows_transitions`);
 		db.run(sql`drop table flows_release_links`);
@@ -367,6 +383,9 @@ it("WEB-84: attempts claimed before 0039 get their registration's repository, ot
 		db.run(sql`drop table outbound_excluded_issues`);
 		db.run(sql`drop index comments_routed_idx`);
 		db.run(sql`alter table comments drop column routing`);
+		db.run(sql`alter table comments drop column via`);
+		db.run(sql`alter table comments drop column closed_at`);
+		db.run(sql`alter table oplog drop column quiet`);
 		db.run(sql`alter table comments drop column idempotency_fingerprint`);
 		db.run(sql`drop table flows_transitions`);
 		db.run(sql`drop table flows_release_links`);

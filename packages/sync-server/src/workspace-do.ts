@@ -11,6 +11,7 @@ import {
 	archivedIssuesRequest,
 	auditPageRequest,
 	CloseCode,
+	type CommentVia,
 	claimWorkRunInput,
 	clientMessage,
 	findWorkRunInput,
@@ -883,6 +884,8 @@ export class WorkspaceDO extends DurableObject {
 		mutationId: string,
 		body: unknown,
 		undoGroup?: string,
+		/** Set by the MCP gateway alone, so that what agents write is recorded as such. */
+		via?: "mcp",
 	): Promise<MutateResult> {
 		const profile = memberProfile.parse(member);
 		shortId.parse(clientId);
@@ -900,7 +903,15 @@ export class WorkspaceDO extends DurableObject {
 				profile.role === "agent" && undoGroup && /^[a-f0-9]{64}$/.test(undoGroup)
 					? undoGroup
 					: undefined;
-			const result = await this.#enqueueMutation(row, clientId, mutationId, mutation.output, group);
+			const result = await this.#enqueueMutation(
+				row,
+				clientId,
+				mutationId,
+				mutation.output,
+				group,
+				undefined,
+				via === "mcp" ? via : undefined,
+			);
 			return { ok: true, version: result.version, proposed: result.proposed ?? [] };
 		} catch (error) {
 			if (!(error instanceof MutationRejected)) throw error;
@@ -2048,7 +2059,17 @@ export class WorkspaceDO extends DurableObject {
 		}
 
 		const clientId = state.clientId;
-		void this.#enqueueMutation(member, clientId, id, mutation.output).then(
+		// Agents have no session, so what comes over a socket was typed in the app.
+		const via = member.role === "agent" ? undefined : "app";
+		void this.#enqueueMutation(
+			member,
+			clientId,
+			id,
+			mutation.output,
+			undefined,
+			undefined,
+			via,
+		).then(
 			(result) => {
 				send(ws, { type: "ack", id, version: result.version });
 			},
@@ -2075,6 +2096,7 @@ export class WorkspaceDO extends DurableObject {
 		undoGroup?: string,
 		/** Checked inside the transaction, just before the write: true skips it, writing nothing. */
 		skip?: () => boolean,
+		via?: CommentVia,
 	): Promise<WriteResult> {
 		const task = this.#mutationQueue.then(async () => {
 			const preparation = await this.#prepareMutation(mutation);
@@ -2083,7 +2105,7 @@ export class WorkspaceDO extends DurableObject {
 				const current = revalidateMember(this.#db, member);
 				return applyMutation(
 					this.#db,
-					{ member: current, clientId, undoGroup },
+					{ member: current, clientId, undoGroup, via },
 					mutationId,
 					mutation,
 					Date.now(),

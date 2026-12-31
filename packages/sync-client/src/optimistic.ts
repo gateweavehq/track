@@ -409,7 +409,17 @@ export function applyOptimistic(draft: Draft, pending: PendingMutation, userId: 
 			// A comment on an archived issue never reaches the replica.
 			if (draft.get("comment", id) || !wholeIssue(draft, issueId)) return;
 			const createdAt = Math.min(mutation.args.createdAt ?? now, now);
-			draft.put("comment", { id, issueId, body, authorId: userId, createdAt, updatedAt: now });
+			// What an import brings was not typed here, so the server does not mark it.
+			const via = mutation.args.createdAt === undefined ? ({ via: "app" } as const) : {};
+			draft.put("comment", {
+				id,
+				issueId,
+				body,
+				authorId: userId,
+				createdAt,
+				updatedAt: now,
+				...via,
+			});
 			return;
 		}
 		case "comment.update": {

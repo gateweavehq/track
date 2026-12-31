@@ -302,7 +302,8 @@ class Payloads {
 				data: {
 					...change,
 					comment: {
-						...toComment(event.comment),
+						// How it was written is for replicas; a webhook says what it always said.
+						...toComment({ ...event.comment, via: null }),
 						// Left out when unset, so receivers of ordinary comments see no difference.
 						...(event.comment.routing && { routing: event.comment.routing }),
 					},

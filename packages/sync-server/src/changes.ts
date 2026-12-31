@@ -60,6 +60,7 @@ export async function changePage(
 			and(
 				gt(oplog.version, since),
 				isNull(oplog.audience),
+				isNull(oplog.quiet),
 				inArray(oplog.entity, ["issue", "comment", "proposal"]),
 			),
 		)

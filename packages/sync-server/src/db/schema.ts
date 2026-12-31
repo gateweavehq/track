@@ -10,6 +10,7 @@ import {
 	type AuditDetail,
 	type AuditTargetType,
 	type CommentRouting,
+	type CommentVia,
 	type CycleSettings,
 	ENTITY_NAMES,
 	type InboxEvent,
@@ -235,6 +236,10 @@ export const comments = sqliteTable(
 		body: text("body").notNull(),
 		/** Immutable delivery metadata. Old comments and ordinary chat have none. */
 		routing: text("routing", { mode: "json" }).$type<CommentRouting>(),
+		/** How it was written; null before this was recorded, and for the server's and imports'. */
+		via: text("via").$type<CommentVia>(),
+		/** When an answer or a replacement first closed this request, for replicas. */
+		closedAt: integer("closed_at"),
 		// The body hash at creation. Subsequent edits do not change it.
 		idempotencyFingerprint: text("idempotency_fingerprint"),
 		createdAt: integer("created_at").notNull(),
@@ -497,6 +502,8 @@ export const oplog = sqliteTable("oplog", {
 	actorId: text("actor_id"),
 	/** The only member a private op is for; null for ops every member gets. */
 	audience: text("audience"),
+	/** A row sent again for replicas alone: not a change for the public change feed. */
+	quiet: integer("quiet", { mode: "boolean" }),
 	at: integer("at").notNull(),
 });
 

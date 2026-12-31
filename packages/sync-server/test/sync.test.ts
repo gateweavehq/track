@@ -4700,6 +4700,9 @@ describe("search", () => {
 			db.run(sql`drop table outbound_excluded_issues`);
 			db.run(sql`drop index comments_routed_idx`);
 			db.run(sql`alter table comments drop column routing`);
+			db.run(sql`alter table comments drop column via`);
+			db.run(sql`alter table comments drop column closed_at`);
+			db.run(sql`alter table oplog drop column quiet`);
 			db.run(sql`alter table comments drop column idempotency_fingerprint`);
 			db.run(sql`drop table flows_transitions`);
 			db.run(sql`drop table flows_release_links`);
@@ -4775,6 +4778,9 @@ describe("search", () => {
 			db.run(sql`drop table outbound_excluded_issues`);
 			db.run(sql`drop index comments_routed_idx`);
 			db.run(sql`alter table comments drop column routing`);
+			db.run(sql`alter table comments drop column via`);
+			db.run(sql`alter table comments drop column closed_at`);
+			db.run(sql`alter table oplog drop column quiet`);
 			db.run(sql`alter table comments drop column idempotency_fingerprint`);
 			db.run(sql`drop table flows_transitions`);
 			db.run(sql`drop table flows_release_links`);

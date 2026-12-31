@@ -82,6 +82,8 @@ function postComment(db: Db, changes: ChangeSet, issueId: string, id: string, bo
 		body,
 		routing: null,
 		idempotencyFingerprint: null,
+		via: null,
+		closedAt: null,
 		createdAt: changes.now,
 		updatedAt: changes.now,
 		deletedAt: null,

@@ -1,4 +1,4 @@
-import type { Comment, Member } from "@gateweave/track-protocol";
+import type { Comment, Member } from "./domain";
 
 /** The kind word after a seat header, such as `question` or `review-request`. */
 const KIND = /^\s*([a-z][a-z-]*)/;
@@ -57,30 +57,49 @@ const DECISION = "decision";
 const REQUESTS = new Set(["question", "review-request"]);
 
 /**
- * Whether a comment belongs in a card's closed "Agent log" rather than among its comments.
+ * Whether a comment belongs in a card's closed "Agent log" rather than among its comments, and so
+ * also whether it is news for a person's inbox. The browser and the server share this rule.
  *
- * - A comment with a seat header goes there, unless it is a decision, or a question or review
- *   request whose recipients or "waiting on" line name one of `people`.
- * - Without a header, a comment by an agent member goes there.
+ * - A comment a person typed in the app stays in sight.
+ * - A comment that came through MCP with routing goes there, unless it is a decision, or an open
+ *   question or review request that waits for one of `ids`, the people's.
+ * - Any other comment is read by its text, as are all from before `via` was recorded: one with a
+ *   seat header goes there, unless it is a decision, or a question or review request whose
+ *   recipients or "waiting on" line name one of `people`; without a header, a comment that came
+ *   through MCP or that an agent member wrote goes there.
  *
- * Everything else, and so every comment a person writes in the app, stays in sight: when in
- * doubt, a comment is shown.
+ * When in doubt, a comment is shown.
  */
 export function inAgentLog(
-	comment: Pick<Comment, "body">,
+	comment: Pick<Comment, "body" | "via" | "routingState">,
 	author: Pick<Member, "role"> | undefined,
 	people: readonly string[] = [],
+	ids: ReadonlySet<string> = new Set(),
 ): boolean {
+	if (comment.via === "app") return false;
+	const routing = comment.via === "mcp" ? comment.routingState : undefined;
+	if (routing) {
+		if (routing.type === DECISION) return false;
+		if (!REQUESTS.has(routing.type) || !routing.open) return true;
+		return !routing.waiting_on.some((id) => ids.has(id));
+	}
 	const body = comment.body.trimStart();
 	const firstLine = body.split("\n", 1)[0] ?? "";
 	const header = seatHeader(firstLine, body);
-	if (!header) return author?.role === "agent";
+	if (!header) return comment.via === "mcp" || author?.role === "agent";
 	if (header.kind === DECISION) return false;
 	if (REQUESTS.has(header.kind)) {
 		const addressed = [header.to, WAITING_ON.exec(body)?.[1] ?? ""].join(" ");
 		return !people.some((name) => names(addressed, name));
 	}
 	return true;
+}
+
+/** The ids of the people of a workspace: its members who are not agents. */
+export function personIds(members: Iterable<Pick<Member, "id" | "role">>): Set<string> {
+	const out = new Set<string>();
+	for (const member of members) if (member.role !== "agent") out.add(member.id);
+	return out;
 }
 
 /**
