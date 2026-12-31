@@ -43,8 +43,18 @@ const ADDRESSES = [
 	"Go to HTTP://192.0.2.1",
 	"a@b.example",
 	"пример.рф",
+	"example。com",
+	"example．com",
+	"example｡com",
 ];
-const NAMES = ["Ada Lovelace", "J. R. R. Tolkien", "Acme Inc.", "Release 2.0", "Ali e.g."];
+const NAMES = [
+	"Ada Lovelace",
+	"J. R. R. Tolkien",
+	"Acme Inc.",
+	"Release 2.0",
+	"Ali e.g.",
+	"モーニング娘。ファン",
+];
 
 describe("web addresses in names", () => {
 	it("are refused when a person or a workspace is named", async () => {

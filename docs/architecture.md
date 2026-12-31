@@ -483,7 +483,7 @@ Better Auth sends email after the response, through `waitUntil`. Reset requests 
 the same time whether or not the account exists. Invitations put text chosen by a stranger,
 such as their name and their workspace name, in front of any address, sent from our domain. So
 only inviters who verified their own address trigger an email. Each person can send 100
-invitation emails, counted as each goes out and refilling over a day, and invite-member requests
+invitation emails, counted as each is handed to the mailer and refilling over a day, and invite-member requests
 are rate limited to 20 a minute. Whatever the kind, one address gets at most 5 emails at once and 10 a day; past that, email to it is
 dropped without telling the requester.
 

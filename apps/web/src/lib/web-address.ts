@@ -1,9 +1,12 @@
 // A name is printed in emails to people who never asked for it, and mail programs turn a web
 // address in plain text into a link: `https://…`, `www.…` or a bare `word.tld`.
 
-/** A dot of a web address: the one before an ending of two or more letters, and the one of `www.`. */
+/**
+ * A dot of a web address: the one before an ending of two or more letters, and the one of `www.`. The
+ * full stops of Chinese and Japanese count before a Latin ending only, as they also end a sentence.
+ */
 const ADDRESS_DOT =
-	/(?<=[\p{L}\p{M}\p{N}])\.(?=\p{L}[\p{L}\p{M}]|xn--)|(?<=(?<![\p{L}\p{N}])www)\.(?=[\p{L}\p{N}])/giu;
+	/(?<=[\p{L}\p{M}\p{N}])(?:\.(?=\p{L}[\p{L}\p{M}]|xn--)|[。．｡](?=[a-z]{2}|xn--))|(?<=(?<![\p{L}\p{N}])www)[.。．｡](?=[\p{L}\p{N}])/giu;
 
 /** Whether a mail program could make a link out of some part of this text. */
 export function holdsWebAddress(text: string): boolean {

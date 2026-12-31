@@ -730,7 +730,8 @@ export function createAuth(config: AuthConfig) {
 						if (!inviter.user.emailVerified) return;
 						const origin = appOrigin(config.baseURL, request);
 						if (!origin) return;
-						// Counted here, as one goes out, so that nothing that skips it uses the allowance.
+						// Counted here, so that what is skipped above uses nothing. One the mailer drops, as its
+						// address got too many emails, still counts.
 						if (
 							config.allowInvitationEmail &&
 							!(await config.allowInvitationEmail(inviter.user.id))
