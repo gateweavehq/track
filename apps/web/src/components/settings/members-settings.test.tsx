@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { MembersSettings } from "./members-settings";
 
@@ -8,7 +8,8 @@ vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => vi.fn(),
 }));
 vi.mock("#/components/verify-email", () => ({ VerifyEmailButton: () => null }));
-vi.mock("#/lib/auth-client", () => ({ authClient: {} }));
+const inviteMember = vi.hoisted(() => vi.fn());
+vi.mock("#/lib/auth-client", () => ({ authClient: { organization: { inviteMember } } }));
 vi.mock("#/components/workspace/context", () => ({
 	isAdmin: () => true,
 	useMyRole: () => "owner",
@@ -40,4 +41,34 @@ it("offers the link alone once today's invitation emails are spent", () => {
 	);
 	expect(screen.getByRole("button", { name: "Create invite link" })).toBeTruthy();
 	expect(screen.queryByText(/Verify your email address/)).toBeNull();
+});
+
+it("resends an invitation once while the first press is still sending", async () => {
+	let answer: (value: { data: object; error: null }) => void = () => {};
+	inviteMember.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+	render(
+		<MembersSettings
+			members={[]}
+			invitations={[
+				{
+					id: "invitation-1",
+					email: "ada@example.com",
+					role: "member",
+					expiresAt: Date.now() + 86_400_000,
+				},
+			]}
+			inviteByEmail
+			emailEnabled
+			invitationEmailsSpent={false}
+			focusInvite={false}
+		/>,
+	);
+	const button = screen.getByRole("button", { name: "Resend" });
+	fireEvent.click(button);
+	fireEvent.click(button);
+	expect(inviteMember).toHaveBeenCalledTimes(1);
+	expect(screen.getByRole("button", { name: "Resending…" }).hasAttribute("disabled")).toBe(true);
+	answer({ data: {}, error: null });
+	await waitFor(() => expect(screen.getByRole("button", { name: "Resend" })).toBeTruthy());
+	expect(inviteMember).toHaveBeenCalledTimes(1);
 });

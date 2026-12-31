@@ -1,7 +1,7 @@
 import type { MemberRole, PersonRole } from "@gateweave/track-protocol";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Copy, Ellipsis, Mail } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { toast } from "sonner";
 import { MemberAvatar } from "#/components/members/member-avatar";
 import { InvitationNotice, resentNotice } from "#/components/settings/invitation-notice";
@@ -234,14 +234,26 @@ function InvitationRow({
 	const { id: organizationId } = useWorkspace();
 	const router = useRouter();
 	const [revoking, setRevoking] = useState(false);
+	// One resend at a time: a second press while the first is sending would mail the address twice.
+	// The ref holds before React draws the disabled button, so two presses in one frame send once.
+	const sending = useRef(false);
+	const [resending, setResending] = useState(false);
 
 	async function resend() {
-		const result = await authClient.organization.inviteMember({
-			email: invitation.email,
-			role: invitation.role,
-			organizationId,
-			resend: true,
-		});
+		if (sending.current) return;
+		sending.current = true;
+		setResending(true);
+		const result = await authClient.organization
+			.inviteMember({
+				email: invitation.email,
+				role: invitation.role,
+				organizationId,
+				resend: true,
+			})
+			.finally(() => {
+				sending.current = false;
+				setResending(false);
+			});
 		if (result.error) {
 			toast.error("Could not resend the invitation", { description: result.error.message });
 			return;
@@ -273,8 +285,8 @@ function InvitationRow({
 			</span>
 			<div className="flex gap-1">
 				{byEmail && (
-					<Button variant="ghost" size="sm" onClick={resend}>
-						Resend
+					<Button variant="ghost" size="sm" onClick={resend} disabled={resending}>
+						{resending ? "Resending…" : "Resend"}
 					</Button>
 				)}
 				<Button variant="ghost" size="sm" onClick={() => copyLink(invitation.id)}>
