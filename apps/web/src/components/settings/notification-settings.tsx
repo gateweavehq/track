@@ -116,11 +116,14 @@ export function NotificationSettings({ data }: { data: WorkspaceNotifications })
 	);
 }
 
-function EmailNote({ data }: { data: WorkspaceNotifications }) {
+export function EmailNote({ data }: { data: WorkspaceNotifications }) {
+	// Push follows the same level as email, and goes out whether or not an email can.
 	if (data.email === "off") {
 		return (
 			<p className="rounded-lg border bg-muted/40 p-3 text-sm">
-				This server sends no email, so news reaches your inbox alone.
+				{data.push
+					? "This server sends no email, so news reaches your inbox. Kinds set to Inbox and email also show on devices with push on."
+					: "This server sends no email, so news reaches your inbox alone."}
 			</p>
 		);
 	}
@@ -128,7 +131,7 @@ function EmailNote({ data }: { data: WorkspaceNotifications }) {
 		return (
 			<p className="rounded-lg border bg-muted/40 p-3 text-sm">
 				No email is sent until you verify {data.address}. The email you got when you signed up has
-				the link.
+				the link.{data.push && " Kinds set to Inbox and email still show on devices with push on."}
 			</p>
 		);
 	}
