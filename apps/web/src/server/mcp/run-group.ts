@@ -5,7 +5,7 @@ const RUN_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]
 /** An optional grouping hint from a caller whose agent key has already been checked. */
 export async function agentRunGroup(
 	request: Request,
-	{ workspaceId, userId, keyId }: AgentByKey,
+	{ workspaceId, userId, keyId }: Pick<AgentByKey, "workspaceId" | "userId" | "keyId">,
 ): Promise<string | undefined> {
 	const id = request.headers.get("X-Gateweave-Run-Id");
 	if (id?.length !== 36 || !RUN_ID.test(id)) return undefined;

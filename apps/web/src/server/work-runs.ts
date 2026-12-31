@@ -87,6 +87,8 @@ export async function handleWorkRunRequest(request: Request): Promise<Response> 
 		return error(401, lookup?.status === "expired" ? "Agent key expired" : "Invalid agent key");
 	}
 	const { agent } = lookup;
+	// Work runs are not split by team yet, so a key limited to teams has none.
+	if (agent.teamIds) return error(404, "Not found");
 	const member = await findMembershipById(db, agent.workspaceId, agent.userId);
 	if (member?.profile.role !== "agent") return error(404, "Not found");
 	const stub = workspaceStub(member);

@@ -1,8 +1,9 @@
 import { type CommentRouting, mentionedIds } from "@gateweave/track-protocol";
-import { and, asc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { commentBodyHash } from "./comment-hash";
 import { comments, issues, members, oplog, proposals, teams } from "./db/schema";
 import { currentVersion, oplogFloor } from "./log";
+import { isOneOf } from "./queries";
 import type { Db } from "./state";
 
 interface Revision {
@@ -43,6 +44,7 @@ export async function changePage(
 	db: Db,
 	since: number | undefined,
 	limit: number,
+	teamIds?: readonly string[],
 ): Promise<ChangePage> {
 	const head = currentVersion(db);
 	const reset = { cursor: head, reset: true, hasMore: false, changes: [] };
@@ -62,6 +64,7 @@ export async function changePage(
 				isNull(oplog.audience),
 				isNull(oplog.quiet),
 				inArray(oplog.entity, ["issue", "comment", "proposal"]),
+				teamIds && notOfOtherTeams(teamIds),
 			),
 		)
 		.orderBy(asc(oplog.version))
@@ -201,6 +204,21 @@ export async function changePage(
 		}
 	}
 	return { cursor, hasMore, reset: false, changes: await Promise.all(changes) };
+}
+
+/**
+ * Leaves out, before the page is cut, every entry known to belong to a team outside the list. An
+ * entry whose row is gone stays in, and resets the reader as it does everyone else.
+ */
+function notOfOtherTeams(teamIds: readonly string[]) {
+	const others = sql`select ${issues.id} from ${issues} where not ${isOneOf(issues.teamId, teamIds)}`;
+	return sql`not (
+		(${oplog.entity} = 'issue' and ${oplog.entityId} in (${others}))
+		or (${oplog.entity} = 'comment' and ${oplog.entityId} in (
+			select ${comments.id} from ${comments} where ${comments.issueId} in (${others})))
+		or (${oplog.entity} = 'proposal' and ${oplog.entityId} in (
+			select ${proposals.id} from ${proposals} where ${proposals.issueId} in (${others})))
+	)`;
 }
 
 /** A header is a compatibility hint only. It never grants authority or determines routing. */

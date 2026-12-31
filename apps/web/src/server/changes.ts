@@ -32,6 +32,7 @@ export async function handleChanges(request: Request): Promise<Response> {
 		await workspaceStub(member).changes(
 			params.has("since") ? Number(params.get("since")) : undefined,
 			limit,
+			agent.teamIds ?? undefined,
 		),
 	);
 }

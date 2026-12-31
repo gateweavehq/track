@@ -35,7 +35,7 @@ import {
 import { authClient } from "#/lib/auth-client";
 import { formatDateTime, formatRelative, formatShortDate } from "#/lib/dates";
 import { send } from "#/lib/mutations";
-import { useMembersById } from "#/lib/queries";
+import { useMembersById, useTeams } from "#/lib/queries";
 
 /** A key just made, shown once. */
 interface NewKey {
@@ -144,11 +144,71 @@ function PersonalMcpSetup({ mcpUrl }: { mcpUrl: string }) {
 	);
 }
 
+/** The teams a new key is limited to; null is all of them. */
+type KeyTeams = string[] | null;
+
+/** Chosen when a key is made. It cannot be changed afterwards: make a new key instead. */
+function KeyTeamsPicker({
+	value,
+	onChange,
+	label,
+}: {
+	value: KeyTeams;
+	onChange: (teams: KeyTeams) => void;
+	label: string;
+}) {
+	const id = useId();
+	const teams = useTeams();
+	return (
+		<fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1">
+			<legend className="sr-only">{label}</legend>
+			<div className="flex items-center gap-2">
+				<Checkbox
+					id={`${id}-all`}
+					checked={value === null}
+					onCheckedChange={(checked) => onChange(checked === true ? null : [])}
+				/>
+				<Label htmlFor={`${id}-all`} className="text-xs font-normal">
+					All teams
+				</Label>
+			</div>
+			{value !== null &&
+				teams.map((team) => (
+					<div key={team.id} className="flex items-center gap-2">
+						<Checkbox
+							id={`${id}-${team.id}`}
+							checked={value.includes(team.id)}
+							onCheckedChange={(checked) =>
+								onChange(
+									checked === true ? [...value, team.id] : value.filter((each) => each !== team.id),
+								)
+							}
+						/>
+						<Label htmlFor={`${id}-${team.id}`} className="text-xs font-normal">
+							{team.name}
+						</Label>
+					</div>
+				))}
+		</fieldset>
+	);
+}
+
+/** How a key's limit reads in the list of keys. */
+function useKeyTeamsLabel() {
+	const teams = useTeams();
+	return (teamIds: KeyTeams) => {
+		if (teamIds === null) return "All teams";
+		const names = teams.filter((team) => teamIds.includes(team.id)).map((team) => team.key);
+		return names.length > 0 ? `Only ${names.join(", ")}` : "No teams left";
+	};
+}
+
 function CreateAgentForm({ onCreated }: { onCreated: (key: NewKey) => void }) {
 	const { id: organizationId } = useWorkspace();
 	const router = useRouter();
 	const [name, setName] = useState("");
 	const [expiresAt, setExpiresAt] = useState("");
+	const [teamIds, setTeamIds] = useState<KeyTeams>(null);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
@@ -160,6 +220,7 @@ function CreateAgentForm({ onCreated }: { onCreated: (key: NewKey) => void }) {
 			organizationId,
 			name: name.trim(),
 			expiresAt: expiresAt ? new Date(expiresAt).getTime() : undefined,
+			teamIds: teamIds ?? undefined,
 		});
 		setPending(false);
 		if (result.error || !result.data) {
@@ -169,6 +230,7 @@ function CreateAgentForm({ onCreated }: { onCreated: (key: NewKey) => void }) {
 		onCreated({ agentName: result.data.agent.name, secret: result.data.key });
 		setName("");
 		setExpiresAt("");
+		setTeamIds(null);
 		await router.invalidate();
 	}
 
@@ -191,11 +253,12 @@ function CreateAgentForm({ onCreated }: { onCreated: (key: NewKey) => void }) {
 					aria-label="First key expiry (optional)"
 					className="sm:w-56"
 				/>
-				<Button type="submit" disabled={pending || !name.trim()}>
+				<Button type="submit" disabled={pending || !name.trim() || teamIds?.length === 0}>
 					<Plus />
 					Create agent
 				</Button>
 			</form>
+			<KeyTeamsPicker value={teamIds} onChange={setTeamIds} label="Teams of the first key" />
 			{error && (
 				<p role="alert" className="text-sm text-destructive">
 					{error}
@@ -281,11 +344,14 @@ function AgentRow({ agent, onNewKey }: { agent: AgentInfo; onNewKey: (key: NewKe
 	const [action, setAction] = useState<"rename" | "delete" | null>(null);
 	const [revoking, setRevoking] = useState<AgentKeyInfo | null>(null);
 	const [keyExpiresAt, setKeyExpiresAt] = useState("");
+	const [keyTeams, setKeyTeams] = useState<KeyTeams>(null);
+	const keyTeamsLabel = useKeyTeamsLabel();
 
 	async function newKey() {
 		const result = await authClient.agents.createKey({
 			agentId: agent.id,
 			expiresAt: keyExpiresAt ? new Date(keyExpiresAt).getTime() : undefined,
+			teamIds: keyTeams ?? undefined,
 		});
 		if (result.error || !result.data) {
 			toast.error("Could not make a key", { description: result.error?.message });
@@ -342,7 +408,7 @@ function AgentRow({ agent, onNewKey }: { agent: AgentInfo; onNewKey: (key: NewKe
 					aria-label={`New key expiry for ${agent.name} (optional)`}
 					className="h-8 w-48 text-xs"
 				/>
-				<Button variant="outline" size="sm" onClick={newKey}>
+				<Button variant="outline" size="sm" onClick={newKey} disabled={keyTeams?.length === 0}>
 					<KeyRound />
 					New key
 				</Button>
@@ -368,6 +434,13 @@ function AgentRow({ agent, onNewKey }: { agent: AgentInfo; onNewKey: (key: NewKe
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</div>
+			<div className="pl-11">
+				<KeyTeamsPicker
+					value={keyTeams}
+					onChange={setKeyTeams}
+					label={`Teams of a new key for ${agent.name}`}
+				/>
+			</div>
 			{agent.keys.length === 0 ? (
 				<p className="pl-11 text-xs text-muted-foreground">
 					No keys. It cannot connect until you make one.
@@ -380,6 +453,7 @@ function AgentRow({ agent, onNewKey }: { agent: AgentInfo; onNewKey: (key: NewKe
 							<span className="text-muted-foreground" title={formatDateTime(key.createdAt)}>
 								Made {formatShortDate(key.createdAt)}
 							</span>
+							<span className="text-muted-foreground">{keyTeamsLabel(key.teamIds)}</span>
 							<span className="text-muted-foreground">
 								{key.expiresAt === null
 									? "No expiry"

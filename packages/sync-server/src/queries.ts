@@ -64,6 +64,8 @@ import { type RequestDecision, requestDecisions } from "./waiting";
 
 export interface IssueQuery {
 	teamId?: string | undefined;
+	/** Only issues of these teams, as a reader limited to teams gets. None means no issues. */
+	teamIds?: readonly string[] | undefined;
 	statuses?: readonly IssueStatus[] | undefined;
 	/** A member's id, or null for unassigned issues. */
 	assigneeId?: string | null | undefined;
@@ -174,7 +176,7 @@ export function findIssuePage(db: Db, query: IssueQuery): IssuePage {
 }
 
 /** Whether the column holds one of these values, given as one bound JSON array. */
-function isOneOf(column: Column, values: readonly string[]): SQL {
+export function isOneOf(column: Column, values: readonly string[]): SQL {
 	return sql`${column} in (select value from json_each(${JSON.stringify([...new Set(values)])}))`;
 }
 
@@ -186,6 +188,7 @@ function findIssueRows(
 ): schema.IssueRow[] {
 	const filters: SQL[] = [isNull(schema.issues.deletedAt)];
 	if (query.teamId !== undefined) filters.push(eq(schema.issues.teamId, query.teamId));
+	if (query.teamIds !== undefined) filters.push(isOneOf(schema.issues.teamId, query.teamIds));
 	// Each list is one bound value: SQL in a Durable Object takes at most 100, and 100 statuses
 	// with 100 cycles, the limit and the offset are more.
 	if (query.statuses?.length) filters.push(isOneOf(schema.issues.status, query.statuses));
@@ -449,6 +452,31 @@ export function findRelations(db: Db, issueId: string): IssueRelation[] {
 		.orderBy(asc(schema.relations.createdAt), asc(schema.relations.id))
 		.all()
 		.map(toRelation);
+}
+
+/** The teams that have a live issue in each project, by project id. */
+export function findProjectTeams(db: Db): Record<string, string[]> {
+	const teams: Record<string, string[]> = {};
+	for (const { projectId, teamId } of db
+		.selectDistinct({ projectId: schema.issues.projectId, teamId: schema.issues.teamId })
+		.from(schema.issues)
+		.where(and(isNotNull(schema.issues.projectId), isNull(schema.issues.deletedAt)))
+		.all()) {
+		if (projectId === null) continue;
+		teams[projectId] ??= [];
+		teams[projectId].push(teamId);
+	}
+	return teams;
+}
+
+/** The team of the issue a comment is on, deleted or not; undefined for no such comment. */
+export function findCommentTeam(db: Db, commentId: string): string | undefined {
+	return db
+		.select({ teamId: schema.issues.teamId })
+		.from(schema.comments)
+		.innerJoin(schema.issues, eq(schema.issues.id, schema.comments.issueId))
+		.where(eq(schema.comments.id, commentId))
+		.get()?.teamId;
 }
 
 /** The largest sort order in use, so a new issue can go after every other one. */
