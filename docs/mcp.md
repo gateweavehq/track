@@ -23,6 +23,36 @@ anyone else's. This page says how to connect and lists every tool the server off
   its own name, can do what members do except create or change projects (that takes a person), and
   connects with the key shown there as `Authorization: Bearer <key>`, with nothing else to set up.
 
+### A key limited to teams
+
+When an admin creates an agent, or chooses **New key** for one under Settings → Agents, the team
+picker is **All teams**. To limit the new key, clear **All teams** and choose one or more teams.
+The choice is fixed when the key is made; to change it, make another key and revoke the old one.
+A key made before this choice existed, or with **All teams**, keeps access to every team.
+
+A limited key connects in exactly the same way. It reads the chosen teams, their statuses, cycles,
+templates and issues, the issues' comments, relations and pull requests, and the change feed and
+waiting list for them. Workspace labels and members stay visible. A project is visible only while
+every issue in it is in the key's teams; a mixed or empty project is hidden. Something of another
+team is not shown and, when named, answers as not found.
+
+Within its teams the key can create and change issues, comment on them, use existing labels, relate
+them to one another, archive them, write project updates in visible projects and take part in
+panels, under the same proposal rules as any agent member. It cannot read or write another team's
+issues, move an issue between teams, or create or change teams, labels, projects or workspace
+settings.
+
+For example, a key limited to `ENG` connects like this, but `get_workspace` lists only `ENG`:
+
+```sh
+claude mcp add --transport http track https://track.gateweave.com/mcp \
+  --header "Authorization: Bearer gwt_..."
+```
+
+To end access, an admin opens Settings → Agents and chooses **Revoke** beside the key. Whatever
+uses it loses access right away; the agent's other keys keep working. Deleting the agent revokes
+all of its keys.
+
 ### Client setup
 
 With Claude Code and Gateweave Cloud, signing in with OAuth:
