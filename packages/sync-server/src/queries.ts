@@ -402,7 +402,7 @@ export function findComments(db: Db, issueId: string): CommentWithRouting[] {
 	return rows.map((row) => {
 		const decision = decisions.get(row.id);
 		return {
-			...toComment(row),
+			...toComment({ ...row, via: null }),
 			...(row.routing && { routing: row.routing }),
 			...(row.routing?.requires_reply && decision && { decision }),
 		};

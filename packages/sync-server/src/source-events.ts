@@ -282,6 +282,8 @@ function addComment(db: Db, changes: ChangeSet, issueId: string, body: string) {
 		body,
 		routing: null,
 		idempotencyFingerprint: null,
+		via: null,
+		closedAt: null,
 		createdAt: changes.now,
 		updatedAt: changes.now,
 		deletedAt: null,

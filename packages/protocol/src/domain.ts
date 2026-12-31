@@ -1,3 +1,4 @@
+import type { CommentRouting } from "./mutations";
 /**
  * Domain entities as they exist on the wire and in the client store.
  * Server-only bookkeeping (field versions, soft-delete markers) never leaves the server.
@@ -326,6 +327,23 @@ export interface Comment {
 	createdAt: number;
 	/** Later than `createdAt` once the comment has been edited. */
 	updatedAt: number;
+	/**
+	 * How it was written: typed in the app by a person, or through MCP. Absent on comments from
+	 * before this was recorded and on those the server or an import wrote.
+	 */
+	via?: CommentVia;
+	/** Where a routed comment that came through MCP stands. */
+	routingState?: CommentRoutingState;
+}
+
+export type CommentVia = "app" | "mcp";
+
+export interface CommentRoutingState {
+	type: CommentRouting["type"];
+	/** Member ids. */
+	waiting_on: string[];
+	/** Whether it asks for a reply that nobody has given yet. */
+	open: boolean;
 }
 
 /**

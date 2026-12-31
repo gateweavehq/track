@@ -1,3 +1,4 @@
+export * from "./agent-log";
 export * from "./audit";
 export * from "./cycles";
 export * from "./display";

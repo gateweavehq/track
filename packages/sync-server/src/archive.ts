@@ -138,7 +138,7 @@ const ARCHIVE_WHOLE_BUDGET = 24 * 1024 * 1024;
  * numbers and flags, with every number at 16 digits and every flag `false`. Measured on real rows
  * in the sync tests, which fail when a column is added or dropped until these follow.
  */
-export const ARCHIVE_ROW_ALLOWANCE = { issue: 400, comment: 96, activity: 121 } as const;
+export const ARCHIVE_ROW_ALLOWANCE = { issue: 400, comment: 103, activity: 121 } as const;
 
 // The columns each kind of row sends, as `toIssue`, `toComment` and `toActivity` shape them.
 const { fieldStamps: _, deletedAt: __, ...issueColumns } = getTableColumns(schema.issues);
@@ -146,6 +146,7 @@ const { fieldStamps: _, deletedAt: __, ...issueColumns } = getTableColumns(schem
 const {
 	deletedAt: ___,
 	idempotencyFingerprint: ____,
+	closedAt: _____,
 	...commentColumns
 } = getTableColumns(schema.comments);
 const activityColumns = getTableColumns(schema.activities);

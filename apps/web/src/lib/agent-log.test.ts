@@ -1,5 +1,5 @@
+import { inAgentLog, personNames } from "@gateweave/track-protocol";
 import { expect, it } from "vitest";
-import { inAgentLog, personNames } from "./agent-log";
 
 const person = { role: "member" as const };
 const agent = { role: "agent" as const };
@@ -122,4 +122,26 @@ it("keeps a person's reference links in sight", () => {
 	expect(
 		inAgentLog(comment("[Codex → Product] status · x\n\n[ref]: https://example.com"), person),
 	).toBe(true);
+});
+
+it("reads how a comment was written, and what it asks of whom, when that was recorded", () => {
+	const ids = new Set(["maya"]);
+	const routing = { type: "question" as const, waiting_on: ["maya"], open: true };
+	const seatHeaded = comment("[Codex → Product] status · x");
+	expect(inAgentLog({ ...seatHeaded, via: "app" }, person, [], ids)).toBe(false);
+	expect(inAgentLog({ body: "Done.", via: "mcp" }, person, [], ids)).toBe(true);
+	expect(inAgentLog({ body: "Which?", via: "mcp", routingState: routing }, person, [], ids)).toBe(
+		false,
+	);
+	for (const changed of [
+		{ ...routing, open: false },
+		{ ...routing, waiting_on: ["a-seat"] },
+		{ ...routing, type: "status" as const },
+	]) {
+		expect(inAgentLog({ body: "x", via: "mcp", routingState: changed }, person, [], ids)).toBe(
+			true,
+		);
+	}
+	const decided = { ...routing, type: "decision" as const, open: false };
+	expect(inAgentLog({ body: "x", via: "mcp", routingState: decided }, agent, [], ids)).toBe(false);
 });

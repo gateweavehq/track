@@ -8,7 +8,13 @@ import type {
 	RelationKind,
 	WorkflowStatus,
 } from "@gateweave/track-protocol";
-import { isIssueUndoChange, MAX_BATCH_UNDO_ACTIVITIES } from "@gateweave/track-protocol";
+import {
+	inAgentLog,
+	isIssueUndoChange,
+	MAX_BATCH_UNDO_ACTIVITIES,
+	personIds,
+	personNames,
+} from "@gateweave/track-protocol";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import { useSyncClient, useSyncStatus } from "@gateweave/track-sync-client/react";
 import {
@@ -49,7 +55,6 @@ import { Textarea } from "#/components/ui/textarea";
 import { ConfirmDialog } from "#/components/workspace/confirm-dialog";
 import { isAdmin, useMyRole, useWorkspace } from "#/components/workspace/context";
 import { actorName } from "#/lib/actors";
-import { inAgentLog, personNames } from "#/lib/agent-log";
 import { cycleName } from "#/lib/cycles";
 import { formatDateTime, formatDay, formatRelative } from "#/lib/dates";
 import { MOD_LABEL } from "#/lib/hotkeys";
@@ -133,8 +138,13 @@ function ActivitySection({
 	// The agents' talk goes into a closed log, so a card opens with the work and what waits for
 	// people. Nothing is hidden for good: the log opens with a click, or by itself for a link.
 	const logged = useMemo(() => {
-		const people = personNames(members.values());
-		return comments.filter((comment) => inAgentLog(comment, members.get(comment.authorId), people));
+		// Nobody waits for a member who left; the server counts them the same way.
+		const present = [...members.values()].filter((member) => member.removedAt === null);
+		const people = personNames(present);
+		const ids = personIds(present);
+		return comments.filter((comment) =>
+			inAgentLog(comment, members.get(comment.authorId), people, ids),
+		);
 	}, [comments, members]);
 	const entries = useMemo(() => {
 		const inLog = new Set(logged.map((comment) => comment.id));

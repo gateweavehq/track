@@ -1,6 +1,7 @@
 import {
 	type ActivityChange,
 	AGENT_CHANGE_KINDS,
+	type CommentVia,
 	cutText,
 	DECIDABLE_REQUEST_TYPES,
 	displayToStore,
@@ -101,6 +102,8 @@ export interface Actor {
 	member: schema.MemberRow;
 	clientId: string;
 	undoGroup?: string;
+	/** How a comment written now was written; unset for the server's own writes. */
+	via?: CommentVia;
 }
 
 /**
@@ -1644,8 +1647,12 @@ function createComment(
 			}
 		}
 	}
+	// Only a comment written now says how: an import's `createdAt` marks someone else's text.
+	const via = args.createdAt === undefined ? (actor.via ?? null) : null;
 	const row: schema.CommentRow = {
 		...args,
+		via,
+		closedAt: null,
 		routing,
 		idempotencyFingerprint: args.idempotencyFingerprint ?? null,
 		authorId: actor.member.userId,
@@ -1656,7 +1663,26 @@ function createComment(
 	db.insert(schema.comments).values(row).run();
 	indexComment(db, row);
 	changes.put("comment", toComment(row));
+	closeRequest(db, changes, routing);
 	changes.events.push({ type: "comment.created", comment: row });
+}
+
+/** An accepted answer or a replacement closes its request, and replicas hear that it did. */
+function closeRequest(db: Db, changes: ChangeSet, routing: schema.CommentRow["routing"]): void {
+	const targetId = routing?.ack_of ?? routing?.supersedes;
+	if (!targetId) return;
+	const target = findLiveComment(db, targetId);
+	if (!target || target.closedAt !== null) return;
+	const closed = { ...target, closedAt: changes.now };
+	db.update(schema.comments)
+		.set({ closedAt: closed.closedAt })
+		.where(eq(schema.comments.id, targetId))
+		.run();
+	// Only replicas are told: the request's text did not change. They hold no comments of an
+	// archived issue, and get this one as it is now when the issue is restored.
+	if (closed.via === "mcp" && findLiveIssue(db, closed.issueId)?.archivedAt === null) {
+		changes.put("comment", toComment(closed), { quiet: true });
+	}
 }
 
 /** Keep one bounded copy of the text before an edit in issue history. */

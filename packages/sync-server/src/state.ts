@@ -135,9 +135,22 @@ export const toCycle = (cycle: schema.CycleRow): Cycle => cycle;
 export const toComment = ({
 	deletedAt: _,
 	idempotencyFingerprint: _fingerprint,
-	routing: _routing,
+	routing,
+	via,
+	closedAt,
 	...comment
-}: schema.CommentRow): Comment => comment;
+}: schema.CommentRow): Comment => ({
+	...comment,
+	...(via && { via }),
+	...(via === "mcp" &&
+		routing && {
+			routingState: {
+				type: routing.type,
+				waiting_on: routing.waiting_on,
+				open: routing.requires_reply && closedAt === null,
+			},
+		}),
+});
 
 export function toActivity({ undo, ...activity }: schema.ActivityRow): Activity {
 	if (undo === null) return activity;
