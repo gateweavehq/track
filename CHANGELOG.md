@@ -8,6 +8,24 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.64.2] - 2026-12-31
+
+A person keeps to one account at the sign-in provider, and two packages are updated.
+
+### Security
+
+- **One provider account for each person.** If you sign in through an OpenID Connect provider, a
+  second provider account with the same address is refused, and the sign-in page says what to do.
+  Joining a password account for the first time works as before.
+  ([#640](https://github.com/gateweavehq/track/pull/640))
+- **`ws` 8.23.4 and `js-yaml` 4.3.3** close known advisories.
+  ([#639](https://github.com/gateweavehq/track/pull/639))
+
+### If you run your own
+
+- There is no migration, and no new variable, secret or binding, so you can go back to 0.64.1
+  without losing anything.
+
 ## [0.64.1] - 2026-12-30
 
 ### Fixed
