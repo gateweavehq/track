@@ -3,7 +3,12 @@ import { createDb } from "../db";
 import { demoEnabled } from "../demo/mode";
 import { mailer } from "../email";
 import { forgetInWorkspaces } from "../erasure";
-import { allowPasswordTry, allowSpentTriesEmail, authRateLimits } from "../rate-limit";
+import {
+	allowInvitationEmail,
+	allowPasswordTry,
+	allowSpentTriesEmail,
+	authRateLimits,
+} from "../rate-limit";
 import { finishWorkspaceDeletion } from "../workspace-deletion";
 import {
 	endSessionsEverywhere,
@@ -133,6 +138,7 @@ function buildAuth() {
 		rateLimitStorage: authRateLimits,
 		allowPasswordTry,
 		allowSpentTriesEmail,
+		allowInvitationEmail,
 	});
 }
 

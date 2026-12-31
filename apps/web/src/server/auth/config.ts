@@ -6,7 +6,7 @@ import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/a
 import { betterAuth } from "better-auth/minimal";
 import { jwt, organization } from "better-auth/plugins";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
-import { and, count, eq, gt } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import * as v from "valibot";
 import { rejectArrays } from "#/lib/server-input";
 import { invitationLink } from "../../lib/invitation-link";
@@ -15,7 +15,7 @@ import type { Database } from "../db";
 import { schema } from "../db";
 import type { Mailer } from "../email/mailer";
 import { invitationEmail, passwordResetEmail, verificationEmail } from "../email/templates";
-import { tellOfChangedPassword, validName, validRename } from "./account-changes";
+import { refuseWebAddress, tellOfChangedPassword, validName, validRename } from "./account-changes";
 import { agentMembers } from "./agents";
 import { auditEventOf, isAuditedPath, type Replaced } from "./audit";
 import { DELETE_ACCOUNT, deleteAccount } from "./delete-account";
@@ -99,6 +99,11 @@ export interface AuthConfig {
 	allowPasswordTry?: ((userId: string) => Promise<boolean>) | undefined;
 	/** Whether this person may be emailed about those tries running out. Never without it. */
 	allowSpentTriesEmail?: ((userId: string) => Promise<boolean>) | undefined;
+	/**
+	 * Whether this person may send one more invitation by email, counting it if so: at most
+	 * `INVITATION_EMAILS_PER_DAY`. No limit of this kind without it.
+	 */
+	allowInvitationEmail?: ((userId: string) => Promise<boolean>) | undefined;
 }
 
 export { EXTERNAL_MCP_SCOPE, MCP_SCOPE } from "./scopes";
@@ -723,12 +728,16 @@ export function createAuth(config: AuthConfig) {
 						// people who proved they own their address send them, and only so many a day;
 						// everyone else shares the link by hand, as before.
 						if (!inviter.user.emailVerified) return;
-						if (await invitationEmailsSpent(config.db, inviter.user.id)) {
+						const origin = appOrigin(config.baseURL, request);
+						if (!origin) return;
+						// Counted here, as one goes out, so that nothing that skips it uses the allowance.
+						if (
+							config.allowInvitationEmail &&
+							!(await config.allowInvitationEmail(inviter.user.id))
+						) {
 							console.warn("auth: invitation email skipped, daily limit reached");
 							return;
 						}
-						const origin = appOrigin(config.baseURL, request);
-						if (!origin) return;
 						await mailer.send({
 							to: email,
 							...invitationEmail({
@@ -743,9 +752,11 @@ export function createAuth(config: AuthConfig) {
 				organizationHooks: {
 					beforeCreateOrganization: async ({ organization }) => {
 						assertSlug(organization.slug ?? "");
+						refuseWebAddress(organization.name ?? "");
 					},
 					beforeUpdateOrganization: async ({ organization }) => {
 						if (organization.slug) assertSlug(organization.slug);
+						if (organization.name) refuseWebAddress(organization.name);
 					},
 					afterUpdateOrganization: async ({ organization }) => {
 						if (organization?.slug) {
@@ -932,24 +943,8 @@ export const INVITATION_LIFETIME_SECONDS = 7 * 24 * 60 * 60;
 /** How long an emailed verification link works. */
 export const VERIFICATION_LIFETIME_SECONDS = 24 * 60 * 60;
 
-/** How many invitations one person can send by email in a day. More still work as links. */
+/** How many invitation emails one person can send in a day. More invitations still work as links. */
 export const INVITATION_EMAILS_PER_DAY = 100;
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/**
- * Whether this person invited too many addresses in the last day for Track to email another. The
- * members page asks too, so that it offers the link rather than saying an email is on its way.
- */
-export async function invitationEmailsSpent(db: Database, inviterId: string): Promise<boolean> {
-	const since = new Date(Date.now() - DAY_MS);
-	const sent = await db
-		.select({ n: count() })
-		.from(schema.invitation)
-		.where(and(eq(schema.invitation.inviterId, inviterId), gt(schema.invitation.createdAt, since)))
-		.get();
-	return (sent?.n ?? 0) > INVITATION_EMAILS_PER_DAY;
-}
 
 /**
  * What the demo refuses over HTTP: everything that makes, signs in to or takes over an account.

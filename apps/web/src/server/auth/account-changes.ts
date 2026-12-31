@@ -1,6 +1,7 @@
 import { APIError } from "better-auth/api";
 import * as v from "valibot";
 import { rejectArrays } from "#/lib/server-input";
+import { holdsWebAddress, NAME_HOLDS_ADDRESS } from "../../lib/web-address";
 import type { Mailer } from "../email/mailer";
 import { passwordChangedEmail } from "../email/templates";
 
@@ -14,10 +15,18 @@ const INVALID_NAME = {
 	message: "Enter a name of at most 100 characters.",
 };
 
+/** Refuses a new name that emails would show as a link. */
+export function refuseWebAddress(name: string) {
+	if (holdsWebAddress(name)) {
+		throw APIError.from("BAD_REQUEST", { code: "INVALID_NAME", message: NAME_HOLDS_ADDRESS });
+	}
+}
+
 /** A name as Track keeps it. Refuses one nobody could show beside what they do. */
 export function validName(value: unknown): string {
 	const parsed = v.safeParse(name, value);
 	if (!parsed.success) throw APIError.from("BAD_REQUEST", INVALID_NAME);
+	refuseWebAddress(parsed.output);
 	return parsed.output;
 }
 
@@ -30,6 +39,7 @@ const rename = rejectArrays(v.strictObject({ name }));
 export function validRename(body: unknown): { name: string } {
 	const parsed = v.safeParse(rename, body);
 	if (!parsed.success) throw APIError.from("BAD_REQUEST", INVALID_NAME);
+	refuseWebAddress(parsed.output.name);
 	return parsed.output;
 }
 
