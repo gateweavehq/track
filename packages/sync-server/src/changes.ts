@@ -137,6 +137,7 @@ export async function changePage(
 			names.set(m.id, m.name);
 		}
 	}
+	const shown = teamIds && routingIdsOfTeams(db, Array.from(commentRows.values()), teamIds);
 	const changes: Promise<Change>[] = [];
 	for (const row of rows) {
 		const comment = row.entity === "comment" ? commentRows.get(row.id) : undefined;
@@ -168,6 +169,7 @@ export async function changePage(
 				: null;
 			const routing = comment.routing;
 			const conflict = routing && header ? headerConflict(first, routing, names) : false;
+			const read = routing && shown ? withOnly(routing, shown) : routing;
 			changes.push(
 				commentBodyHash(comment.body).then(
 					(bodyHash): Change => ({
@@ -177,7 +179,7 @@ export async function changePage(
 						edited: comment.updatedAt > comment.createdAt,
 						header,
 						bodyHash,
-						...(routing && { routing, headerConflict: conflict }),
+						...(read && { routing: read, headerConflict: conflict }),
 						mentions: mentionedIds(comment.body),
 					}),
 				),
@@ -219,6 +221,39 @@ function notOfOtherTeams(teamIds: readonly string[]) {
 		or (${oplog.entity} = 'proposal' and ${oplog.entityId} in (
 			select ${proposals.id} from ${proposals} where ${proposals.issueId} in (${others})))
 	)`;
+}
+
+/** The fields of a routing that name another comment. */
+const COMMENT_REFS = ["ack_of", "supersedes", "rejected_ack_of"] as const;
+
+/** Which of the comments these routings name are on an issue of the teams. */
+function routingIdsOfTeams(
+	db: Db,
+	rows: readonly { routing: CommentRouting | null }[],
+	teamIds: readonly string[],
+): Set<string> {
+	const named = rows.flatMap(({ routing }) =>
+		COMMENT_REFS.flatMap((field) => routing?.[field] ?? []),
+	);
+	return new Set(
+		db
+			.select({ id: comments.id })
+			.from(comments)
+			.innerJoin(issues, eq(issues.id, comments.issueId))
+			.where(and(isOneOf(comments.id, named), isOneOf(issues.teamId, teamIds)))
+			.all()
+			.map((row) => row.id),
+	);
+}
+
+/** The routing without the names of comments that are not in the set. */
+function withOnly(routing: CommentRouting, ids: ReadonlySet<string>): CommentRouting {
+	const kept = { ...routing };
+	for (const field of COMMENT_REFS) {
+		const id = kept[field];
+		if (id !== undefined && !ids.has(id)) delete kept[field];
+	}
+	return kept;
 }
 
 /** A header is a compatibility hint only. It never grants authority or determines routing. */

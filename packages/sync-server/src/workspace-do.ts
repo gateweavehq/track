@@ -861,7 +861,7 @@ export class WorkspaceDO extends DurableObject {
 		return findInsightSource(this.#db, insightScope.parse(scope));
 	}
 
-	projectTeams(): Record<string, string[]> {
+	projectTeams(): Map<string, string[]> {
 		return findProjectTeams(this.#db);
 	}
 

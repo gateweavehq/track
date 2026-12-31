@@ -455,16 +455,18 @@ export function findRelations(db: Db, issueId: string): IssueRelation[] {
 }
 
 /** The teams that have a live issue in each project, by project id. */
-export function findProjectTeams(db: Db): Record<string, string[]> {
-	const teams: Record<string, string[]> = {};
+export function findProjectTeams(db: Db): Map<string, string[]> {
+	// A Map: a project's id is the caller's own and may be "constructor" or "__proto__".
+	const teams = new Map<string, string[]>();
 	for (const { projectId, teamId } of db
 		.selectDistinct({ projectId: schema.issues.projectId, teamId: schema.issues.teamId })
 		.from(schema.issues)
 		.where(and(isNotNull(schema.issues.projectId), isNull(schema.issues.deletedAt)))
 		.all()) {
 		if (projectId === null) continue;
-		teams[projectId] ??= [];
-		teams[projectId].push(teamId);
+		const found = teams.get(projectId);
+		if (found) found.push(teamId);
+		else teams.set(projectId, [teamId]);
 	}
 	return teams;
 }

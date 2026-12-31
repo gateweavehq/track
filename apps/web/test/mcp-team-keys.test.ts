@@ -27,6 +27,7 @@ let person: Client;
 let agent: Client;
 let ownerCookie = "";
 let ownerEmail = "";
+let ownerId = "";
 let organizationId = "";
 let agentId = "";
 let agentKey = "";
@@ -218,6 +219,7 @@ beforeAll(async () => {
 	const owner = await signUp("team-keys-owner@example.com");
 	ownerCookie = owner.cookie;
 	ownerEmail = owner.email;
+	ownerId = owner.id;
 	organizationId = (
 		(await (
 			await authApi("/organization/create", owner.cookie, { name: "Teams", slug })
@@ -524,6 +526,49 @@ describe("a key limited to one team", () => {
 		expect(page.reset).toBe(false);
 		expect(page.changes.length).toBeGreaterThan(0);
 		clean(await response.text());
+	});
+
+	it("is not told the ids of other teams' comments in a routing", async () => {
+		const request = async (key: string, waitingOn: string) =>
+			(
+				await asPerson("add_comment", {
+					key,
+					body: "who takes this?",
+					type: "question",
+					requires_reply: true,
+					waiting_on: [waitingOn],
+				})
+			).id as string;
+		const answered = await request("OPS-1", ownerId);
+		const replaced = await request("OPS-1", ownerId);
+		const notMine = await request("OPS-1", agentId);
+		hidden.push(answered, replaced, notMine);
+		const since = (await sees("list_changes")).cursor;
+		// Three comments of the key's team, each naming a request of the other team.
+		const status = { key: "ENG-1", type: "status", requires_reply: false, waiting_on: [] };
+		for (const target of [{ ack_of: answered }, { supersedes: replaced }, { ack_of: notMine }]) {
+			await asPerson("add_comment", { ...status, body: "done", ...target });
+		}
+
+		await sees("get_issue", { key: "ENG-1" });
+		const changes = await sees("list_changes", { since, limit: 50 });
+		expect(changes.changes).toHaveLength(3);
+		const response = await track.fetch(`${origin}/changes?since=${since}&limit=50`, {
+			headers: { authorization: `Bearer ${agentKey}` },
+		});
+		clean(await response.text());
+
+		// A key without a limit reads them as before.
+		const whole = [
+			await asPerson("get_issue", { key: "ENG-1" }),
+			await asPerson("list_changes", { since, limit: 50 }),
+		];
+		for (const read of whole) {
+			const text = JSON.stringify(read);
+			expect(text).toContain(`"ack_of":"${answered}"`);
+			expect(text).toContain(`"supersedes":"${replaced}"`);
+			expect(text).toContain(`"rejected_ack_of":"${notMine}"`);
+		}
 	});
 
 	it("has no work runs", async () => {

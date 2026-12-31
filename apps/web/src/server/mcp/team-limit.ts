@@ -9,7 +9,7 @@ import type { RoutedComment, WorkspaceAccess } from "./tools";
 /** What the limit has to ask the workspace beyond what the tools do. */
 export interface TeamFacts {
 	/** The teams that have a live issue in each project. */
-	projectTeams(): Promise<Record<string, string[]>>;
+	projectTeams(): Promise<Map<string, string[]>>;
 	/** The team of the issue a comment is on. */
 	commentTeam(commentId: string): Promise<string | undefined>;
 }
@@ -42,7 +42,7 @@ export function limitToTeams(
 	 */
 	const projects = async () =>
 		new Set(
-			Object.entries(await facts.projectTeams())
+			[...(await facts.projectTeams())]
 				.filter(([, teams]) => teams.every((team) => allowed.has(team)))
 				.map(([id]) => id),
 		);
@@ -56,12 +56,28 @@ export function limitToTeams(
 			!(await projects()).has(query.projectId) && { teamIds: [] }),
 	});
 
+	const visibleComment = async (id: string) => {
+		const team = await facts.commentTeam(id);
+		return team !== undefined && allowed.has(team);
+	};
+
+	/** A routing names other comments by id. One on another team's issue is left out. */
+	const routed = async (each: RoutedComment): Promise<RoutedComment> => {
+		if (!each.routing) return each;
+		const routing = { ...each.routing };
+		for (const field of ["ack_of", "supersedes", "rejected_ack_of"] as const) {
+			const id = routing[field];
+			if (id !== undefined && !(await visibleComment(id))) delete routing[field];
+		}
+		return { ...each, routing };
+	};
+
 	/** A closing answer on another team's issue is left out: the request only says it closed. */
-	const comment = async (each: RoutedComment): Promise<RoutedComment> => {
+	const comment = async (given: RoutedComment): Promise<RoutedComment> => {
+		const each = await routed(given);
 		const closer = each.decision?.closedBy;
 		if (!each.decision || !closer) return each;
-		const team = await facts.commentTeam(closer.id);
-		if (team !== undefined && allowed.has(team)) return each;
+		if (await visibleComment(closer.id)) return each;
 		const { closedBy: _, ...decision } = each.decision;
 		return { ...each, decision };
 	};
@@ -182,7 +198,10 @@ export function limitToTeams(
 			return Promise.all(comments.map(comment));
 		},
 		async projectUpdates(projectId) {
-			return (await projects()).has(projectId) ? workspace.projectUpdates(projectId) : [];
+			if (!(await projects()).has(projectId)) return [];
+			const updates = await workspace.projectUpdates(projectId);
+			// Asked again: another team's issue may have joined the project during the read.
+			return (await projects()).has(projectId) ? updates : [];
 		},
 		async insightSource(scope) {
 			const visible =
