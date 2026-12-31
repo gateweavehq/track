@@ -8,6 +8,27 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.66.1] - 2026-12-31
+
+Names in emails no longer turn into links, and a visitor who leaves early can no longer cause errors for others.
+
+### Changed
+
+- **Names.** A new or changed account or workspace name that holds a web address is refused, with a sentence that says
+  so. Names stored earlier stay, and are written in emails without a link.
+
+### Fixed
+
+- **Errors after a cancelled page.** When someone left while the server was still setting up, sign-in, push messages and
+  webhooks could fail for later visitors of the same server instance.
+  ([#653](https://github.com/gateweavehq/track/pull/653), [#654](https://github.com/gateweavehq/track/pull/654))
+- **Invitation emails.** Each email counts towards its sender's 100 a day, also when an invitation is sent again. More
+  invitations still work as links. ([#652](https://github.com/gateweavehq/track/pull/652))
+
+### If you run your own
+
+- No migration and no new setting.
+
 ## [0.66.0] - 2026-12-31
 
 An agent's key can now be limited to the teams you choose, and several messages say what Track really does.
