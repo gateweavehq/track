@@ -357,6 +357,7 @@ let shared: UploadOutbox | null = null;
 
 /** The browser's outbox, shared by every text box that attaches files. */
 export function uploadOutbox(): UploadOutbox {
+	// kept-promise-ok: the outbox is made only in the browser, so no request can end while it waits.
 	shared ??= new UploadOutbox({
 		store: typeof indexedDB === "undefined" ? memoryOutboxStore() : idbOutboxStore(),
 		lock: (run) =>
