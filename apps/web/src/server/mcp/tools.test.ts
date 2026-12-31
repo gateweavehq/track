@@ -307,6 +307,15 @@ class FakeWorkspace implements WorkspaceAccess {
 			proposed.push(proposal);
 			this.proposals_.push(proposal);
 		};
+		// As on the server: an id is made once.
+		const taken =
+			(mutation.name === "issue.create" && this.issues_.some((i) => i.id === mutation.args.id)) ||
+			(mutation.name === "project.create" &&
+				this.projects.some((p) => p.id === mutation.args.id)) ||
+			(mutation.name === "projectUpdate.create" &&
+				this.projectUpdates_.some((u) => u.id === mutation.args.id));
+		if (taken)
+			return { ok: false, reason: "invalid", message: `${mutation.name} id already exists` };
 		if (mutation.name === "issue.create") {
 			const args = mutation.args;
 			const status =
@@ -845,6 +854,74 @@ describe("Track MCP tools", () => {
 			request_edited_after: false,
 			answer_edited_after: true,
 		});
+	});
+
+	it("makes one issue for a retry key: two calls at once, a retry after a lost answer, and refuses other content", async () => {
+		const input = {
+			workspace: "acme",
+			team: "ENG",
+			title: "Login fails",
+			idempotencyKey: "run-7:login",
+		};
+		const both = await Promise.all([call("create_issue", input), call("create_issue", input)]);
+		expect(both.map((result) => result.isError)).toEqual([undefined, undefined]);
+		expect(both[0].structuredContent).toEqual(both[1].structuredContent);
+		expect(workspace.issues_).toHaveLength(1);
+
+		// The first write lands but its answer is lost; the retry gets that issue back.
+		const lostInput = { ...input, title: "Export is slow", idempotencyKey: "run-7:export" };
+		const mutate = workspace.mutate.bind(workspace);
+		const lost = vi.spyOn(workspace, "mutate").mockImplementationOnce(async (mutation) => {
+			await mutate(mutation);
+			return { ok: false, reason: "conflict", message: "Synthetic lost answer" };
+		});
+		expect((await call("create_issue", lostInput)).isError).toBe(true);
+		lost.mockRestore();
+		const retry = await call("create_issue", lostInput);
+		expect(retry.isError).toBeFalsy();
+		expect(retry.structuredContent).toMatchObject({ key: "ENG-2", title: "Export is slow" });
+		expect(workspace.issues_).toHaveLength(2);
+
+		const other = await call("create_issue", { ...input, title: "Something else" });
+		expect(other.isError).toBe(true);
+		expect(JSON.stringify(other.content)).toContain("already names a different or deleted issue");
+		// Without a key, every call makes one, as before; another team is another scope.
+		await created({ title: "Login fails" });
+		await created({ title: "Login fails" });
+		expect(workspace.issues_).toHaveLength(4);
+	});
+
+	it("makes one project and one project update for a retry key", async () => {
+		const project = { workspace: "acme", name: "Docs", idempotencyKey: "plan:docs" };
+		const projects = await Promise.all([
+			call("create_project", project),
+			call("create_project", project),
+		]);
+		expect(projects[0].structuredContent).toEqual(projects[1].structuredContent);
+		expect(workspace.projects).toHaveLength(1);
+		expect((await call("create_project", { ...project, description: "Changed" })).isError).toBe(
+			true,
+		);
+
+		const update = {
+			workspace: "acme",
+			project: "Docs",
+			health: "on_track",
+			body: "Reference done.",
+			idempotencyKey: "weekly:2026-12-28",
+		};
+		const updates = await Promise.all([
+			call("post_project_update", update),
+			call("post_project_update", update),
+		]);
+		expect(updates.map((result) => result.isError)).toEqual([undefined, undefined]);
+		expect(updates[0].structuredContent).toEqual(updates[1].structuredContent);
+		expect(workspace.projectUpdates_).toHaveLength(1);
+		const changed = await call("post_project_update", { ...update, health: "at_risk" });
+		expect(JSON.stringify(changed.content)).toContain(
+			"already names a different or deleted update",
+		);
+		expect(workspace.projectUpdates_).toHaveLength(1);
 	});
 
 	it("recovers an exact comment retry after the first write's reply is lost", async () => {

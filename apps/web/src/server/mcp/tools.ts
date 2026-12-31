@@ -1013,6 +1013,7 @@ export function createTrackServer(
 					.describe(
 						"True files it as a request in the team's intake, out of lists until a person accepts or declines it.",
 					),
+				idempotencyKey: retryKeyInput("issue", "the same team, title and description"),
 			}),
 			outputSchema: issueWriteOutput.extend({ proposed: proposedOutput }),
 			annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -1021,39 +1022,55 @@ export function createTrackServer(
 			run(async () => {
 				const workspace = await open(access, input.workspace);
 				const directory = await workspace.directory();
-				const id = uuidv7();
 				const team = teamId(directory, input.team);
 				const fill =
 					input.template === undefined
 						? EMPTY_FILL
 						: templateFill(directory, findTemplate(directory, team, input.template));
-				const proposed = await apply(workspace, {
-					name: "issue.create",
-					args: {
-						id,
-						teamId: team,
-						title: input.title,
-						description: input.description?.trim() ? input.description : fill.description,
-						...(input.status !== undefined && { status: statusKey(directory, team, input.status) }),
-						priority: input.priority === undefined ? fill.priority : priorityValue(input.priority),
-						assigneeId:
-							input.assignee === undefined
-								? fill.assigneeId
-								: resolveAssignee(directory, workspace.me, input.assignee),
-						projectId: input.project === undefined ? null : projectId(directory, input.project),
-						cycleId: input.cycle === undefined ? null : cycleId(directory, team, input.cycle),
-						labelIds:
-							input.labels === undefined
-								? fill.labelIds
-								: input.labels.map((name) => labelId(directory, name)),
-						parentId:
-							input.parent === undefined ? null : (await findIssue(workspace, input.parent)).id,
-						startDate: input.start_date ?? null,
-						dueDate: input.due_date ?? null,
-						estimate: input.estimate ?? null,
-						sortOrder: generateKeyBetween(await workspace.lastSortOrder(), null),
-						...(input.intake && { intake: true }),
-					},
+				const description = input.description?.trim() ? input.description : fill.description;
+				const { id, proposed } = await makeOnce({
+					workspace,
+					retryKey: input.idempotencyKey,
+					tool: "create_issue",
+					scope: [team],
+					what: "issue",
+					find: (id) => workspace.issue(id),
+					same: (issue) =>
+						issue.teamId === team &&
+						issue.title === input.title &&
+						(issue.description ?? null) === (description ?? null),
+					make: async (id) =>
+						apply(workspace, {
+							name: "issue.create",
+							args: {
+								id,
+								teamId: team,
+								title: input.title,
+								description,
+								...(input.status !== undefined && {
+									status: statusKey(directory, team, input.status),
+								}),
+								priority:
+									input.priority === undefined ? fill.priority : priorityValue(input.priority),
+								assigneeId:
+									input.assignee === undefined
+										? fill.assigneeId
+										: resolveAssignee(directory, workspace.me, input.assignee),
+								projectId: input.project === undefined ? null : projectId(directory, input.project),
+								cycleId: input.cycle === undefined ? null : cycleId(directory, team, input.cycle),
+								labelIds:
+									input.labels === undefined
+										? fill.labelIds
+										: input.labels.map((name) => labelId(directory, name)),
+								parentId:
+									input.parent === undefined ? null : (await findIssue(workspace, input.parent)).id,
+								startDate: input.start_date ?? null,
+								dueDate: input.due_date ?? null,
+								estimate: input.estimate ?? null,
+								sortOrder: generateKeyBetween(await workspace.lastSortOrder(), null),
+								...(input.intake && { intake: true }),
+							},
+						}),
 				});
 				return withProposed(
 					writeSummary(access, workspace, directory, await reread(workspace, id), input.include),
@@ -1546,13 +1563,7 @@ export function createTrackServer(
 				workspace: workspaceInput,
 				key: keyInput,
 				body: z.string().trim().min(1).max(100_000).describe(MENTION_HELP),
-				idempotencyKey: z
-					.string()
-					.regex(/^[A-Za-z0-9._:-]{1,128}$/)
-					.optional()
-					.describe(
-						"Stable key for one comment. Retry with the same issue, author, key and body to get the original comment if its body is unchanged and it still exists.",
-					),
+				idempotencyKey: retryKeyInput("comment", "the same issue and body"),
 			}),
 			outputSchema: commentOutput,
 			annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -1783,6 +1794,7 @@ export function createTrackServer(
 				status: projectStatusInput.default("planned"),
 				lead: leadInput.optional(),
 				target_date: targetDateInput.optional(),
+				idempotencyKey: retryKeyInput("project", "the same name and description"),
 			}),
 			outputSchema: projectOutput,
 			annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -1790,20 +1802,30 @@ export function createTrackServer(
 		(input) =>
 			run(async () => {
 				const workspace = await open(access, input.workspace);
-				const id = uuidv7();
-				await apply(workspace, {
-					name: "project.create",
-					args: {
-						id,
-						name: input.name,
-						description: input.description?.trim() ? input.description : null,
-						status: input.status,
-						leadId:
-							input.lead === undefined
-								? null
-								: resolveAssignee(await workspace.directory(), workspace.me, input.lead),
-						targetDate: input.target_date ?? null,
-					},
+				const description = input.description?.trim() ? input.description : null;
+				const { id } = await makeOnce({
+					workspace,
+					retryKey: input.idempotencyKey,
+					tool: "create_project",
+					scope: [],
+					what: "project",
+					find: async (id) => (await workspace.directory()).projects.find((p) => p.id === id),
+					same: (project) => project.name === input.name && project.description === description,
+					make: async (id) =>
+						apply(workspace, {
+							name: "project.create",
+							args: {
+								id,
+								name: input.name,
+								description,
+								status: input.status,
+								leadId:
+									input.lead === undefined
+										? null
+										: resolveAssignee(await workspace.directory(), workspace.me, input.lead),
+								targetDate: input.target_date ?? null,
+							},
+						}),
 				});
 				return projectView(await workspace.directory(), id);
 			}),
@@ -1879,6 +1901,7 @@ export function createTrackServer(
 					.min(1)
 					.max(100_000)
 					.describe("Markdown: what happened, what comes next, and what is in the way."),
+				idempotencyKey: retryKeyInput("update", "the same project, health and body"),
 			}),
 			outputSchema: projectUpdateOutput,
 			annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -1887,10 +1910,20 @@ export function createTrackServer(
 			run(async () => {
 				const workspace = await open(access, input.workspace);
 				const projectIdValue = projectId(await workspace.directory(), input.project);
-				const id = uuidv7();
-				await apply(workspace, {
-					name: "projectUpdate.create",
-					args: { id, projectId: projectIdValue, health: input.health, body: input.body },
+				const { id } = await makeOnce({
+					workspace,
+					retryKey: input.idempotencyKey,
+					tool: "post_project_update",
+					scope: [projectIdValue],
+					what: "update",
+					find: async (id) =>
+						(await workspace.projectUpdates(projectIdValue)).find((update) => update.id === id),
+					same: (update) => update.health === input.health && update.body === input.body,
+					make: async (id) =>
+						apply(workspace, {
+							name: "projectUpdate.create",
+							args: { id, projectId: projectIdValue, health: input.health, body: input.body },
+						}),
 				});
 				const update = (await workspace.projectUpdates(projectIdValue)).find(
 					(update) => update.id === id,
@@ -2158,6 +2191,65 @@ async function run(body: () => Promise<Record<string, unknown>>): Promise<CallTo
 	} catch (error) {
 		if (!(error instanceof ToolError)) throw error;
 		return { content: [{ type: "text", text: error.message }], isError: true };
+	}
+}
+
+/** One retry key's words and limits, for every tool that makes something. */
+function retryKeyInput(what: string, sameAs: string) {
+	return z
+		.string()
+		.regex(/^[A-Za-z0-9._:-]{1,128}$/)
+		.optional()
+		.describe(
+			`Stable key for one ${what}. Send one whenever you may call again after getting no answer: a retry with the same key and ${sameAs} gets the original ${what} back instead of making a second one. The same key with anything else is refused.`,
+		);
+}
+
+/**
+ * Makes something once per retry key. The key becomes the new entity's id (a digest of the tool,
+ * the caller, its scope and the key), so the workspace's own "id already exists" decides between two
+ * calls at once, as for add_comment. Without a key, a new id each call, as before.
+ */
+async function makeOnce<T>(options: {
+	workspace: WorkspaceAccess;
+	retryKey: string | undefined;
+	tool: string;
+	scope: string[];
+	what: string;
+	find: (id: string) => Promise<T | null | undefined>;
+	same: (found: T) => boolean;
+	make: (id: string) => Promise<Proposal[]>;
+}): Promise<{ id: string; proposed: Proposal[] }> {
+	const { retryKey, what } = options;
+	if (retryKey === undefined) {
+		const id = uuidv7();
+		return { id, proposed: await options.make(id) };
+	}
+	const id = await commentDigest([
+		`track:${options.tool}:v1`,
+		options.workspace.me.id,
+		...options.scope,
+		retryKey,
+	]);
+	const refused = new ToolError(
+		`This ${what} idempotency key already names a different or deleted ${what}.`,
+	);
+	const earlier = async () => {
+		const found = await options.find(id);
+		if (found == null) return false;
+		if (!options.same(found)) throw refused;
+		return true;
+	};
+	if (await earlier()) return { id, proposed: [] };
+	try {
+		return { id, proposed: await options.make(id) };
+	} catch (error) {
+		// The other call of a pair made it a moment ago, or it was made and deleted since.
+		if (error instanceof ToolError && /id already exists$/.test(error.message)) {
+			if (await earlier()) return { id, proposed: [] };
+			throw refused;
+		}
+		throw error;
 	}
 }
 
