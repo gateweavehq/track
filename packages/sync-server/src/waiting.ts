@@ -2,6 +2,7 @@ import type { CommentRouting, RequestOutcome } from "@gateweave/track-protocol";
 import { and, asc, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { commentBodyHash } from "./comment-hash";
 import { activities, comments, issues, teams } from "./db/schema";
+import { isOneOf } from "./queries";
 import { activeMember, type Db } from "./state";
 
 // A deleted answer or replacement still resolves its target. The workspace owns
@@ -139,6 +140,7 @@ export async function waitingPage(
 	recipient: string,
 	limit: number,
 	after?: string,
+	teamIds?: readonly string[],
 ): Promise<WaitingPage | null> {
 	if (!activeMember(db, recipient)) return null;
 	const due = sql<string>`coalesce(json_extract(${comments.routing}, '$.due_at'), 'Z')`;
@@ -149,6 +151,7 @@ export async function waitingPage(
 		sql`json_extract(${comments.routing}, '$.requires_reply') = 1`,
 		sql`exists (select 1 from json_each(${comments.routing}, '$.waiting_on') as recipient where recipient.value = ${recipient})`,
 		unresolved,
+		teamIds && isOneOf(issues.teamId, teamIds),
 	);
 	const position =
 		after === undefined

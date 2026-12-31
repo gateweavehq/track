@@ -25,6 +25,7 @@ import {
 } from "./machine";
 import { protectResource } from "./protect";
 import { agentRunGroup } from "./run-group";
+import { limitToTeams } from "./team-limit";
 import {
 	createTrackServer,
 	type TrackAccess,
@@ -101,8 +102,15 @@ function protect(resource: string) {
 			throw new Error("MCP request without verified credentials");
 		}
 		const { workspaceId, slug, keyId, undoGroup } = authInfo.extra ?? {};
+		const teamIds = authInfo.extra?.teamIds;
 		const only =
-			typeof workspaceId === "string" && typeof slug === "string" ? { workspaceId, slug } : null;
+			typeof workspaceId === "string" && typeof slug === "string"
+				? {
+						workspaceId,
+						slug,
+						teamIds: Array.isArray(teamIds) ? (teamIds as string[]) : null,
+					}
+				: null;
 		// What an upload address is later checked against: the agent's key, or the one approval the
 		// OAuth client's access rests on, with the expiry of the credential verified for this call.
 		// A credential with no verified expiry gets one in the past, so its addresses never work.
@@ -164,6 +172,7 @@ function protect(resource: string) {
 					workspaceId: agent.workspaceId,
 					slug: agent.slug,
 					keyId: agent.keyId,
+					teamIds: agent.teamIds,
 					undoGroup: await agentRunGroup(request, agent),
 				},
 			},
@@ -293,7 +302,7 @@ export function accessFor(
 	userId: string,
 	oauthClientId: string,
 	origin: string,
-	only: { workspaceId: string; slug: string } | null,
+	only: { workspaceId: string; slug: string; teamIds?: readonly string[] | null } | null,
 	asker: () => Promise<UploadAsker>,
 	undoGroup?: string,
 ): TrackAccess {
@@ -310,14 +319,16 @@ export function accessFor(
 			const membership = await findMembership(db, slug, userId);
 			if (!membership || (only && membership.workspaceId !== only.workspaceId)) return null;
 			const stub = workspaceStub(membership);
+			// An empty list is a limit to nothing, never no limit.
+			const teamIds = only?.teamIds ?? undefined;
 			const access: WorkspaceAccess = {
 				slug,
 				me: membership.profile,
 				directory: () => stub.directory(),
 				issues: (query: IssueQuery) => stub.issues(query),
 				issuePage: (query, version) => stub.issuePage(query, version),
-				changes: (since, limit) => stub.changes(since, limit),
-				waiting: (limit, after) => stub.waiting(membership.profile.id, limit, after),
+				changes: (since, limit) => stub.changes(since, limit, teamIds),
+				waiting: (limit, after) => stub.waiting(membership.profile.id, limit, after, teamIds),
 				issue: (id) => stub.issue(id),
 				issueByKey: (teamKey, number) => stub.issueByKey(teamKey, number),
 				comments: (issueId) => stub.comments(issueId),
@@ -342,7 +353,12 @@ export function accessFor(
 				fileReport: (mutation: MutationInput) =>
 					stub.fileRequestOnce(membership.profile, clientId, uuidv7(), mutation),
 			};
-			return access;
+			return teamIds
+				? limitToTeams(access, teamIds, {
+						projectTeams: async () => stub.projectTeams(),
+						commentTeam: async (id) => stub.commentTeam(id),
+					})
+				: access;
 		},
 	};
 }

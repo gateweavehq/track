@@ -2484,7 +2484,7 @@ function proposalView(directory: Directory, { change }: Proposal): ProposalOutpu
 	}
 }
 
-type RoutedComment = Comment & {
+export type RoutedComment = Comment & {
 	routing?: CommentRouting;
 	decision?: {
 		state: "asked" | "answered" | "superseded" | RequestOutcome;

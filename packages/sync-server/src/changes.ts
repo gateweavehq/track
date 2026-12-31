@@ -1,8 +1,9 @@
 import { type CommentRouting, mentionedIds } from "@gateweave/track-protocol";
-import { and, asc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { commentBodyHash } from "./comment-hash";
 import { comments, issues, members, oplog, proposals, teams } from "./db/schema";
 import { currentVersion, oplogFloor } from "./log";
+import { isOneOf } from "./queries";
 import type { Db } from "./state";
 
 interface Revision {
@@ -43,6 +44,7 @@ export async function changePage(
 	db: Db,
 	since: number | undefined,
 	limit: number,
+	teamIds?: readonly string[],
 ): Promise<ChangePage> {
 	const head = currentVersion(db);
 	const reset = { cursor: head, reset: true, hasMore: false, changes: [] };
@@ -62,6 +64,7 @@ export async function changePage(
 				isNull(oplog.audience),
 				isNull(oplog.quiet),
 				inArray(oplog.entity, ["issue", "comment", "proposal"]),
+				teamIds && notOfOtherTeams(teamIds),
 			),
 		)
 		.orderBy(asc(oplog.version))
@@ -134,6 +137,7 @@ export async function changePage(
 			names.set(m.id, m.name);
 		}
 	}
+	const shown = teamIds && routingIdsOfTeams(db, Array.from(commentRows.values()), teamIds);
 	const changes: Promise<Change>[] = [];
 	for (const row of rows) {
 		const comment = row.entity === "comment" ? commentRows.get(row.id) : undefined;
@@ -165,6 +169,7 @@ export async function changePage(
 				: null;
 			const routing = comment.routing;
 			const conflict = routing && header ? headerConflict(first, routing, names) : false;
+			const read = routing && shown ? withOnly(routing, shown) : routing;
 			changes.push(
 				commentBodyHash(comment.body).then(
 					(bodyHash): Change => ({
@@ -174,7 +179,7 @@ export async function changePage(
 						edited: comment.updatedAt > comment.createdAt,
 						header,
 						bodyHash,
-						...(routing && { routing, headerConflict: conflict }),
+						...(read && { routing: read, headerConflict: conflict }),
 						mentions: mentionedIds(comment.body),
 					}),
 				),
@@ -201,6 +206,54 @@ export async function changePage(
 		}
 	}
 	return { cursor, hasMore, reset: false, changes: await Promise.all(changes) };
+}
+
+/**
+ * Leaves out, before the page is cut, every entry known to belong to a team outside the list. An
+ * entry whose row is gone stays in, and resets the reader as it does everyone else.
+ */
+function notOfOtherTeams(teamIds: readonly string[]) {
+	const others = sql`select ${issues.id} from ${issues} where not ${isOneOf(issues.teamId, teamIds)}`;
+	return sql`not (
+		(${oplog.entity} = 'issue' and ${oplog.entityId} in (${others}))
+		or (${oplog.entity} = 'comment' and ${oplog.entityId} in (
+			select ${comments.id} from ${comments} where ${comments.issueId} in (${others})))
+		or (${oplog.entity} = 'proposal' and ${oplog.entityId} in (
+			select ${proposals.id} from ${proposals} where ${proposals.issueId} in (${others})))
+	)`;
+}
+
+/** The fields of a routing that name another comment. */
+const COMMENT_REFS = ["ack_of", "supersedes", "rejected_ack_of"] as const;
+
+/** Which of the comments these routings name are on an issue of the teams. */
+function routingIdsOfTeams(
+	db: Db,
+	rows: readonly { routing: CommentRouting | null }[],
+	teamIds: readonly string[],
+): Set<string> {
+	const named = rows.flatMap(({ routing }) =>
+		COMMENT_REFS.flatMap((field) => routing?.[field] ?? []),
+	);
+	return new Set(
+		db
+			.select({ id: comments.id })
+			.from(comments)
+			.innerJoin(issues, eq(issues.id, comments.issueId))
+			.where(and(isOneOf(comments.id, named), isOneOf(issues.teamId, teamIds)))
+			.all()
+			.map((row) => row.id),
+	);
+}
+
+/** The routing without the names of comments that are not in the set. */
+function withOnly(routing: CommentRouting, ids: ReadonlySet<string>): CommentRouting {
+	const kept = { ...routing };
+	for (const field of COMMENT_REFS) {
+		const id = kept[field];
+		if (id !== undefined && !ids.has(id)) delete kept[field];
+	}
+	return kept;
 }
 
 /** A header is a compatibility hint only. It never grants authority or determines routing. */

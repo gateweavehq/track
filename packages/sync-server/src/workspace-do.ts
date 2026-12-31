@@ -160,11 +160,13 @@ import { issueProposals } from "./proposals";
 import {
 	type Directory,
 	findComments,
+	findCommentTeam,
 	findInsightSource,
 	findIssueById,
 	findIssueByKey,
 	findIssuePage,
 	findIssues,
+	findProjectTeams,
 	findProjectUpdates,
 	findPullRequests,
 	findRelations,
@@ -314,6 +316,7 @@ const memberProfile = z.object({
 });
 
 const shortId = z.string().min(1).max(64);
+const teamIdList = z.array(shortId).max(100).optional();
 
 const socketSession = z.object({
 	id: z.string().min(1),
@@ -325,6 +328,7 @@ export type SocketSession = z.infer<typeof socketSession>;
 
 const issueQuery = z.object({
 	teamId: shortId.optional(),
+	teamIds: z.array(shortId).max(100).optional(),
 	statuses: z
 		.array(
 			z
@@ -766,12 +770,18 @@ export class WorkspaceDO extends DurableObject {
 		return { ...findIssuePage(this.#db, issueQuery.parse(query)), version };
 	}
 
-	waiting(memberId: string, limit = 25, after?: string): Promise<WaitingPage | null> {
+	waiting(
+		memberId: string,
+		limit = 25,
+		after?: string,
+		teamIds?: readonly string[],
+	): Promise<WaitingPage | null> {
 		return waitingPage(
 			this.#db,
 			shortId.parse(memberId),
 			z.number().int().min(1).max(50).parse(limit),
 			shortId.optional().parse(after),
+			teamIdList.parse(teamIds),
 		);
 	}
 
@@ -784,11 +794,12 @@ export class WorkspaceDO extends DurableObject {
 		);
 	}
 
-	changes(since?: number, limit = 25): Promise<ChangePage> {
+	changes(since?: number, limit = 25, teamIds?: readonly string[]): Promise<ChangePage> {
 		return changePage(
 			this.#db,
 			z.number().int().nonnegative().optional().parse(since),
 			z.number().int().min(1).max(50).parse(limit),
+			teamIdList.parse(teamIds),
 		);
 	}
 
@@ -848,6 +859,14 @@ export class WorkspaceDO extends DurableObject {
 	/** A team's or a project's issues and their status changes, for insights. */
 	insightSource(scope: InsightScope): { issues: Issue[]; activities: Activity[] } {
 		return findInsightSource(this.#db, insightScope.parse(scope));
+	}
+
+	projectTeams(): Map<string, string[]> {
+		return findProjectTeams(this.#db);
+	}
+
+	commentTeam(commentId: string): string | undefined {
+		return findCommentTeam(this.#db, shortId.parse(commentId));
 	}
 
 	/** A live project's updates, the latest first. */

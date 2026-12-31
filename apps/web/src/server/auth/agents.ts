@@ -66,6 +66,8 @@ export interface AgentByKey {
 	userId: string;
 	workspaceId: string;
 	slug: string;
+	/** The teams the key is limited to, or null for all of them. */
+	teamIds: string[] | null;
 }
 
 /** What an agent key resolves to: the live member, an expired key, or no usable key. */
@@ -87,6 +89,7 @@ export async function findAgentByKey(db: Database, key: string): Promise<AgentKe
 			slug: organization.slug,
 			lastUsedAt: agentKey.lastUsedAt,
 			expiresAt: agentKey.expiresAt,
+			teamIds: agentKey.teamIds,
 		})
 		.from(agentKey)
 		.innerJoin(
@@ -112,8 +115,28 @@ export async function findAgentByKey(db: Database, key: string): Promise<AgentKe
 	}
 	return {
 		status: "live",
-		agent: { keyId: row.keyId, userId: row.userId, workspaceId: row.workspaceId, slug: row.slug },
+		agent: {
+			keyId: row.keyId,
+			userId: row.userId,
+			workspaceId: row.workspaceId,
+			slug: row.slug,
+			teamIds: keyTeams(row.teamIds),
+		},
 	};
+}
+
+/**
+ * The teams a stored key is limited to, or null for all. Anything stored that is not a list of
+ * ids limits the key to nothing, so a bad row never opens more.
+ */
+export function keyTeams(stored: string | null): string[] | null {
+	if (stored === null) return null;
+	try {
+		const list: unknown = JSON.parse(stored);
+		return Array.isArray(list) ? list.filter((item) => typeof item === "string") : [];
+	} catch {
+		return [];
+	}
 }
 
 /** Whether this key of the agent still exists. Revoking a key, or deleting its agent, ends it. */
@@ -200,6 +223,8 @@ export interface AgentKeyInfo {
 	createdAt: number;
 	lastUsedAt: number | null;
 	expiresAt: number | null;
+	/** The teams the key is limited to, or null for all of them. */
+	teamIds: string[] | null;
 }
 
 export interface AgentInfo {
@@ -212,6 +237,14 @@ export interface AgentInfo {
 
 export const agentName = v.pipe(v.string(), v.trim(), v.minCodePoints(1), v.maxCodePoints(80));
 const id = v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(64));
+/** The most teams one key can name. */
+export const MAX_AGENT_KEY_TEAMS = 50;
+/** A key's teams when it is made. Leaving it out means all; an empty list is refused. */
+const agentKeyTeams = v.pipe(
+	v.array(id),
+	v.minLength(1, "Choose at least one team"),
+	v.maxLength(MAX_AGENT_KEY_TEAMS),
+);
 /** The largest millisecond value a JavaScript Date represents. */
 export const MAX_AGENT_KEY_EXPIRY = 8_640_000_000_000_000;
 
@@ -269,7 +302,13 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 		return agent;
 	}
 
-	async function insertKey(agentId: string, organizationId: string, expiresAt?: number) {
+	async function insertKey(
+		agentId: string,
+		organizationId: string,
+		expiresAt?: number,
+		chosen?: string[],
+	) {
+		const teamIds = chosen ? [...new Set(chosen)] : null;
 		const key = await newKey();
 		const createdAt = new Date();
 		const keyId = crypto.randomUUID();
@@ -282,6 +321,7 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 				...key,
 				createdAt,
 				expiresAt: expiresAt === undefined ? null : new Date(expiresAt),
+				teamIds: teamIds && JSON.stringify(teamIds),
 			})
 			.run();
 		const info: AgentKeyInfo = {
@@ -290,6 +330,7 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 			createdAt: createdAt.getTime(),
 			lastUsedAt: null,
 			expiresAt: expiresAt ?? null,
+			teamIds,
 		};
 		return { info, secret: key.secret };
 	}
@@ -329,6 +370,8 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 					createdAt: { type: "date", required: true },
 					lastUsedAt: { type: "date", required: false },
 					expiresAt: { type: "date", required: false },
+					// A JSON list of team ids, set when the key is made and never changed.
+					teamIds: { type: "string", required: false },
 				},
 			},
 		},
@@ -355,6 +398,7 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 								createdAt: agentKey.createdAt,
 								lastUsedAt: agentKey.lastUsedAt,
 								expiresAt: agentKey.expiresAt,
+								teamIds: agentKey.teamIds,
 							},
 						})
 						.from(member)
@@ -380,6 +424,7 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 								createdAt: row.key.createdAt.getTime(),
 								lastUsedAt: row.key.lastUsedAt?.getTime() ?? null,
 								expiresAt: row.key.expiresAt?.getTime() ?? null,
+								teamIds: keyTeams(row.key.teamIds),
 							});
 						}
 					}
@@ -397,6 +442,7 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 								organizationId: id,
 								name: agentName,
 								expiresAt: v.optional(agentKeyExpiry),
+								teamIds: v.optional(agentKeyTeams),
 							}),
 						),
 					),
@@ -438,7 +484,8 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 					]);
 					let key: Awaited<ReturnType<typeof insertKey>>;
 					try {
-						key = await insertKey(agentId, organizationId, ctx.body.expiresAt);
+						const { expiresAt, teamIds } = ctx.body;
+						key = await insertKey(agentId, organizationId, expiresAt, teamIds);
 						await changed(organizationId, agentId);
 					} catch (error) {
 						// The member is there but nobody was shown a key for it: take back exactly the rows
@@ -500,7 +547,13 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 				{
 					method: "POST",
 					body: serverInput(
-						rejectArrays(v.object({ agentId: id, expiresAt: v.optional(agentKeyExpiry) })),
+						rejectArrays(
+							v.object({
+								agentId: id,
+								expiresAt: v.optional(agentKeyExpiry),
+								teamIds: v.optional(agentKeyTeams),
+							}),
+						),
 					),
 					use: [sessionMiddleware],
 				},
@@ -516,7 +569,8 @@ export function agentMembers({ db, onMembershipChange, onAudit }: AgentMembersOp
 							message: `An agent can have ${MAX_KEYS_PER_AGENT} keys. Revoke one first.`,
 						});
 					}
-					const key = await insertKey(agent.id, agent.organizationId, ctx.body.expiresAt);
+					const { expiresAt, teamIds } = ctx.body;
+					const key = await insertKey(agent.id, agent.organizationId, expiresAt, teamIds);
 					await audit(ctx, agent.organizationId, {
 						actorId: ctx.context.session.user.id,
 						action: "agent.keyCreated",
