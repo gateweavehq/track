@@ -690,6 +690,7 @@ uses their own provider: one path, differing only by configuration.
 - **Linking is never assumed.** The provider is not in `trustedProviders`, so an existing account
   links only when the provider says the address is verified and Track's account has verified it too.
   Anything but a JSON `true` in `email_verified` counts as unverified, since some providers send text.
+  A user who already has an account at the provider is given no second one, whatever the address says.
 - **Track keeps no tokens.** It signs people in and never acts for them at the provider, so the
   account hook clears them all, and the ID token too, as soon as it has served its purpose. The same
   goes for signing in with GitHub: the GitHub integration makes an exchange of its own. The client
