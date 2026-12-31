@@ -9,7 +9,7 @@ import {
 	type WebhookInput,
 	type WebhookPayload,
 } from "@gateweave/track-protocol";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { Webhook as Verifier } from "standardwebhooks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -170,13 +170,23 @@ function storedBodies(workspace: Workspace): Promise<string[]> {
 	);
 }
 
-/** Makes every waiting retry due, rather than waiting for its backoff. */
+/**
+ * Makes every waiting delivery due, rather than waiting for its backoff or the time it was queued
+ * for. One on its way stays claimed: made due again, another run of the alarm would send it twice.
+ */
 async function skipBackoff(workspace: Workspace) {
 	await runInDurableObject(workspace, (_, state) => {
+		const d = schema.webhookDeliveries;
 		drizzle(state.storage, { schema })
-			.update(schema.webhookDeliveries)
+			.update(d)
 			.set({ nextAttemptAt: 0 })
-			.where(eq(schema.webhookDeliveries.status, "pending"))
+			.where(
+				and(
+					eq(d.status, "pending"),
+					// Queued for later, or waiting out a retry. A claim is neither.
+					inArray(sql<number>`${d.nextAttemptAt} - ${d.updatedAt}`, [0, ...RETRY_DELAYS_MS]),
+				),
+			)
 			.run();
 	});
 }
@@ -1134,6 +1144,23 @@ describe("filters", () => {
 			{ status: "delivered" },
 			{ status: "failed", error: "The webhook no longer hears that team", attempts: 1 },
 		]);
+	});
+
+	it("does not send twice what is on its way while a backoff is skipped", async () => {
+		const received = receiver();
+		const workspace = await workspaceWithTeams();
+		await createHook(workspace);
+		await createIssue(workspace, owner, "issue-1");
+		// The object's own alarm has claimed it, and the receiver has yet to answer.
+		await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalled(), { interval: 1 });
+
+		await skipBackoff(workspace);
+		// Another run of the alarm, as a later change would set one.
+		await runInDurableObject(workspace, (_, state) => state.storage.setAlarm(Date.now() + 60_000));
+		await runDurableObjectAlarm(workspace);
+		await deliver(workspace);
+
+		expect(received).toHaveLength(1);
 	});
 
 	it("drops what was waiting of an event the webhook no longer listens to", async () => {
