@@ -85,6 +85,14 @@ These are load-bearing. Breaking one breaks users' data or security, usually sil
     Drizzle's own error. A trigger that refuses with new words is added to `REFUSALS` in
     `apps/web/src/server/db/query-failure.ts`.
 
+## Code shared with other products
+
+Agents, Guard, Mail and ID copy UI primitives and a few helpers from this repository, and each
+records the fingerprint of the source. `shared-parts.json` lists the part folder here and what
+Track itself copies: a new file in `apps/web/src/components/ui` is listed, under `own` when it
+starts here, and `bun run check` fails on a copy changed here without a reason under `differs`.
+`node scripts/shared-parts.mjs --update` brings a copy's newest version from its source.
+
 ## Code style
 
 - TypeScript is strict, with `noUncheckedIndexedAccess`. Avoid `any` and non-null assertions.
