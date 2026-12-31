@@ -84,6 +84,7 @@ async function subscribe(userId: string, key: string): Promise<boolean> {
 const LOCK = "track:push-change";
 
 /** Changes in this tab, one after another, where the browser has no Web Locks. */
+// kept-promise-ok: only the browser changes push, so no request can end and leave this unsettled.
 let changes: Promise<unknown> = Promise.resolve();
 
 /**

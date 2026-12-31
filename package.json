@@ -44,7 +44,7 @@
 		"test:e2e": "bun run --cwd apps/web test:e2e",
 		"test:perf": "bun run --cwd apps/web test:perf",
 		"test:smoke": "bun run --cwd apps/web test:smoke",
-		"check": "biome check && bun run lint && node scripts/check-migrations.mjs && node scripts/shared-parts.mjs",
+		"check": "biome check && bun run lint && node scripts/check-migrations.mjs && node scripts/shared-parts.mjs && node scripts/check-kept-promises.mjs --root .",
 		"lint": "bun run --cwd apps/web wrangler types && oxlint --type-aware --deny-warnings",
 		"format": "biome check --write",
 		"verify": "bun run check && bun run typecheck && bun run test && bun run build"

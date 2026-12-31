@@ -9,6 +9,7 @@
 		"includes": [
 			"**",
 			"!bun.lock",
+			"!scripts/check-kept-promises.mjs",
 			"!**/routeTree.gen.ts",
 			"!**/worker-configuration.d.ts",
 			"!**/drizzle/meta",
