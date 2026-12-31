@@ -4,6 +4,7 @@ import {
 	MAX_REQUESTER_QUOTE_LENGTH,
 	mentionsAsText,
 } from "@gateweave/track-protocol";
+import { withoutLinks } from "../../lib/web-address";
 import type { Email } from "./mailer";
 
 /** An email before it is addressed. */
@@ -50,9 +51,10 @@ export function invitationEmail({
 	expiresAt: number;
 	now?: number;
 }): Message {
-	// Names are typed by whoever sends the invitation, so they are kept short and on one line.
-	const name = clip(inviter.name, 60);
-	const space = clip(workspace, 60);
+	// Names are typed by whoever sends the invitation, so they are kept short, on one line and
+	// without a link.
+	const name = withoutLinks(clip(inviter.name, 60));
+	const space = withoutLinks(clip(workspace, 60));
 	const days = Math.max(1, Math.round((expiresAt - now) / DAY));
 	return compose({
 		subject: `${name} invited you to ${space} on ${PRODUCT}`,

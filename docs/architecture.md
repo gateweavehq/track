@@ -441,6 +441,9 @@ People change both on `/settings/account`, through Better Auth's `/update-user` 
   to as well. The route would otherwise set a picture too, whose address everyone in someone's
   workspaces fetches. It allows ten a minute, because each rename is a write to every workspace
   they are in, and every client there shows the new name at once, in mentions already written too.
+- **A new name holds no web address,** a workspace's too: invitation emails print both, and mail
+  programs would link it. A name stored earlier, or given by a provider, stays and is printed
+  there without a link (`apps/web/src/lib/web-address.ts`).
 - **A provider's name is taken once.** GitHub's or an OpenID Connect provider's name fills in a new
   account and is not read again, so a name changed here stays.
 - **A new password needs the current one,** at five tries a minute from one client address, and
@@ -479,9 +482,9 @@ HTML-escaped and squeezed onto one short line.
 Better Auth sends email after the response, through `waitUntil`. Reset requests therefore take
 the same time whether or not the account exists. Invitations put text chosen by a stranger,
 such as their name and their workspace name, in front of any address, sent from our domain. So
-only inviters who verified their own address trigger an email. Each person can send at most 100
-invitation emails a day, and invite-member requests are rate limited to 20 a minute. Whatever
-the kind, one address gets at most 5 emails at once and 10 a day; past that, email to it is
+only inviters who verified their own address trigger an email. Each person can send 100
+invitation emails, counted as each is handed to the mailer and refilling over a day, and invite-member requests
+are rate limited to 20 a minute. Whatever the kind, one address gets at most 5 emails at once and 10 a day; past that, email to it is
 dropped without telling the requester.
 
 Inbox digests go only to a verified address of someone who is still a member, checked in D1 when
