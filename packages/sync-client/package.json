@@ -26,7 +26,6 @@
 		}
 	},
 	"devDependencies": {
-		"@cloudflare/vitest-plugin": "catalog:",
 		"@gateweave/track-sync-server": "workspace:*",
 		"@testing-library/react": "catalog:",
 		"@types/react": "19.3.4",
