@@ -55,7 +55,7 @@ file unless you want them, and close what it opened.
 
 ## Deploy from the command line
 
-Requirements: Node.js 24 (22+ works) and [Bun](https://bun.com/docs/installation) 1.5.
+Requirements: Node.js 26, the version in `.node-version` (22+ works) and [Bun](https://bun.com/docs/installation) 1.5.
 
 [Quickstart](quickstart.md) walks through this to a first issue, one step at a time.
 
