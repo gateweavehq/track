@@ -11,8 +11,7 @@ import { resetSearch } from "#/lib/route-search";
 import { getLegalLinks } from "#/lib/session";
 
 type ResetOutcome =
-	| { status: "pending" | "done" | "expired" }
-	| { status: "error"; message: string };
+	{ status: "pending" | "done" | "expired" } | { status: "error"; message: string };
 
 export const Route = createFileRoute("/reset-password")({
 	validateSearch: resetSearch,

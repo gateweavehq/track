@@ -20,14 +20,7 @@ import { DueDate, Estimate } from "./schedule";
 import { SubIssueCount } from "./sub-issue-count";
 
 export type IssueField =
-	| "status"
-	| "priority"
-	| "assignee"
-	| "project"
-	| "cycle"
-	| "parent"
-	| "labels"
-	| "estimate";
+	"status" | "priority" | "assignee" | "project" | "cycle" | "parent" | "labels" | "estimate";
 
 interface IssueRowProps {
 	issue: Issue;

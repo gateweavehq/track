@@ -5,8 +5,7 @@ import { type Database, schema } from "./db";
 import { makeSourceKey, newSourceKey, removeSourceKeys, sourceKeys } from "./source-keys";
 
 export type SourceCommand =
-	| Parameters<WorkspaceDO["manageSource"]>[1]
-	| Parameters<WorkspaceDO["revokeSourceKey"]>[1];
+	Parameters<WorkspaceDO["manageSource"]>[1] | Parameters<WorkspaceDO["revokeSourceKey"]>[1];
 type Outcome = ReturnType<WorkspaceDO["manageSource"] | WorkspaceDO["revokeSourceKey"]>;
 export type SourceChangeResult =
 	/** `keyMissing`: the source was made but its first key was not; it is made with "Make key". */
