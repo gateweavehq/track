@@ -767,6 +767,7 @@ describe("workspaces from before the inbox", () => {
 			db.run(sql`drop table hold_state`);
 			db.run(sql`drop table holds`);
 			db.run(sql`alter table teams drop column time_zone`);
+			db.run(sql`drop table status_boards`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${inbox.when}`);
 			await migrate(db, migrations);
 		});

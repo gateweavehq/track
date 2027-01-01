@@ -197,6 +197,7 @@ describe("comments from before the column", () => {
 			db.run(sql`alter table comments drop column closed_at`);
 			db.run(sql`alter table oplog drop column quiet`);
 			db.run(sql`alter table teams drop column time_zone`);
+			db.run(sql`drop table status_boards`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${added.when}`);
 			await migrate(db, migrations);
 		});
