@@ -382,6 +382,33 @@ describe("replying to a decision", () => {
 		expect(owners.find((item) => item.issueId === request.id)).toBeUndefined();
 	});
 
+	it("takes a reply from an address filed with capitals, and stores new ones in lower case", async () => {
+		const { workspace, as, file, sent } = await setup();
+		const request = await file("Dark mode", "Sam.Lee@Customer.test");
+		expect((await storedRequester(workspace, request.id))?.email).toBe("sam.lee@customer.test");
+		// A request filed before addresses were stored in lower case.
+		await runInDurableObject(workspace, (_, state) =>
+			drizzle(state.storage, { schema })
+				.update(schema.requesters)
+				.set({ email: "Sam.Lee@Customer.test" })
+				.where(eq(schema.requesters.issueId, request.id))
+				.run(),
+		);
+		await as(owner, { name: "issue.accept", args: { id: request.id } });
+		await runAlarm(workspace);
+		const key = sent[0]?.replyKey;
+		if (!key) throw new Error("No decision sent");
+		expect(await workspace.fileReply({ key, from: "sam.lee@customer.test", body: "Thanks" })).toBe(
+			true,
+		);
+		expect(await workspace.fileReply({ key, from: "SAM.LEE@CUSTOMER.TEST", body: "Again" })).toBe(
+			true,
+		);
+		expect(await workspace.fileReply({ key, from: "someone@customer.test", body: "No" })).toBe(
+			false,
+		);
+	});
+
 	it("takes replies only from whom the decision went to, to a request that is still there", async () => {
 		const { workspace, as, request, key } = await decided();
 		const reply = { key, from: "sam@customer.test", body: "Hello" };

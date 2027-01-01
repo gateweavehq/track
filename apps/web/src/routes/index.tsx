@@ -7,16 +7,20 @@ import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
+import { VerifyEmailButton } from "#/components/verify-email";
 import { authClient } from "#/lib/auth-client";
 import { localZone } from "#/lib/cycles";
+import { confirmationLinkFailure } from "#/lib/link-failure";
 import { lastWorkspace, withOfflineFallback } from "#/lib/offline";
 import { clearPendingInvitations } from "#/lib/pending-invitation";
 import { forgetEverything } from "#/lib/replica";
+import { homeSearch } from "#/lib/route-search";
 import { getHome } from "#/lib/session";
 import { slugify, slugProblem } from "#/lib/slug";
 import { startGuidedTeam } from "#/lib/workspace";
 
 export const Route = createFileRoute("/")({
+	validateSearch: homeSearch,
 	beforeLoad: async () => {
 		const { session, sandbox, legal } = await withOfflineFallback(
 			() => getHome(),
@@ -36,6 +40,8 @@ export const Route = createFileRoute("/")({
 
 function WorkspacesPage() {
 	const { session, legal } = Route.useRouteContext();
+	const { error: linkError } = Route.useSearch();
+	const linkFailure = confirmationLinkFailure(linkError, session.user.emailVerified);
 	const router = useRouter();
 	const workspaces = authClient.useListOrganizations();
 
@@ -70,6 +76,15 @@ function WorkspacesPage() {
 					</Button>
 				</div>
 			</header>
+
+			{linkFailure ? (
+				<section role="status" className="space-y-3 rounded-lg border p-4">
+					<p className="text-sm">{linkFailure}</p>
+					{session.user.emailVerified ? null : (
+						<VerifyEmailButton email={session.user.email} callbackURL="/" size="sm" />
+					)}
+				</section>
+			) : null}
 
 			<PendingInvitations user={session.user} />
 
