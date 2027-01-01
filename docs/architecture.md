@@ -1736,8 +1736,10 @@ sends every address at the domain to the Worker's `email` handler, from one catc
 - **Mail to an address that leads nowhere is refused** (`setReject`), so its sender hears it went
   nowhere: another domain or form, a workspace that does not exist, or a key no team has.
 - **Mail a machine sent on its own is dropped without a bounce**: `Auto-Submitted` other than
-  `no`, `Precedence` of bulk, junk, list or auto_reply, auto-reply headers and mailing lists. An
-  out-of-office reply to everyone who wrote would otherwise fill the intake.
+  `no`, `Precedence` of bulk, junk or auto_reply, and auto-reply headers. An out-of-office reply
+  to everyone who wrote would otherwise fill the intake. List headers alone (`List-Id`,
+  `List-Unsubscribe`, `Precedence: list`) do not drop a mail: a support address that is a group,
+  and many helpdesk tools, add them to mail a person wrote.
 - **Limits.** Each sender files at most 10 requests an hour and 30 a day, and each team's address
   takes at most 60 an hour and 300 a day, whoever sends them, in the `RateLimiter` Durable Object.
   Mail over 10 MiB is refused, or over 1 MiB where there is no bucket for attached files.

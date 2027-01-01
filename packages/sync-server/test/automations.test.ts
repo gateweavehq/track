@@ -142,6 +142,24 @@ describe("team automations", () => {
 		expect(inbox.find((item) => item.issueId === "backlog-old")).toBeUndefined();
 	});
 
+	// The panel says "untouched": a comment touches its issue, so one still discussed stays open.
+	it("leave open an issue people still comment on, however old its last change", async () => {
+		const { issue, as, automate, run, age, issues } = await setup();
+		await issue("discussed", "backlog");
+		await issue("quiet", "backlog");
+		await automate({ closeAfterMonths: 3 });
+		const commented = await as(owner, {
+			name: "comment.create",
+			args: { id: "comment-fresh", issueId: "discussed", body: "Still happening for us." },
+		} as MutationInput);
+		expect(commented.ok).toBe(true);
+		await age(4, "discussed", "quiet");
+		await run();
+		const after = await issues();
+		expect(after.get("discussed")?.status).toBe("backlog");
+		expect(after.get("quiet")?.status).toBe("canceled");
+	});
+
 	it("leave requests in intake alone, however long they wait", async () => {
 		const { as, automate, run, age, issues } = await setup();
 		await as(alice, {

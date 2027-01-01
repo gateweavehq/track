@@ -18,10 +18,11 @@ import {
 	closeTarget,
 	dueToArchive,
 	dueToClose,
+	lastCommentAt,
 	monthsLabel,
 } from "#/lib/automations";
 import { send } from "#/lib/mutations";
-import { useTeamIssues, useTeamStatuses } from "#/lib/queries";
+import { useCommentsById, useTeamIssues, useTeamStatuses } from "#/lib/queries";
 
 const SELECT =
 	"flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-sm";
@@ -50,13 +51,21 @@ export function AutomationsDialog({ team, onClose }: { team: Team; onClose: () =
 	const [error, setError] = useState<string | null>(null);
 	const target = closeTarget(statuses);
 
+	const comments = useCommentsById();
+	const commented = useMemo(() => lastCommentAt(comments.values()), [comments]);
 	const archiving = useMemo(
-		() => (archiveAfter === null ? 0 : dueToArchive(issues, statuses, archiveAfter).length),
-		[issues, statuses, archiveAfter],
+		() =>
+			archiveAfter === null
+				? 0
+				: dueToArchive(issues, statuses, archiveAfter, Date.now(), commented).length,
+		[issues, statuses, archiveAfter, commented],
 	);
 	const closing = useMemo(
-		() => (closeAfter === null ? 0 : dueToClose(issues, statuses, closeAfter).length),
-		[issues, statuses, closeAfter],
+		() =>
+			closeAfter === null
+				? 0
+				: dueToClose(issues, statuses, closeAfter, Date.now(), commented).length,
+		[issues, statuses, closeAfter, commented],
 	);
 
 	function onSubmit(event: FormEvent) {
