@@ -30,6 +30,7 @@ import {
 	relationOf,
 	statusId,
 	type Team,
+	teamTimeZone,
 } from "@gateweave/track-protocol";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import type {
@@ -54,7 +55,13 @@ import * as v from "valibot";
 import { z } from "zod";
 import { systemActorName } from "#/lib/actors";
 import { attachmentMarkdown, MAX_FILE_BYTES } from "#/lib/attachments";
-import { INSIGHT_RANGES, type Insights, projectInsights, teamInsights } from "#/lib/insights";
+import {
+	INSIGHT_RANGES,
+	type Insights,
+	projectInsights,
+	sharedZone,
+	teamInsights,
+} from "#/lib/insights";
 import { issueKey, parseIssueKey } from "#/lib/issues";
 import { defaultLabelColor, findLabelByName } from "#/lib/labels";
 import { suggestKey } from "#/lib/teams";
@@ -320,7 +327,9 @@ const insightsOutput = z.looseObject({
 	project: z.string().optional().describe("The project's name, for a project's insights."),
 	timeZone: z
 		.string()
-		.describe("The time zone weeks are counted in: the team's cycles' if it has cycles, else UTC."),
+		.describe(
+			"The time zone weeks are counted in: the team's, or the one a project's teams share; UTC where there is none.",
+		),
 	weeks: z
 		.array(z.looseObject({ start: z.string(), created: z.number(), closed: z.number() }))
 		.describe(
@@ -538,6 +547,12 @@ export function createTrackServer(
 					z.looseObject({
 						key: z.string(),
 						name: z.string(),
+						timeZone: z
+							.string()
+							.nullable()
+							.describe(
+								"The time zone the team's days are counted in: due-date reminders, overdue and weeks. Null means reminders go by UTC.",
+							),
 						cycles: z
 							.looseObject({ weeks: z.number(), timeZone: z.string() })
 							.nullable()
@@ -647,10 +662,11 @@ export function createTrackServer(
 				const { teams, statuses, cycles, labels, projects, members, projectHealth } = directory;
 				const now = Date.now();
 				return {
-					teams: teams.map(({ id, key, name, cycles, archiveAfterMonths, closeAfterMonths }) => ({
+					teams: teams.map(({ id, key, name, archiveAfterMonths, closeAfterMonths, ...team }) => ({
 						key,
 						name,
-						cycles,
+						timeZone: teamTimeZone(team),
+						cycles: team.cycles,
 						archiveAfterMonths,
 						closeAfterMonths,
 						statuses: liveStatuses(statuses.filter((status) => status.teamId === id)).map(
@@ -1991,8 +2007,8 @@ export function createTrackServer(
 				if (input.team !== undefined) {
 					const id = teamId(directory, input.team);
 					const team = directory.teams.find((team) => team.id === id);
-					// A team that works in cycles counts its weeks in their time zone; others in UTC.
-					const timeZone = team?.cycles?.timeZone ?? "UTC";
+					// A team counts its weeks in its time zone; one without a zone in UTC.
+					const timeZone = teamTimeZone(team) ?? "UTC";
 					const source = await workspace.insightSource({ teamId: id });
 					const insights = teamInsights({
 						teamId: id,
@@ -2014,16 +2030,18 @@ export function createTrackServer(
 				}
 				const id = projectId(directory, input.project ?? "");
 				const source = await workspace.insightSource({ projectId: id });
+				const teams = new Map(directory.teams.map((team) => [team.id, team]));
+				const timeZone = sharedZone(source.issues, teams) ?? "UTC";
 				const insights = projectInsights({
 					projectId: id,
 					...source,
 					statuses,
-					timeZone: "UTC",
+					timeZone,
 					now,
 					weeks: input.weeks,
 				});
 				return {
-					...insightsView(directory, insights, "UTC"),
+					...insightsView(directory, insights, timeZone),
 					project: directory.projects.find((project) => project.id === id)?.name ?? "",
 				};
 			}),

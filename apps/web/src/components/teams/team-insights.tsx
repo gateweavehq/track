@@ -8,7 +8,7 @@ import { teamZone } from "#/lib/cycles";
 import { type InsightSearch, matchesInsightSearch, teamInsights } from "#/lib/insights";
 import { useActiveIssuesById, useActivitiesById, useStatuses } from "#/lib/queries";
 
-/** A team's insights, in its cycles' time zone when it has cycles. */
+/** A team's insights, in its time zone when it has one. */
 export function TeamInsights({
 	team,
 	search,

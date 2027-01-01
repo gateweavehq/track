@@ -155,6 +155,8 @@ function teamSentence({ detail }: AuditEvent, team: string): string {
 			return typeof to === "number"
 				? `had ${team} close issues left alone for ${months(to)}`
 				: `stopped closing ${team}'s issues left alone`;
+		case "timeZone":
+			return `set ${team}'s time zone to ${to}`;
 		case "cycles":
 			return to === "on"
 				? `turned on cycles for ${team}`

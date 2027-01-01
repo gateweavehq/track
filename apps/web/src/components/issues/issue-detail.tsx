@@ -1,5 +1,5 @@
 import type { ActiveIssue, Team } from "@gateweave/track-protocol";
-import { isClosedCategory } from "@gateweave/track-protocol";
+import { isClosedCategory, teamTimeZone } from "@gateweave/track-protocol";
 import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { Link, useCanGoBack, useNavigate, useRouter } from "@tanstack/react-router";
 import { ChevronRight, Gauge, Layers, ListTree, Pencil, Trash } from "lucide-react";
@@ -72,6 +72,7 @@ export function IssueDetail({ issue, team }: { issue: ActiveIssue; team: Team })
 	const canGoBack = useCanGoBack();
 	const update = useUpdateIssue();
 	const issueStatus = useIssueStatus(issue);
+	const timeZone = teamTimeZone(team);
 	const members = useMembersById();
 	const rules = useRulesById();
 	const [menu, setMenu] = useState<IssueField | null>(null);
@@ -314,7 +315,13 @@ export function IssueDetail({ issue, team }: { issue: ActiveIssue; team: Team })
 								label="Due date"
 								value={issue.dueDate}
 								min={issue.startDate}
-								overdue={isIssueOverdue(issue, isClosedCategory(issueStatus.category))}
+								overdue={isIssueOverdue(
+									issue,
+									isClosedCategory(issueStatus.category),
+									new Date(),
+									timeZone,
+								)}
+								timeZone={timeZone}
 								inputRef={dueDateRef}
 								onChange={(dueDate) => update(issue, { dueDate })}
 							/>

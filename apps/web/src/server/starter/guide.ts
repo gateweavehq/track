@@ -22,6 +22,8 @@ export interface GuideOptions {
 	workspace: { id: string; name: string };
 	/** The admin who asked for it, who gets the issues. */
 	ownerId: string;
+	/** The time zone of the admin's browser, which the team takes. */
+	timeZone?: string;
 	/** Where agents connect, or null when this server has no MCP endpoint. */
 	mcpUrl: string | null;
 	/** A fresh entity id. */
@@ -48,7 +50,7 @@ function teamName(name: string): string {
 }
 
 /** The team, then its issues in the order they are listed. */
-export function guideSteps({ workspace, ownerId, mcpUrl, newId }: GuideOptions): {
+export function guideSteps({ workspace, ownerId, timeZone, mcpUrl, newId }: GuideOptions): {
 	teamKey: string;
 	mutations: MutationInput[];
 } {
@@ -61,7 +63,12 @@ export function guideSteps({ workspace, ownerId, mcpUrl, newId }: GuideOptions):
 		mutations: [
 			{
 				name: "team.create",
-				args: { id: teamId, key: teamKey, name: teamName(workspace.name) },
+				args: {
+					id: teamId,
+					key: teamKey,
+					name: teamName(workspace.name),
+					...(timeZone && { timeZone }),
+				},
 			},
 			...issues.map(
 				(issue, index): MutationInput => ({

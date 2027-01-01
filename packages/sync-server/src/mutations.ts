@@ -27,6 +27,7 @@ import {
 	ruleActorId,
 	ruleIdOfActor,
 	SYSTEM_ACTOR_ID,
+	teamZonePatch,
 	WORKSPACE_FIRES_PER_HOUR,
 } from "@gateweave/track-protocol";
 import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
@@ -419,6 +420,7 @@ export function applyMutation(
 function changesSchedule(patch: MutationArgs<"team.update">["patch"]): boolean {
 	return (
 		patch.cycles !== undefined ||
+		patch.timeZone !== undefined ||
 		patch.archiveAfterMonths !== undefined ||
 		patch.closeAfterMonths !== undefined
 	);
@@ -431,6 +433,7 @@ function createTeam(db: Db, changes: ChangeSet, actor: Actor, args: MutationArgs
 
 	const row: schema.TeamRow = {
 		...args,
+		timeZone: args.timeZone ?? null,
 		cycles: null,
 		archiveAfterMonths: null,
 		closeAfterMonths: null,
@@ -460,8 +463,7 @@ function updateTeam(
 	if (!team) throw new MutationRejected("not_found", "Team not found");
 	if (args.patch.key && args.patch.key !== team.key) assertTeamKeyFree(db, args.patch.key, team.id);
 
-	const { cycles: schedule, intakeForm, intakeEmail, ...patch } = args.patch;
-	const settings = schedule && { weeks: schedule.weeks, timeZone: schedule.timeZone };
+	const { cycles: schedule, timeZone, intakeForm, intakeEmail, ...patch } = args.patch;
 	// Turned on, the form gets a new link, which retires any it had before. Where the server's
 	// preparation sealed and digested one, the row stores that; the unprepared fallback stores
 	// plaintext without a digest, which the backfill covers exactly as a legacy row.
@@ -497,7 +499,7 @@ function updateTeam(
 			...form,
 			...email,
 			...followers,
-			...(schedule !== undefined && { cycles: settings }),
+			...teamZonePatch(team, { timeZone, cycles: schedule }),
 			updatedAt: changes.now,
 		})
 		.where(eq(schema.teams.id, team.id))

@@ -86,8 +86,8 @@ export function AutomationsDialog({ team, onClose }: { team: Team; onClose: () =
 				<DialogHeader>
 					<DialogTitle>Automations for {team.name}</DialogTitle>
 					<DialogDescription>
-						Track applies these about once a day, and notes each change in the issue's history. A
-						month here is 30 days.
+						Track applies these about once a day, and notes each change in the issue's history.
+						Months are calendar months.
 					</DialogDescription>
 				</DialogHeader>
 				<form onSubmit={onSubmit} className="space-y-5">
