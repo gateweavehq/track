@@ -1,7 +1,6 @@
 import { mcp } from "@better-auth/mcp";
 import type { GatewayAuditEvent } from "@gateweave/track-protocol";
 import type { BetterAuthRateLimitOptions } from "better-auth";
-import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { betterAuth } from "better-auth/minimal";
 import { jwt, organization } from "better-auth/plugins";
@@ -27,6 +26,7 @@ import {
 	mayMakeAccount,
 	SIGN_UP_CLOSED,
 } from "./deployment";
+import { databaseAdapter } from "./duplicates";
 import { EndedSessions } from "./ended-sessions";
 import { externalWorkspaceConsent } from "./external-consent";
 import { findConsentId } from "./grants";
@@ -407,7 +407,7 @@ export function createAuth(config: AuthConfig) {
 	return betterAuth({
 		secret: config.secret,
 		baseURL: config.baseURL,
-		database: drizzleAdapter(config.db, { provider: "sqlite", schema }),
+		database: databaseAdapter(config.db),
 		verification: {
 			// Track prunes ordinary verifications daily. An unfiltered bulk delete on lookup
 			// would also erase a connection whose cleanup is waiting for the next sweep.
