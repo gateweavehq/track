@@ -6,6 +6,7 @@ import { db, getAuth } from "../auth";
 import { schema } from "../db";
 import { demoEnabled } from "../demo/mode";
 import { clip, newsLine } from "../email/templates";
+import { notePushKey } from "../jobs";
 import { type PushTarget, readVapidKey, sendWebPush, type VapidKey } from "./webpush";
 
 /**
@@ -28,19 +29,22 @@ const encoder = new TextEncoder();
  * runtime settles a promise only in the request that made it, so one from a cancelled request would
  * leave every later request waiting. Requests at the same moment each make their own.
  */
-let cached: { setting: string; key: VapidKey | null } | undefined;
+let cached: { setting: string; key: VapidKey | null; until: number } | undefined;
+/** A setting that can't be used is read and noted again after this, before the note runs out. */
+const BAD_KEY_MS = 12 * 60 * 60 * 1000;
 
 /** The server's push key, or null where push is off: no `PUSH_VAPID_KEY`, or the public demo. */
 export async function pushKey(): Promise<VapidKey | null> {
 	const setting = env.PUSH_VAPID_KEY;
 	if (!setting || demoEnabled()) return null;
-	if (cached?.setting === setting) return cached.key;
+	if (cached?.setting === setting && Date.now() < cached.until) return cached.key;
 	const key = await readVapidKey(setting).catch((error: unknown) => {
 		// The message says what is wrong with the setting, never the key.
 		console.error("push: off,", error instanceof Error ? error.message : "unreadable key");
 		return null;
 	});
-	cached = { setting, key };
+	cached = { setting, key, until: key ? Number.POSITIVE_INFINITY : Date.now() + BAD_KEY_MS };
+	await notePushKey(db, key !== null);
 	return key;
 }
 

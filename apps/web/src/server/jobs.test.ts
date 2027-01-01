@@ -12,7 +12,16 @@ const { forgetPerson } = vi.hoisted(() => ({
 vi.mock("./workspaces", () => ({ findWorkspaceStub: async () => ({ forgetPerson }) }));
 vi.mock("cloudflare:workers", () => ({ env: {} }));
 
-const { DAILY_STEPS, handleJobsHealth, jobsHealth, runDailyStep } = await import("./jobs");
+const {
+	DAILY_STEPS,
+	EMAIL_SHOWN_MS,
+	handleJobsHealth,
+	jobsHealth,
+	noteEmail,
+	notePushKey,
+	ROBOT_CHECK_NOTE_MS,
+	runDailyStep,
+} = await import("./jobs");
 const { ErasuresFailing, forgetInWorkspaces, retryErasures } = await import("./erasure");
 
 let mf: Miniflare;
@@ -103,6 +112,38 @@ it("health: late when never run or past twice the interval plus 15 minutes, fail
 		"workspace-alarm": "ok",
 	});
 	expect(health!.jobs.find((job) => job.name === "erasures")?.ageMinutes).toBe(60);
+});
+
+it("shows an email that was not sent, still for a while after the next one went out", async () => {
+	const entry = async (now = Date.now()) =>
+		(await jobsHealth(db, [], 1440, now))?.jobs.find((job) => job.name === "email");
+	// Nobody asked for an email yet, or all went out: nothing to say, and nothing written.
+	await noteEmail(db, true);
+	expect(await db.select().from(schema.jobRun).all()).toEqual([]);
+	expect(await entry()).toBeUndefined();
+
+	await noteEmail(db, false);
+	expect(await entry()).toEqual({ name: "email", ageMinutes: 0, state: "failed" });
+	expect((await entry(Date.now() + EMAIL_SHOWN_MS))?.state).toBe("failed");
+	// With no email since, it is no longer news after a day.
+	expect(await entry(Date.now() + ROBOT_CHECK_NOTE_MS + 1000)).toBeUndefined();
+
+	await noteEmail(db, true);
+	expect((await entry())?.state).toBe("failed");
+	expect(await entry(Date.now() + EMAIL_SHOWN_MS)).toBeUndefined();
+	// A new failure counts in full again.
+	await noteEmail(db, false);
+	expect((await entry(Date.now() + EMAIL_SHOWN_MS))?.state).toBe("failed");
+});
+
+it("shows a push key that cannot be read until one can", async () => {
+	const entry = async () =>
+		(await jobsHealth(db, [], 1440))?.jobs.find((job) => job.name === "push-key");
+	expect(await entry()).toBeUndefined();
+	await notePushKey(db, false);
+	expect(await entry()).toEqual({ name: "push-key", ageMinutes: 0, state: "failed" });
+	await notePushKey(db, true);
+	expect(await entry()).toBeUndefined();
 });
 
 it("GET /health/jobs: 200 when all are ok, names and ages only, cached a minute; 503 without a database", async () => {

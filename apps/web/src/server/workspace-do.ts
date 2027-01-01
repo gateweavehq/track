@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import {
-	type AlarmStep,
+	type AlarmNote,
 	type InboxDigest,
 	type PushNotice,
 	type RequesterNotice,
@@ -32,7 +32,7 @@ export class WorkspaceDO extends SyncWorkspaceDO {
 		return emailRequester(notice);
 	}
 
-	protected override async noteAlarmStep(step: AlarmStep, failing: boolean): Promise<void> {
+	protected override async noteAlarmStep(step: AlarmNote, failing: boolean): Promise<void> {
 		// An object reached only by its id holds no workspace to name.
 		if (this.ctx.id.name) await noteAlarmStep(db, this.ctx.id.name, step, failing);
 	}

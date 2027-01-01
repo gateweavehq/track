@@ -642,3 +642,43 @@ it("notes the digests when every one fails in three runs, and not for one refuse
 	await round();
 	expect(notes).toEqual([true, true, false]);
 });
+
+it("notes the digests when one of several fails in three runs, and logs no address", async () => {
+	const { workspace, as } = await setup();
+	const notes: boolean[] = [];
+	let sent = 0;
+	await runInDurableObject(workspace, async (instance: WorkspaceDO) => {
+		const hook = instance as unknown as {
+			sendInboxDigest(digest: InboxDigest): Promise<void>;
+			noteAlarmStep(step: string, failing: boolean): Promise<void>;
+		};
+		vi.spyOn(hook, "sendInboxDigest").mockImplementation(async ({ member }) => {
+			if (member.id !== owner.id) {
+				sent++;
+				return;
+			}
+			throw Object.assign(new Error(`no mail for ${member.email}`), { code: "E_DELIVERY_FAILED" });
+		});
+		vi.spyOn(hook, "noteAlarmStep").mockImplementation(async (step, failing) => {
+			if (step === "digests") notes.push(failing);
+		});
+	});
+	const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+	for (let n = 1; n <= 3; n++) {
+		// The owner made the issue and bob is mentioned in it, so each run has an email for both.
+		await as(alice, comment(`a-${n}`, `[@Bob](mention:${bob.id}) look`));
+		await later(workspace, EMAIL_INTERVAL_MS);
+		await alarm(workspace);
+		await settled(workspace);
+	}
+	expect(sent).toBe(3);
+	expect(notes).toEqual([true]);
+	const lines = logged.mock.calls.filter(([line]) => line === "email: inbox digest not sent");
+	expect(lines).toEqual(
+		Array.from({ length: 3 }, () => [
+			"email: inbox digest not sent",
+			{ kind: "Error", code: "E_DELIVERY_FAILED" },
+		]),
+	);
+	logged.mockRestore();
+});

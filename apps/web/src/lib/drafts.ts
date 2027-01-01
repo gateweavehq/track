@@ -2,6 +2,7 @@
  * Comment text that has not been sent, kept in this tab, so it is still there after the page had to
  * be loaded again, as after a release. Kept under the person who typed it, and dropped at sign-out.
  */
+import { CHANGE_FAILED_MESSAGE } from "@gateweave/track-protocol";
 import { MutationError } from "@gateweave/track-sync-client";
 
 const PREFIX = "track:draft:";
@@ -72,13 +73,15 @@ export const restoredDrafts = {
 };
 
 /**
- * A comment typed before a release that this build cannot send: its text goes back in the comment
- * box, and the refusal says so. Every other refusal comes back as it was.
+ * A comment typed before a release that this build cannot send, or one the server failed to save
+ * every time: its text goes back in the comment box, and the refusal says so. Every other refusal
+ * comes back as it was.
  */
 export function keepRefusedComment(userId: string, error: MutationError): MutationError {
 	const { name, args } = error.mutation;
 	const { issueId, body } = args as { issueId?: unknown; body?: unknown };
-	if (!error.storedUnreadable || name !== "comment.create") return error;
+	const ours = error.storedUnreadable || error.message === CHANGE_FAILED_MESSAGE;
+	if (!ours || name !== "comment.create") return error;
 	if (typeof issueId !== "string" || typeof body !== "string" || !body) return error;
 	restoreDraft(userId, `new:${issueId}`, body);
 	return new MutationError(

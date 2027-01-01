@@ -20,6 +20,7 @@ export type { MemberProfile } from "./state";
 export type { RequestDecision, RequestState, WaitingPage } from "./waiting";
 export type { WebhookList, WorkspaceLink } from "./webhooks";
 export {
+	type AlarmNote,
 	type AlarmStep,
 	type FileOnceResult,
 	type GitHubDeliveryResult,
