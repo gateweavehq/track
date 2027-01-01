@@ -227,6 +227,25 @@ export const sourceKey = sqliteTable(
 );
 
 /**
+ * A bearer key admits status-board posts to exactly one workspace (AGT-363). Only the hash and
+ * a short display prefix survive, as with source keys. The key names no board: the posting
+ * program names its board in the path.
+ */
+export const statusKey = sqliteTable(
+	"status_key",
+	{
+		id: text("id").primaryKey(),
+		organizationId: text("organization_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		hash: text("hash").notNull().unique(),
+		start: text("start").notNull(),
+		createdAt: integer("created_at").notNull(),
+	},
+	(table) => [index("statusKey_organizationId_idx").on(table.organizationId)],
+);
+
+/**
  * One attempted read through the external MCP façade. The input is hashed rather than kept, and
  * no result is kept: the row correlates actor, approval, client, workspace, tool and outcome.
  */

@@ -209,6 +209,7 @@ describe("following a team's intake", () => {
 			db.run(sql`drop table holds`);
 			db.run(sql`alter table pull_requests drop column revision`);
 			db.run(sql`alter table teams drop column time_zone`);
+			db.run(sql`drop table status_boards`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${followed.when}`);
 			await migrate(db, migrations);
 		});

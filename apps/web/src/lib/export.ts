@@ -59,6 +59,8 @@ export const CSV_COLUMNS = [
 /** What an export reads: the replica's tables, read more than once, and whose workspace they are. */
 export interface ExportSource {
 	workspace: { slug: string; name: string };
+	/** Status boards, read from the server at export time: they live in no replica (AGT-363). */
+	statusBoards?: readonly import("@gateweave/track-protocol").StatusBoard[];
 	sources?: readonly Source[];
 	signals?: readonly Signal[];
 	teams: readonly Team[];
@@ -552,6 +554,11 @@ export function workspaceToJson(
 			comments: slice.comments,
 			activities: slice.activities.map(({ undoVersion: _, ...activity }) => activity),
 			relations: slice.relations,
+			// Boards travel only in a whole-workspace export: they belong to no team, and a team's
+			// export is about the team's issues.
+			...(teamId === null && source.statusBoards?.length
+				? { statusBoards: source.statusBoards }
+				: {}),
 		},
 		null,
 		"\t",

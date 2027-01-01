@@ -245,6 +245,14 @@ export async function allowConnectApproval(userId: string): Promise<boolean> {
 
 const local = new LocalLimiter();
 
+/** Guessed or revoked status-board keys cost the sender before any lookup does (AGT-363). */
+export function limitBadStatusKeys(address: string): Promise<Decision> {
+	return consumeDurably(`bad-status-key:${normalizeIP(address, { ipv6Subnet: 64 })}`, [
+		{ window: 3600, max: BAD_KEYS_PER_ADDRESS.hour },
+		{ window: 86400, max: BAD_KEYS_PER_ADDRESS.day },
+	]);
+}
+
 export function limitBadSourceKeys(address: string): Promise<Decision> {
 	return consumeDurably(`bad-source-key:${normalizeIP(address, { ipv6Subnet: 64 })}`, [
 		{ window: 3600, max: BAD_KEYS_PER_ADDRESS.hour },

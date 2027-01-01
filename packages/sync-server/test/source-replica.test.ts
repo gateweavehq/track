@@ -161,6 +161,7 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 		db.run(sql`drop table holds`);
 		db.run(sql`alter table pull_requests drop column revision`);
 		db.run(sql`alter table teams drop column time_zone`);
+		db.run(sql`drop table status_boards`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
 		const altered = [
 			"activities",
@@ -190,6 +191,7 @@ it("R52: sources and scoped work migrations preserve a populated workspace", asy
 			"rules",
 			"sources",
 			"signals",
+			"status_boards",
 			"work_run_attempts",
 			"work_run_requests",
 		];
@@ -297,6 +299,7 @@ it("WEB-86: attempts claimed before numbering get their number, and other runs k
 		db.run(sql`drop table holds`);
 		db.run(sql`alter table pull_requests drop column revision`);
 		db.run(sql`alter table teams drop column time_zone`);
+		db.run(sql`drop table status_boards`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
 		await migrate(db, migrations);
 	});
@@ -396,6 +399,7 @@ it("WEB-84: attempts claimed before 0039 get their registration's repository, ot
 		db.run(sql`drop table holds`);
 		db.run(sql`alter table pull_requests drop column revision`);
 		db.run(sql`alter table teams drop column time_zone`);
+		db.run(sql`drop table status_boards`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${entry.when}`);
 		await migrate(db, migrations);
 	});

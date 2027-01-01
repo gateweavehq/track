@@ -70,3 +70,62 @@ Track keeps the current state when a retry or older event arrives.
   For either, wait the number of seconds in `Retry-After` before resending the same event.
 
 When you finish testing, deactivate the test source so its key stops being accepted.
+
+## Post a status board
+
+A program that runs on its own — a nightly import, a deploy pipeline, a watcher — can say what
+it is doing on the workspace's overview as a status board. A board is posted whole and replaced
+whole: the program posts again after each step, and the overview shows the board's time in
+words, saying plainly when nothing has posted it for over half an hour.
+
+1. As a workspace owner or admin, open **Settings → Status keys → New key** and copy the key
+   when shown. Track shows it once. Store it in the program's private configuration, out of the
+   board's content, the URL and anything you share. If a key leaks, remove it there and make
+   another; posts with it stop at once.
+2. Send a `POST` to your Track origin followed by `/api/v1/status-boards/<board>`, for example
+   `https://track.example.com/api/v1/status-boards/nightly-import`. The name in the path is the
+   program's own: letters, digits, `-` and `_`, at most 64 long. Posting the same name again
+   replaces that board, so one program uses one stable name per board and never names another
+   program's board. Set `Authorization: Bearer <status-key>` privately and send JSON with
+   `Content-Type: application/json`:
+
+```json
+{
+	"title": "Nightly import",
+	"asOf": 1767225600000,
+	"sections": [
+		{
+			"title": "Steps",
+			"rows": [
+				{ "state": "ok", "title": "Read the feed" },
+				{
+					"state": "attention",
+					"title": "Write the rows",
+					"detail": "Twelve rows refused",
+					"href": "https://runner.example.com/jobs/41",
+					"since": 1767225000000
+				}
+			]
+		}
+	]
+}
+```
+
+`asOf` and `since` are milliseconds since the epoch. `state` is one of `ok`, `working`,
+`waiting`, `attention`; rows needing attention show first, and state is a word, never a colour
+alone. A row's `href` must be an https address. A board holds at most 6 sections of at most 40
+rows; titles at most 120 characters, a detail at most 300, the whole body at most 64 KiB. Text
+shows as plain text, never as Markdown or HTML. A workspace holds at most 8 boards.
+
+- **200** returns `{"ok": true}`. The board is on the overview at once.
+- **400** returns `{"error": "invalid_board"}` or `{"error": "invalid_json"}`. Check the field
+  names, the state words, the lengths and the links.
+- **404** returns `{"error": "not_found"}`. Check the Track origin, the key and the board name.
+- **409** returns `{"error": "board_limit"}`: the workspace's 8 boards are in use and the name
+  is new. A member with admin rights removes one on the overview, or post to a name in use.
+- **413** returns `{"error": "body_too_large"}`: the body passed 64 KiB.
+- **503** returns `{"error": "try_again"}`. Wait the seconds in `Retry-After` and send again.
+
+Boards travel with the workspace: a backup, a move and an export that reads the workspace's
+database include them, and deleting the workspace removes them, as they are rows of its own
+database and nothing else.

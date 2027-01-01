@@ -23,6 +23,7 @@ import {
 } from "#/lib/import/plan";
 import { useTeams } from "#/lib/queries";
 import { restoreSource } from "#/lib/sources";
+import { restoreStatusBoards } from "#/lib/status-boards";
 import { cn } from "#/lib/utils";
 
 /** What a source's form hands over: the issues it read, and anything worth telling about them. */
@@ -497,6 +498,26 @@ function ReviewAndRun({
 			(input) => restoreSource({ data: { workspace: slug, input } }),
 			controller.signal,
 		);
+		// Boards the export carried, restored whole after the mutations: they belong to no issue.
+		if (!controller.signal.aborted && loaded.source.statusBoards?.length) {
+			try {
+				const answer = await restoreStatusBoards({
+					data: { workspace: slug, boardsJson: JSON.stringify(loaded.source.statusBoards) },
+				});
+				if (answer && (answer.restored > 0 || answer.dropped > 0)) {
+					result.sourceResult = [
+						result.sourceResult,
+						`${answer.restored === 1 ? "1 status board" : `${answer.restored} status boards`} restored${answer.dropped > 0 ? `, ${answer.dropped} dropped` : ""}.`,
+					]
+						.filter(Boolean)
+						.join(" ");
+				}
+			} catch {
+				result.sourceResult = [result.sourceResult, "The status boards could not be restored."]
+					.filter(Boolean)
+					.join(" ");
+			}
+		}
 		onDone(plan, result, controller.signal.aborted);
 	}
 

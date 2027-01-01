@@ -18,6 +18,7 @@ export * from "./rules";
 export * from "./source-limits";
 export * from "./source-settings";
 export * from "./sources";
+export * from "./status-boards";
 export * from "./statuses";
 export * from "./text";
 export * from "./text-schema";

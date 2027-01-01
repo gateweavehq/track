@@ -76,6 +76,8 @@ const wholeArchivedIssue = v.object({
 const exportFile = v.object({
 	// Restored sources order their senders' events after it. Only they need it.
 	exportedAt: v.fallback(v.optional(isoDateTimeOffset), undefined),
+	// Boards of the workspace (AGT-363), kept as written: each is checked whole again on restore.
+	statusBoards: v.fallback(v.optional(v.array(v.looseObject({ key: v.string() }))), undefined),
 	workspace: v.optional(v.partial(v.object({ name: v.string() }))),
 	teams: v.array(v.object({ id: ref, key: v.string(), name: v.string() })),
 	// Exports made before teams had their own statuses have none: their keys are the built-in ones.
@@ -391,6 +393,7 @@ export function readJsonImport(text: string): { source: ImportSource; notes: str
 				})),
 			teamStatuses,
 			sources: [...sources.values()],
+			statusBoards: file.statusBoards,
 		},
 		notes,
 	};

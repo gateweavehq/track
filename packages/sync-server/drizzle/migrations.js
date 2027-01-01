@@ -58,6 +58,7 @@ import m0056 from "./0056_comment_routing.sql";
 import m0057 from "./0057_pull_request_revision.sql";
 import m0058 from "./0058_comment_via.sql";
 import m0059 from "./0059_yummy_hex.sql";
+import m0060 from "./0060_status_boards.sql";
 import journal from "./meta/_journal.json";
 
 export default {
@@ -123,5 +124,6 @@ export default {
 		m0057,
 		m0058,
 		m0059,
+		m0060,
 	},
 };
