@@ -21,6 +21,11 @@ const RESERVED = new Set([
 
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 
+/** Leave other paths, including the service worker's /_shell, to the client. */
+export function isMissingWorkspacePath(name: string): boolean {
+	return name.includes(".") || RESERVED.has(name);
+}
+
 /** Returns why a workspace slug is unusable, or null if it is fine. */
 export function slugProblem(slug: string): string | null {
 	if (!SLUG.test(slug)) {

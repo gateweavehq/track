@@ -8,7 +8,7 @@ import { Button } from "#/components/ui/button";
 import { OFFLINE_ATTACHMENT_NOTICES, Toaster } from "#/components/ui/sonner";
 import { Notice } from "#/components/workspace/notice";
 import { registerServiceWorker } from "#/lib/service-worker";
-import { slugProblem } from "#/lib/slug";
+import { isMissingWorkspacePath } from "#/lib/slug";
 import { PRODUCT_TITLE } from "#/lib/title";
 import appCss from "../styles.css?url";
 
@@ -37,7 +37,7 @@ export const Route = createRootRoute({
 					status === "notFound" ||
 					("workspace" in params &&
 						typeof params.workspace === "string" &&
-						slugProblem(params.workspace)),
+						isMissingWorkspacePath(params.workspace)),
 			)
 		)
 			page = "Page not found";
