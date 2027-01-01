@@ -826,7 +826,7 @@ export function pruneDeliveries(db: Db, now: number): void {
 }
 
 /** Takes the due deliveries and moves their next attempt out of the way while they are sent. */
-function claimDue(db: Db, now: number): Claim[] {
+export function claimDue(db: Db, now: number): Claim[] {
 	const due = db
 		.select({
 			id: schema.webhookDeliveries.id,
@@ -848,8 +848,14 @@ function claimDue(db: Db, now: number): Claim[] {
 		.limit(BATCH_SIZE)
 		.all();
 	if (due.length > 0) {
+		// The attempt is counted as it is claimed: one that never comes back, as when the object is
+		// reset mid-send, still counts, so a send that keeps dying reaches "failed".
 		db.update(schema.webhookDeliveries)
-			.set({ nextAttemptAt: now + CLAIM_MS, updatedAt: now })
+			.set({
+				nextAttemptAt: now + CLAIM_MS,
+				attempts: sql`${schema.webhookDeliveries.attempts} + 1`,
+				updatedAt: now,
+			})
 			.where(
 				inArray(
 					schema.webhookDeliveries.id,

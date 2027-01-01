@@ -359,6 +359,7 @@ const storageInput = z.object({
 	bytes: z.number().int().nonnegative(),
 	limit: z.number().nonnegative(),
 	seed: z.number().int().nonnegative().optional(),
+	recount: z.boolean().optional(),
 });
 
 const insightScope = z.union([
@@ -936,7 +937,12 @@ export class WorkspaceDO extends DurableObject {
 	 * Takes `bytes` of the workspace's file quota for an upload, if `limit` allows. The gateway
 	 * calls it before storing a file and gives the space back if storing fails.
 	 */
-	reserveFileStorage(input: { bytes: number; limit: number; seed?: number }): StorageReservation {
+	reserveFileStorage(input: {
+		bytes: number;
+		limit: number;
+		seed?: number;
+		recount?: boolean;
+	}): StorageReservation {
 		return reserveFileStorage(this.#db, storageInput.parse(input));
 	}
 

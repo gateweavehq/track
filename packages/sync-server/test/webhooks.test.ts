@@ -17,8 +17,8 @@ import type { MemberProfile, WebhookResult, WorkspaceLink } from "../src";
 import { advanceCycles } from "../src/cycles";
 import * as schema from "../src/db/schema";
 import { fromBase64, sealedKeyId, toBase64, webhookSealer } from "../src/webhook-secrets";
-import { pruneDeliveries, RETRY_DELAYS_MS } from "../src/webhooks";
-import { freshWorkspace, type Workspace } from "./client";
+import { claimDue, pruneDeliveries, RETRY_DELAYS_MS } from "../src/webhooks";
+import { freshWorkspace, holdAlarm, type Workspace } from "./client";
 import { webhookSecretSettings } from "./worker";
 
 const owner: MemberProfile = {
@@ -935,6 +935,24 @@ describe("delivery", () => {
 				error: "The receiver answered 503",
 			},
 		]);
+	});
+
+	it("counts an attempt as it is claimed, so one that never comes back still counts", async () => {
+		const workspace = await workspaceWithTeams();
+		const alarm = await holdAlarm(workspace);
+		await createHook(workspace);
+		await createIssue(workspace, owner, "issue-1");
+		// The claim alone, as when the object is reset before the send comes back.
+		const stored = await runInDurableObject(workspace, (_, state) => {
+			const db = drizzle(state.storage, { schema });
+			expect(claimDue(db, Date.now())).toHaveLength(1);
+			return db
+				.select({ attempts: schema.webhookDeliveries.attempts })
+				.from(schema.webhookDeliveries)
+				.all();
+		});
+		expect(stored).toEqual([{ attempts: 1 }]);
+		alarm.mockRestore();
 	});
 
 	it("delivers on a retry once the receiver is back", async () => {

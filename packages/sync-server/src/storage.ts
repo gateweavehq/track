@@ -17,15 +17,25 @@ export type StorageReservation =
 	/** The count has not started: list the workspace's files and pass their total as `seed`. */
 	| { needsSeed: true };
 
+/**
+ * Takes `bytes` of the workspace's quota. With `recount`, `seed` replaces the count: an upload cut
+ * off before it gave its reservation back leaves the count above what the bucket holds, so a
+ * refusal is asked again once with a fresh total before the answer is "full".
+ */
 export function reserveFileStorage(
 	db: Db,
-	{ bytes, limit, seed }: { bytes: number; limit: number; seed?: number },
+	{
+		bytes,
+		limit,
+		seed,
+		recount,
+	}: { bytes: number; limit: number; seed?: number; recount?: boolean },
 ): StorageReservation {
 	const row = db.select().from(schema.meta).where(eq(schema.meta.key, KEY)).get();
-	const current = row ? Number(row.value) : seed;
+	const current = recount && seed !== undefined ? seed : row ? Number(row.value) : seed;
 	if (current === undefined || !Number.isFinite(current)) return { needsSeed: true };
 	if (current + bytes > limit) {
-		if (!row) write(db, current);
+		if (!row || recount) write(db, current);
 		return { ok: false, used: current };
 	}
 	write(db, current + bytes);
