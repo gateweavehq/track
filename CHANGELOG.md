@@ -20,7 +20,7 @@ Track works from a phone, with the keyboard alone and with a screen reader.
 - **Status, assignee, priority, project and label lists** say which value is the current one, and each property button says
   what it changes.
 - **The number of issues found** is read out as the filter changes, and so is an empty list.
-- **Fields have larger letters on a phone**, so that it no longer zooms in on them.
+- **Search boxes and the comment box** have larger letters on a phone, so that it does not zoom in on them.
 
 All in [#695](https://github.com/gateweavehq/track/pull/695).
 
