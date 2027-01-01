@@ -14,6 +14,7 @@ import { Route as WorkspaceRouteImport } from './routes/$workspace'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
+import { Route as VerifyEmailRouteImport } from './routes/verify-email'
 import { Route as WorkspaceIndexRouteImport } from './routes/$workspace/index'
 import { Route as WorkspaceInboxRouteImport } from './routes/$workspace/inbox'
 import { Route as WorkspaceMyIssuesRouteImport } from './routes/$workspace/my-issues'
@@ -78,6 +79,11 @@ const LoginRoute = LoginRouteImport.update({
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
   id: '/reset-password',
   path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VerifyEmailRoute = VerifyEmailRouteImport.update({
+  id: '/verify-email',
+  path: '/verify-email',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WorkspaceIndexRoute = WorkspaceIndexRouteImport.update({
@@ -298,6 +304,7 @@ export interface FileRoutesByFullPath {
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/verify-email': typeof VerifyEmailRoute
   '/$workspace/inbox': typeof WorkspaceInboxRoute
   '/$workspace/my-issues': typeof WorkspaceMyIssuesRoute
   '/$workspace/overview': typeof WorkspaceOverviewRoute
@@ -344,6 +351,7 @@ export interface FileRoutesByTo {
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/verify-email': typeof VerifyEmailRoute
   '/$workspace/inbox': typeof WorkspaceInboxRoute
   '/$workspace/my-issues': typeof WorkspaceMyIssuesRoute
   '/$workspace/overview': typeof WorkspaceOverviewRoute
@@ -391,6 +399,7 @@ export interface FileRoutesById {
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/verify-email': typeof VerifyEmailRoute
   '/$workspace/inbox': typeof WorkspaceInboxRoute
   '/$workspace/my-issues': typeof WorkspaceMyIssuesRoute
   '/$workspace/overview': typeof WorkspaceOverviewRoute
@@ -440,6 +449,7 @@ export interface FileRouteTypes {
     | '/forgot-password'
     | '/login'
     | '/reset-password'
+    | '/verify-email'
     | '/$workspace/inbox'
     | '/$workspace/my-issues'
     | '/$workspace/overview'
@@ -486,6 +496,7 @@ export interface FileRouteTypes {
     | '/forgot-password'
     | '/login'
     | '/reset-password'
+    | '/verify-email'
     | '/$workspace/inbox'
     | '/$workspace/my-issues'
     | '/$workspace/overview'
@@ -532,6 +543,7 @@ export interface FileRouteTypes {
     | '/forgot-password'
     | '/login'
     | '/reset-password'
+    | '/verify-email'
     | '/$workspace/inbox'
     | '/$workspace/my-issues'
     | '/$workspace/overview'
@@ -580,6 +592,7 @@ export interface RootRouteChildren {
   ForgotPasswordRoute: typeof ForgotPasswordRoute
   LoginRoute: typeof LoginRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  VerifyEmailRoute: typeof VerifyEmailRoute
   ConnectAgentRoute: typeof ConnectAgentRoute
   ConnectSourceRoute: typeof ConnectSourceRoute
   InviteInvitationIdRoute: typeof InviteInvitationIdRoute
@@ -625,6 +638,13 @@ declare module '@tanstack/react-router' {
       path: '/reset-password'
       fullPath: '/reset-password'
       preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/verify-email': {
+      id: '/verify-email'
+      path: '/verify-email'
+      fullPath: '/verify-email'
+      preLoaderRoute: typeof VerifyEmailRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/$workspace/': {
@@ -1000,6 +1020,7 @@ const rootRouteChildren: RootRouteChildren = {
   ForgotPasswordRoute: ForgotPasswordRoute,
   LoginRoute: LoginRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  VerifyEmailRoute: VerifyEmailRoute,
   ConnectAgentRoute: ConnectAgentRoute,
   ConnectSourceRoute: ConnectSourceRoute,
   InviteInvitationIdRoute: InviteInvitationIdRoute,

@@ -229,22 +229,23 @@ describe("email verification", () => {
 		expect(refused.status).toBe(403);
 
 		const email = await emailTo("ravi@example.com", "Verify your email for Gateweave Track");
-		const link = /https:\/\/track\.test\/api\/auth\/verify-email\?\S+/.exec(email.text)?.[0];
+		const link = /https:\/\/track\.test\/verify-email\?\S+/.exec(email.text)?.[0];
 		if (!link) throw new Error(`No verification link in: ${email.text}`);
 		expect(link).not.toContain(invitationId);
+		const page = new URL(link);
+		expect(page.searchParams.get("callbackURL")).toBe("/invite?flow=invitation-flow");
 
 		// Email often opens in another tab of the same browser, which carries the session cookie.
-		const opened = await track.fetch(link, {
-			headers: { origin, "cf-connecting-ip": client, cookie: ravi },
+		const confirmed = await authApi("/confirm-address", {
+			client,
+			cookie: ravi,
+			body: { token: page.hash.slice(1) },
 		});
-		expect(opened.status).toBe(302);
-		expect(opened.headers.get("location")).toBe("/invite?flow=invitation-flow");
-		expect(opened.headers.get("location")).not.toContain(invitationId);
-		const verified = cookieOf(opened) || ravi;
+		expect(confirmed.status).toBe(200);
 
 		const accepted = await authApi("/organization/accept-invitation", {
 			client,
-			cookie: verified,
+			cookie: ravi,
 			body: { invitationId },
 		});
 		expect(accepted.status).toBe(200);
