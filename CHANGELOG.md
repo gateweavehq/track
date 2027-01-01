@@ -8,6 +8,37 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.67.6] - 2027-01-01
+
+A page that is open during a release loses nothing, and the public doors have limits that hold.
+
+### Added
+
+- **One account can own 20 workspaces.** Those it already owns stay.
+
+### Fixed
+
+- **The text of a comment** is kept in the tab until it is sent or cancelled, also through a reload and a release. It goes
+  at sign-out.
+- **A page from before a release** loads the new version by itself, once, and no longer says "You're offline" to somebody
+  who is online.
+- **A comment the new version cannot send** goes back into the comment box of its issue.
+- **Asking for a new password** has its own number of mails per address, apart from confirmations and invitations.
+- **Mail to one address** is counted once, however the address is spelled. It is sent as it is written.
+- **An account in its first day** sends 10 invitation mails. More invitations still work as links.
+- **A client registration** of more than 16 KB is refused.
+- **The mail about a request's decision** goes out only when an owner or admin of the workspace has confirmed their address,
+  100 a day at most. Names and the title in it no longer turn into links.
+- **Webhooks** make at most 2,000 requests an hour for one workspace, and 30 tests. What is over waits and is not lost.
+  Where the server sends email, adding a webhook needs a confirmed address.
+- **Uploads** are limited to 2 GB a day for one person. The message says how long to wait.
+
+All in [#698](https://github.com/gateweavehq/track/pull/698) and [#699](https://github.com/gateweavehq/track/pull/699).
+
+### If you run your own
+
+- No database migration and no new setting.
+
 ## [0.67.5] - 2027-01-01
 
 Track works from a phone, with the keyboard alone and with a screen reader.
