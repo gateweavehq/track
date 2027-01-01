@@ -36,6 +36,7 @@ import {
 	defaultsFromFilters,
 	type FiltersUpdate,
 	hasFilters,
+	lostFilters,
 	matchesFilters,
 } from "#/lib/filters";
 import { MOD_LABEL, useHotkeys } from "#/lib/hotkeys";
@@ -241,6 +242,11 @@ export function IssuesPage({
 						</Button>
 					</div>
 				</header>
+				{lostFilters(filters, active) && (
+					<p role="status" className="border-b px-4 py-1.5 text-xs text-muted-foreground">
+						A filter here names something that no longer exists, so it is left out.
+					</p>
+				)}
 				{(filtering || filterActions) && (
 					<ActiveFilters filters={active} onChange={onFiltersChange}>
 						{filterActions}

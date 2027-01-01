@@ -172,3 +172,46 @@ export const RECIPES: Recipe[] = [
 		},
 	},
 ];
+
+/** Something a rule's action can name, which a person is about to delete. */
+export type RuleUse =
+	| { kind: "label" | "template" | "member"; id: string }
+	| { kind: "status"; key: string; teamId: string };
+
+function names(action: RuleAction, use: RuleUse): boolean {
+	switch (action.kind) {
+		case "addLabel":
+		case "removeLabel":
+			return use.kind === "label" && action.labelId === use.id;
+		case "createLinkedIssue":
+			return use.kind === "template" && action.templateId === use.id;
+		case "assign":
+			return use.kind === "member" && action.memberId === use.id;
+		case "setStatus":
+			return use.kind === "status" && action.status === use.key;
+		default:
+			return false;
+	}
+}
+
+/**
+ * What to say of the rules that are on and stop once this is gone: one action that cannot run
+ * skips the whole rule. Empty when none does. A status is one team's, so a rule held to another
+ * team goes on.
+ */
+export function stoppedRulesNote(rules: readonly Rule[], use: RuleUse): string {
+	const count = rules.filter(
+		(rule) =>
+			rule.enabled &&
+			rule.actions.some((action) => names(action, use)) &&
+			!(
+				use.kind === "status" &&
+				rule.conditions.some((when) => when.kind === "team" && when.is !== use.teamId)
+			),
+	).length;
+	if (count === 0) return "";
+	const subject = count === 1 ? "1 rule uses it and" : `${count} rules use it and`;
+	return use.kind === "status"
+		? `${subject} will do nothing on this team's issues.`
+		: `${subject} will do nothing.`;
+}

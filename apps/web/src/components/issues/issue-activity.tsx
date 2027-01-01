@@ -1045,7 +1045,8 @@ function CommentItem({
 					}}
 					onClose={() => setConfirmDelete(false)}
 				>
-					It will be deleted for everyone in the workspace.
+					It will be deleted for everyone in the workspace. Files attached to it stay stored, and
+					members of the workspace can still open their links.
 				</ConfirmDialog>
 			)}
 		</article>

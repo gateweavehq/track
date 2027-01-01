@@ -149,6 +149,10 @@ test("an admin turns the team's request form on, shares its link, and turns it o
 	await expect(link).toHaveValue(/\/request\/[\w-]+\/[0-9a-f]{32}$/);
 	const first = await link.inputValue();
 	await form.getByRole("button", { name: "New link" }).click();
+	await page
+		.getByRole("dialog", { name: "Replace the form link?" })
+		.getByRole("button", { name: "New link" })
+		.click();
 	await expect(link).not.toHaveValue(first);
 	await expect(syncBadge(page)).toHaveText("Live");
 
@@ -158,12 +162,20 @@ test("an admin turns the team's request form on, shares its link, and turns it o
 	expect(await response.text()).toContain(`data-sitekey="${turnstileTestKeys.alwaysPass.siteKey}"`);
 
 	await form.getByRole("button", { name: "Turn off" }).click();
+	await page
+		.getByRole("dialog", { name: "Turn off the form link?" })
+		.getByRole("button", { name: "Turn off" })
+		.click();
 	await expect(form.getByText("The form is off.")).toBeVisible();
 
 	// The address turns on too, though this server does not say where it is.
 	await email.getByRole("button", { name: "Turn on" }).click();
 	await expect(email.getByText("It is on, but this server does not say where.")).toBeVisible();
 	await email.getByRole("button", { name: "Turn off" }).click();
+	await page
+		.getByRole("dialog", { name: "Turn off the intake address?" })
+		.getByRole("button", { name: "Turn off" })
+		.click();
 	await expect(email.getByText("The address is off.")).toBeVisible();
 });
 

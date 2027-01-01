@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import type { Team } from "@gateweave/track-protocol";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { IntakeChannelsDialog } from "./intake-channels-dialog";
 
@@ -53,6 +53,28 @@ const on = {
 
 const formKey = "f".repeat(32);
 const renewedKey = "a".repeat(32);
+
+/** Asks for a new link, and says yes to the question. */
+async function renew() {
+	fireEvent.click(screen.getByRole("button", { name: "New link" }));
+	const question = await screen.findByRole("dialog", { name: "Replace the form link?" });
+	fireEvent.click(within(question).getByRole("button", { name: "New link" }));
+}
+
+it("asks before a link is replaced or turned off, and changes nothing on Cancel", async () => {
+	render(<IntakeChannelsDialog team={on} onClose={() => {}} />);
+	for (const [press, title] of [
+		["New link", "Replace the form link?"],
+		["Turn off", "Turn off the form link?"],
+	] as const) {
+		fireEvent.click(screen.getByRole("button", { name: press }));
+		const question = await screen.findByRole("dialog", { name: title });
+		expect(question.textContent).toContain("never comes back");
+		fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
+		await waitFor(() => expect(screen.queryByRole("dialog", { name: title })).toBeNull());
+	}
+	expect(mutate).not.toHaveBeenCalled();
+});
 
 it("tells an admin why a form cannot turn on without Turnstile keys", async () => {
 	options = { forms: false, emailDomain: null };
@@ -109,7 +131,7 @@ it("offers nothing while the mutation's acknowledgement is outstanding", async (
 	// Renew. The replica moves on optimistically; no read runs while the mutation is
 	// unacknowledged, because one could still answer with the prior value — the very one the
 	// mutation retires.
-	screen.getByRole("button", { name: "New link" }).click();
+	await renew();
 	expect(mutate).toHaveBeenCalledOnce();
 	rerender(<IntakeChannelsDialog team={{ ...on, updatedAt: 20 }} onClose={() => {}} />);
 	expect(screen.queryByLabelText("Form link")).toBeNull();
@@ -130,7 +152,7 @@ it("reads again when the server refuses the change, since nothing was retired", 
 	reads[0]?.resolve({ formKey, emailKey: null });
 	expect(await screen.findByLabelText("Form link")).toBeTruthy();
 
-	screen.getByRole("button", { name: "New link" }).click();
+	await renew();
 	rerender(<IntakeChannelsDialog team={{ ...on, updatedAt: 20 }} onClose={() => {}} />);
 	expect(screen.queryByLabelText("Form link")).toBeNull();
 
@@ -152,9 +174,9 @@ it("keeps nothing on offer while a second change supersedes the first", async ()
 
 	// Two changes in flight at once: the first acknowledgement alone re-enables nothing,
 	// because the second mutation can still be retiring keys.
-	screen.getByRole("button", { name: "New link" }).click();
+	await renew();
 	rerender(<IntakeChannelsDialog team={{ ...on, updatedAt: 20 }} onClose={() => {}} />);
-	screen.getByRole("button", { name: "New link" }).click();
+	await renew();
 	rerender(<IntakeChannelsDialog team={{ ...on, updatedAt: 30 }} onClose={() => {}} />);
 	const count = reads.length;
 	mutations[0]?.resolve(42);
