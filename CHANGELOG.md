@@ -8,6 +8,12 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.67.8] - 2027-01-01
+
+- A change the server could not save is tried again, and after several failures the text of a comment goes back into its box, also where the browser keeps no storage.
+- `/health/jobs` shows a refused email, an unreadable push key and a failing form check, and only for what the server offers.
+- Shared links and search engines get each page's own title; private addresses and staging ask not to be listed, and an unknown address answers 404.
+
 ## [0.67.7] - 2027-01-01
 
 Whoever files a request hears what became of it, and whoever needs help finds a person.
