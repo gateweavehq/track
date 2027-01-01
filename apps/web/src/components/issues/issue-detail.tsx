@@ -3,7 +3,16 @@ import { isClosedCategory, teamTimeZone } from "@gateweave/track-protocol";
 import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { Link, useCanGoBack, useNavigate, useRouter } from "@tanstack/react-router";
 import { ChevronRight, Gauge, Layers, ListTree, Pencil, Trash } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import {
+	createContext,
+	type ReactNode,
+	useCallback,
+	useContext,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import { CycleIcon } from "#/components/cycles/meta";
 import { useReadOnView } from "#/components/inbox/hooks";
 import { SubscribeButton } from "#/components/inbox/subscribe-button";
@@ -380,11 +389,19 @@ export function IssueDetail({ issue, team }: { issue: ActiveIssue; team: Team })
 	);
 }
 
+/** The id of the label of the property a button changes, so that the button is named by it too. */
+const PropertyLabel = createContext<string | undefined>(undefined);
+
 function Property({ label, children }: { label: string; children: ReactNode }) {
+	const labelId = useId();
 	return (
 		<div className="flex items-center gap-2">
-			<span className="w-20 shrink-0 px-2 text-xs text-muted-foreground">{label}</span>
-			<div className="min-w-0 flex-1">{children}</div>
+			<span id={labelId} className="w-20 shrink-0 px-2 text-xs text-muted-foreground">
+				{label}
+			</span>
+			<div className="min-w-0 flex-1">
+				<PropertyLabel.Provider value={labelId}>{children}</PropertyLabel.Provider>
+			</div>
 		</div>
 	);
 }
@@ -397,11 +414,16 @@ function PropertyButton({
 	children: ReactNode;
 	className?: string;
 }) {
+	const labelId = useContext(PropertyLabel);
+	const ownId = useId();
 	return (
 		<Button
 			variant="ghost"
 			size="sm"
 			className={cn("h-8 w-full justify-start gap-2 px-2 font-normal", className)}
+			// Its value, then the property it changes: "Backlog Status", not "Backlog" alone.
+			id={ownId}
+			aria-labelledby={labelId ? `${ownId} ${labelId}` : undefined}
 			{...props}
 		>
 			{children}

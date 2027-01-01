@@ -281,7 +281,7 @@ function InboxRow({
 				<time
 					dateTime={new Date(item.updatedAt).toISOString()}
 					title={formatDateTime(item.updatedAt)}
-					className="text-xs whitespace-nowrap text-muted-foreground group-focus-within:hidden group-hover:hidden group-has-data-[state=open]:hidden"
+					className="text-xs whitespace-nowrap text-muted-foreground group-focus-within:hidden group-hover:hidden group-has-data-[state=open]:hidden pointer-coarse:hidden"
 				>
 					{tab === "snoozed" && item.snoozedUntil !== null
 						? `Until ${formatDateTime(item.snoozedUntil)}`
@@ -289,9 +289,10 @@ function InboxRow({
 				</time>
 				{/*
 					Above the row's link, which covers the row. They stay while the snooze menu is open,
-					though focus has left the row, so that the menu keeps its place beside them.
+					though focus has left the row, so that the menu keeps its place beside them. A touch
+					screen has no hover, so there they are always shown.
 				*/}
-				<div className="relative z-10 hidden items-center group-focus-within:flex group-hover:flex has-data-[state=open]:flex">
+				<div className="relative z-10 hidden items-center group-focus-within:flex group-hover:flex has-data-[state=open]:flex pointer-coarse:flex">
 					<Button
 						variant="ghost"
 						size="icon"

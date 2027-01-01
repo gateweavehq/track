@@ -1,0 +1,63 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, expect, it } from "vitest";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./dialog";
+
+afterEach(cleanup);
+
+/** A page whose dialog is opened by state, as every dialog here is; `remove` takes its button away. */
+function Page({ remove = false }: { remove?: boolean }) {
+	const [open, setOpen] = useState(false);
+	const [gone, setGone] = useState(false);
+	return (
+		<main>
+			<h1>Issues</h1>
+			{!gone && (
+				<button type="button" onClick={() => setOpen(true)}>
+					Delete ENG-12
+				</button>
+			)}
+			{open && (
+				<Dialog
+					open
+					onOpenChange={(next) => {
+						if (!next) {
+							if (remove) setGone(true);
+							setOpen(false);
+						}
+					}}
+				>
+					<DialogContent>
+						<DialogTitle>Delete ENG-12?</DialogTitle>
+						<DialogDescription>It goes for good.</DialogDescription>
+					</DialogContent>
+				</Dialog>
+			)}
+		</main>
+	);
+}
+
+it("gives the focus back to what opened the dialog when it closes", async () => {
+	const page = render(<Page />);
+	const opener = page.getByRole("button", { name: "Delete ENG-12" });
+	opener.focus();
+	fireEvent.click(opener);
+	await waitFor(() => expect(page.getByRole("dialog")).toBeTruthy());
+	fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+	await waitFor(() => expect(page.queryByRole("dialog")).toBeNull());
+	await waitFor(() => expect(document.activeElement).toBe(opener));
+});
+
+it("gives it to the page's heading when what opened the dialog is gone", async () => {
+	const page = render(<Page remove />);
+	const opener = page.getByRole("button", { name: "Delete ENG-12" });
+	opener.focus();
+	fireEvent.click(opener);
+	await waitFor(() => expect(page.getByRole("dialog")).toBeTruthy());
+	fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+	await waitFor(() => expect(page.queryByRole("dialog")).toBeNull());
+	await waitFor(() =>
+		expect(document.activeElement).toBe(page.getByRole("heading", { name: "Issues" })),
+	);
+});

@@ -35,21 +35,56 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 export const DIALOG_CONTENT_CLASS =
 	"fixed left-[50%] top-[50%] z-50 grid max-h-[calc(100dvh-2rem)] w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto border bg-background p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:rounded-lg";
 
+/**
+ * Where the focus goes when a dialog closes. Radix gives it back only to a `DialogTrigger`, and the
+ * dialogs here are opened by state, so it would fall to the top of the page. It goes back to what had
+ * it when the dialog opened; when that is gone, as after a row was deleted, to the page's heading.
+ */
+export function returnFocus(before: Element | null): void {
+	if (before instanceof HTMLElement && before.isConnected) {
+		before.focus();
+		return;
+	}
+	const heading = document.querySelector<HTMLElement>("main h1") ?? document.querySelector("h1");
+	if (!heading) return;
+	if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+	heading.focus();
+}
+
 const DialogContent = React.forwardRef<
 	React.ComponentRef<typeof DialogPrimitive.Content>,
 	React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
-	<DialogPortal>
-		<DialogOverlay />
-		<DialogPrimitive.Content ref={ref} className={cn(DIALOG_CONTENT_CLASS, className)} {...props}>
-			{children}
-			<DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground">
-				<X className="h-4 w-4" />
-				<span className="sr-only">Close</span>
-			</DialogPrimitive.Close>
-		</DialogPrimitive.Content>
-	</DialogPortal>
-));
+>(({ className, children, onOpenAutoFocus, onCloseAutoFocus, ...props }, ref) => {
+	const before = React.useRef<Element | null>(null);
+	return (
+		<DialogPortal>
+			<DialogOverlay />
+			<DialogPrimitive.Content
+				ref={ref}
+				className={cn(DIALOG_CONTENT_CLASS, className)}
+				onOpenAutoFocus={(event) => {
+					// Still on what opened the dialog: Radix moves the focus after this.
+					before.current = document.activeElement;
+					onOpenAutoFocus?.(event);
+				}}
+				onCloseAutoFocus={(event) => {
+					onCloseAutoFocus?.(event);
+					// A dialog that places the focus itself has said so.
+					if (event.defaultPrevented) return;
+					event.preventDefault();
+					returnFocus(before.current);
+				}}
+				{...props}
+			>
+				{children}
+				<DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground">
+					<X className="h-4 w-4" />
+					<span className="sr-only">Close</span>
+				</DialogPrimitive.Close>
+			</DialogPrimitive.Content>
+		</DialogPortal>
+	);
+});
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {

@@ -22,6 +22,8 @@ test("filters keep the issues that match, stay in the URL, and new issues match 
 	// Make the first one urgent and in progress, from its page.
 	await page.goto(`/${slug}/issue/ENG-1`);
 	const properties = page.getByRole("complementary", { name: "Properties" });
+	// Each button names its value, then the property it changes.
+	await expect(properties.getByRole("button", { name: /^Backlog.*Status$/ })).toBeVisible();
 	await properties.getByRole("button", { name: /^Backlog/ }).click();
 	await page.getByRole("option", { name: "In Progress" }).click();
 	await properties.getByRole("button", { name: /^No priority/ }).click();
@@ -39,6 +41,8 @@ test("filters keep the issues that match, stay in the URL, and new issues match 
 	await expect(issueRow(page, docs)).toBeHidden();
 	await expect(chips.getByTitle("Status: Todo, In Progress")).toBeVisible();
 	await expect(page.getByTitle("1 of 2 issues")).toBeVisible();
+	// And a screen reader hears the count.
+	await expect(page.getByRole("status").filter({ hasText: "1 of 2 issues" })).toHaveCount(1);
 
 	// The search keeps the focus after a click: Backspace goes back to the filters, and typing
 	// finds a value of any of them. Filters add up, and survive a reload.

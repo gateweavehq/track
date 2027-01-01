@@ -13,6 +13,18 @@ test("on a phone the closed menu is out of reach of the keyboard", async ({ page
 
 	await page.keyboard.press("Enter");
 	await expect(menu.getByRole("link").first()).toBeInViewport({ ratio: 1 });
+	// As a dialog: the open menu has the focus, Escape closes it, and the focus comes back.
+	await expect(page.getByRole("button", { name: "Open menu" })).toHaveAttribute(
+		"aria-expanded",
+		"true",
+	);
+	await expect(menu.locator(":focus")).toHaveCount(1);
+	await page.keyboard.press("Escape");
+	await expect(menu).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Open menu" })).toBeFocused();
+
+	await page.keyboard.press("Enter");
+	await expect(menu.getByRole("link").first()).toBeInViewport({ ratio: 1 });
 	await page.getByRole("button", { name: "Close menu" }).click({ position: { x: 380, y: 300 } });
 	await expect(menu).toHaveCount(0);
 

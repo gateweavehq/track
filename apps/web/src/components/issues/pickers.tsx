@@ -98,7 +98,11 @@ function OptionPicker<V extends string | number | null>({
 										</span>
 									)}
 									{!mixed && option.value === value && (
-										<Check className={cn("size-4 shrink-0", !option.detail && "ml-auto")} />
+										<>
+											<Check className={cn("size-4 shrink-0", !option.detail && "ml-auto")} />
+											{/* The check is drawn only; a screen reader hears which value is the current one. */}
+											<span className="sr-only">, current</span>
+										</>
 									)}
 								</CommandItem>
 							))}
