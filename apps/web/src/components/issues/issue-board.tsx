@@ -109,6 +109,12 @@ export function IssueBoard({
 	// not drawn yet is scrolled to by its column, and focused once it renders.
 	const reveals = useRef(new Map<string, (index: number) => void>());
 	const pendingFocus = useRef<string | null>(null);
+	// A move focuses its card after the board has drawn it in its new column, from a callback made
+	// before: that must look in the columns as they are now.
+	const currentColumns = useRef(columns);
+	useLayoutEffect(() => {
+		currentColumns.current = columns;
+	}, [columns]);
 	const registerReveal = useCallback((key: string, reveal: ((index: number) => void) | null) => {
 		if (reveal) reveals.current.set(key, reveal);
 		else reveals.current.delete(key);
@@ -144,7 +150,7 @@ export function IssueBoard({
 			link.focus();
 			return;
 		}
-		for (const group of columns) {
+		for (const group of currentColumns.current) {
 			const index = group.issues.findIndex((issue) => issue.id === issueId);
 			if (index === -1) continue;
 			pendingFocus.current = issueId;
