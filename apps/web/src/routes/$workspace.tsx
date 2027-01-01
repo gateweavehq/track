@@ -19,6 +19,7 @@ import {
 	withOfflineFallback,
 } from "#/lib/offline";
 import { forgetWorkspace, replicaKey } from "#/lib/replica";
+import { isMissingWorkspacePath } from "#/lib/slug";
 import { MARK_LOCAL_COPY_LOADED, MARK_SERVER_CHECKED, markOnce } from "#/lib/timing";
 import { getWorkspace } from "#/lib/workspace";
 
@@ -29,7 +30,12 @@ import { getWorkspace } from "#/lib/workspace";
 // exposed that is not on the device already, and the server checks the session and membership
 // again as soon as the sync client reconnects.
 export const Route = createFileRoute("/$workspace")({
-	ssr: false,
+	// Only invalid names can be rejected without looking up a workspace.
+	ssr: ({ params }) =>
+		params.status === "success" && isMissingWorkspacePath(params.value.workspace),
+	beforeLoad: ({ params }) => {
+		if (isMissingWorkspacePath(params.workspace)) throw notFound({ routeId: "__root__" });
+	},
 	// One server round trip decides the page: getWorkspace resolves the session once and
 	// says signed-out, no-access or the workspace itself. It used to be two serial calls,
 	// because the loader only starts once beforeLoad has finished - the session alone first,

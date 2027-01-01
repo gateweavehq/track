@@ -7,7 +7,6 @@ import { Label } from "#/components/ui/label";
 import { authClient } from "#/lib/auth-client";
 import { forgotPasswordSearch } from "#/lib/route-search";
 import { getAuthOptions } from "#/lib/session";
-import { useDocumentTitle } from "#/lib/title";
 
 // Keep addresses entered at sign-in out of the request URL and referrer.
 declare module "@tanstack/react-router" {
@@ -30,7 +29,6 @@ function ForgotPasswordPage() {
 	const [error, setError] = useState<string | null>(null);
 	const [pending, setPending] = useState(false);
 	const inFlight = useRef(false);
-	useDocumentTitle("Reset your Track password");
 
 	async function onSubmit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
