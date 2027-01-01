@@ -44,6 +44,7 @@ import { Route as WorkspaceSettingsMembersRouteImport } from './routes/$workspac
 import { Route as WorkspaceSettingsNotificationsRouteImport } from './routes/$workspace/settings.notifications'
 import { Route as WorkspaceSettingsRulesRouteImport } from './routes/$workspace/settings.rules'
 import { Route as WorkspaceSettingsSourcesRouteImport } from './routes/$workspace/settings.sources'
+import { Route as WorkspaceSettingsStatusKeysRouteImport } from './routes/$workspace/settings.status-keys'
 import { Route as WorkspaceSettingsTeamsRouteImport } from './routes/$workspace/settings.teams'
 import { Route as WorkspaceSettingsTemplatesRouteImport } from './routes/$workspace/settings.templates'
 import { Route as WorkspaceSettingsWebhooksRouteImport } from './routes/$workspace/settings.webhooks'
@@ -235,6 +236,12 @@ const WorkspaceSettingsSourcesRoute =
     path: '/sources',
     getParentRoute: () => WorkspaceSettingsRoute,
   } as any)
+const WorkspaceSettingsStatusKeysRoute =
+  WorkspaceSettingsStatusKeysRouteImport.update({
+    id: '/status-keys',
+    path: '/status-keys',
+    getParentRoute: () => WorkspaceSettingsRoute,
+  } as any)
 const WorkspaceSettingsTeamsRoute = WorkspaceSettingsTeamsRouteImport.update({
   id: '/teams',
   path: '/teams',
@@ -333,6 +340,7 @@ export interface FileRoutesByFullPath {
   '/$workspace/settings/notifications': typeof WorkspaceSettingsNotificationsRoute
   '/$workspace/settings/rules': typeof WorkspaceSettingsRulesRoute
   '/$workspace/settings/sources': typeof WorkspaceSettingsSourcesRoute
+  '/$workspace/settings/status-keys': typeof WorkspaceSettingsStatusKeysRoute
   '/$workspace/settings/teams': typeof WorkspaceSettingsTeamsRoute
   '/$workspace/settings/templates': typeof WorkspaceSettingsTemplatesRoute
   '/$workspace/settings/webhooks': typeof WorkspaceSettingsWebhooksRoute
@@ -379,6 +387,7 @@ export interface FileRoutesByTo {
   '/$workspace/settings/notifications': typeof WorkspaceSettingsNotificationsRoute
   '/$workspace/settings/rules': typeof WorkspaceSettingsRulesRoute
   '/$workspace/settings/sources': typeof WorkspaceSettingsSourcesRoute
+  '/$workspace/settings/status-keys': typeof WorkspaceSettingsStatusKeysRoute
   '/$workspace/settings/teams': typeof WorkspaceSettingsTeamsRoute
   '/$workspace/settings/templates': typeof WorkspaceSettingsTemplatesRoute
   '/$workspace/settings/webhooks': typeof WorkspaceSettingsWebhooksRoute
@@ -428,6 +437,7 @@ export interface FileRoutesById {
   '/$workspace/settings/notifications': typeof WorkspaceSettingsNotificationsRoute
   '/$workspace/settings/rules': typeof WorkspaceSettingsRulesRoute
   '/$workspace/settings/sources': typeof WorkspaceSettingsSourcesRoute
+  '/$workspace/settings/status-keys': typeof WorkspaceSettingsStatusKeysRoute
   '/$workspace/settings/teams': typeof WorkspaceSettingsTeamsRoute
   '/$workspace/settings/templates': typeof WorkspaceSettingsTemplatesRoute
   '/$workspace/settings/webhooks': typeof WorkspaceSettingsWebhooksRoute
@@ -478,6 +488,7 @@ export interface FileRouteTypes {
     | '/$workspace/settings/notifications'
     | '/$workspace/settings/rules'
     | '/$workspace/settings/sources'
+    | '/$workspace/settings/status-keys'
     | '/$workspace/settings/teams'
     | '/$workspace/settings/templates'
     | '/$workspace/settings/webhooks'
@@ -524,6 +535,7 @@ export interface FileRouteTypes {
     | '/$workspace/settings/notifications'
     | '/$workspace/settings/rules'
     | '/$workspace/settings/sources'
+    | '/$workspace/settings/status-keys'
     | '/$workspace/settings/teams'
     | '/$workspace/settings/templates'
     | '/$workspace/settings/webhooks'
@@ -572,6 +584,7 @@ export interface FileRouteTypes {
     | '/$workspace/settings/notifications'
     | '/$workspace/settings/rules'
     | '/$workspace/settings/sources'
+    | '/$workspace/settings/status-keys'
     | '/$workspace/settings/teams'
     | '/$workspace/settings/templates'
     | '/$workspace/settings/webhooks'
@@ -850,6 +863,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspaceSettingsSourcesRouteImport
       parentRoute: typeof WorkspaceSettingsRoute
     }
+    '/$workspace/settings/status-keys': {
+      id: '/$workspace/settings/status-keys'
+      path: '/status-keys'
+      fullPath: '/$workspace/settings/status-keys'
+      preLoaderRoute: typeof WorkspaceSettingsStatusKeysRouteImport
+      parentRoute: typeof WorkspaceSettingsRoute
+    }
     '/$workspace/settings/teams': {
       id: '/$workspace/settings/teams'
       path: '/teams'
@@ -941,6 +961,7 @@ interface WorkspaceSettingsRouteChildren {
   WorkspaceSettingsNotificationsRoute: typeof WorkspaceSettingsNotificationsRoute
   WorkspaceSettingsRulesRoute: typeof WorkspaceSettingsRulesRoute
   WorkspaceSettingsSourcesRoute: typeof WorkspaceSettingsSourcesRoute
+  WorkspaceSettingsStatusKeysRoute: typeof WorkspaceSettingsStatusKeysRoute
   WorkspaceSettingsTeamsRoute: typeof WorkspaceSettingsTeamsRoute
   WorkspaceSettingsTemplatesRoute: typeof WorkspaceSettingsTemplatesRoute
   WorkspaceSettingsWebhooksRoute: typeof WorkspaceSettingsWebhooksRoute
@@ -958,6 +979,7 @@ const WorkspaceSettingsRouteChildren: WorkspaceSettingsRouteChildren = {
   WorkspaceSettingsNotificationsRoute: WorkspaceSettingsNotificationsRoute,
   WorkspaceSettingsRulesRoute: WorkspaceSettingsRulesRoute,
   WorkspaceSettingsSourcesRoute: WorkspaceSettingsSourcesRoute,
+  WorkspaceSettingsStatusKeysRoute: WorkspaceSettingsStatusKeysRoute,
   WorkspaceSettingsTeamsRoute: WorkspaceSettingsTeamsRoute,
   WorkspaceSettingsTemplatesRoute: WorkspaceSettingsTemplatesRoute,
   WorkspaceSettingsWebhooksRoute: WorkspaceSettingsWebhooksRoute,

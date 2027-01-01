@@ -1020,3 +1020,17 @@ export const flowsTransitions = sqliteTable(
 		uniqueIndex("flows_transition_sequence_idx").on(t.releaseKey, t.sequence),
 	],
 );
+
+/**
+ * One outside program's board of what it is doing (AGT-363), posted whole and replaced whole.
+ * The key is the program's own name for the board, so a post never names another program's board.
+ * Sections and their rows travel as one JSON document: a board is written and read whole, never
+ * a row at a time.
+ */
+export const statusBoards = sqliteTable("status_boards", {
+	key: text("key").primaryKey(),
+	title: text("title").notNull(),
+	asOf: integer("as_of").notNull(),
+	sections: text("sections", { mode: "json" }).notNull(),
+	updatedAt: integer("updated_at").notNull(),
+});

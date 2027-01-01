@@ -69,6 +69,8 @@ export interface ImportSource {
 	 * Track export). When the import keeps the source's teams, those its team lacks are added.
 	 */
 	teamStatuses?: ReadonlyMap<string, readonly ImportedWorkflowStatus[]>;
+	/** Status boards the export carried (AGT-363): restored whole after the mutations. */
+	statusBoards?: { key: string }[];
 	/** What the importer could not read, said on the review screen. */
 	notes?: string[];
 }

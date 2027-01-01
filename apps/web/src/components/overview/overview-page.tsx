@@ -6,9 +6,10 @@ import { ExternalLink } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Markdown } from "#/components/markdown";
 import { MemberAvatar } from "#/components/members/member-avatar";
+import { StatusBoardsSection, useStatusBoards } from "#/components/overview/status-boards";
 import { Button } from "#/components/ui/button";
 import { Textarea } from "#/components/ui/textarea";
-import { useWorkspace } from "#/components/workspace/context";
+import { isAdmin, useWorkspace } from "#/components/workspace/context";
 import { actorName } from "#/lib/actors";
 import { formatDateTime, formatRelative } from "#/lib/dates";
 import { commentPreview } from "#/lib/inbox";
@@ -145,7 +146,8 @@ function useMinuteClock(changed: unknown): number {
  * is to answer.
  */
 export function OverviewPage() {
-	const { slug } = useWorkspace();
+	const { slug, role } = useWorkspace();
+	const boardsState = useStatusBoards(slug);
 	const issues = useIssuesById();
 	const teams = useTeamsById();
 	const statuses = useStatuses();
@@ -221,6 +223,10 @@ export function OverviewPage() {
 			</header>
 			<OverviewSections
 				workspace={slug}
+				boardsAdmin={isAdmin(role)}
+				boards={boardsState.boards}
+				boardsFailed={boardsState.failed}
+				onBoardsChanged={boardsState.refresh}
 				state={state}
 				waiting={waiting}
 				betweenState={between.state}
@@ -241,6 +247,10 @@ export function OverviewPage() {
 /** The page's sections. Pure apart from "Show all", so a test can render it without a replica. */
 export function OverviewSections({
 	workspace,
+	boardsAdmin = false,
+	boards = null,
+	boardsFailed = false,
+	onBoardsChanged = () => {},
 	state,
 	waiting,
 	betweenState,
@@ -255,6 +265,10 @@ export function OverviewSections({
 	onAnswer,
 }: {
 	workspace: string;
+	boardsAdmin?: boolean;
+	boards?: import("@gateweave/track-protocol").StatusBoard[] | null;
+	boardsFailed?: boolean;
+	onBoardsChanged?: () => void;
 	state: WaitingState;
 	waiting: { items: NeedsYou[]; missing: WaitingRequest[] };
 	betweenState: WaitingState<BetweenAgentsRequests>;
@@ -337,6 +351,15 @@ export function OverviewSections({
 					</Link>
 				)}
 			</section>
+
+			<StatusBoardsSection
+				workspace={workspace}
+				admin={boardsAdmin}
+				boards={boards}
+				failed={boardsFailed}
+				now={now}
+				onChanged={onBoardsChanged}
+			/>
 
 			<BetweenAgentsSection
 				workspace={workspace}

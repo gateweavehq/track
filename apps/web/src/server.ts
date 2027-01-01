@@ -31,6 +31,7 @@ import {
 import { retryMemberships } from "./server/membership-sync";
 import { moveWorkspaces } from "./server/move";
 import { newNonce, withSecurityHeaders } from "./server/security-headers";
+import { handleStatusBoard, statusBoardPath } from "./server/status-boards";
 import { handleSyncRequest, isSyncRequest } from "./server/sync";
 import { handleUnsubscribeRequest, isUnsubscribeRequest } from "./server/unsubscribe";
 import { handleWorkRunRequest, isWorkRunRequest } from "./server/work-runs";
@@ -83,6 +84,8 @@ async function route(request: Request, nonce: string): Promise<Response> {
 	if (url.pathname === approvalReceiptJwksPath) {
 		return handleApprovalReceiptJwks(request, env.TRACK_APPROVAL_RECEIPT_KEYS);
 	}
+	const statusBoardMatch = statusBoardPath.exec(url.pathname);
+	if (statusBoardMatch?.[1]) return handleStatusBoard(request, statusBoardMatch[1]);
 	if (url.pathname === "/api/events") return handleEvent(request);
 	if (url.pathname === "/changes") return handleChanges(request);
 	if (isWorkRunRequest(url)) return handleWorkRunRequest(request);

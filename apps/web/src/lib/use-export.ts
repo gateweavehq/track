@@ -2,6 +2,7 @@ import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { useCallback } from "react";
 import { toast } from "sonner";
 import { useWorkspace } from "#/components/workspace/context";
+import { getStatusBoards } from "#/lib/status-boards";
 import {
 	ArchiveChanging,
 	ArchivedUnavailable,
@@ -34,7 +35,13 @@ export function useExportIssues(): (format: ExportFormat, teamId?: string | null
 	return useCallback(
 		(format, teamId = null) => {
 			const workspace = { slug, name };
-			const save = (source: ExportSource) => {
+			const save = async (source: ExportSource) => {
+				// Boards live in no replica: they are read from the server for a whole-workspace JSON.
+				const statusBoards =
+					format === "json" && teamId === null
+						? ((await getStatusBoards({ data: { workspace: slug } })) ?? undefined)
+						: undefined;
+				if (statusBoards?.length) source = { ...source, statusBoards };
 				const text =
 					format === "csv" ? issuesToCsv(source, teamId) : workspaceToJson(source, teamId);
 				const teamKey = teamId ? (client.getState().teams.get(teamId)?.key ?? null) : null;

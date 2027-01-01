@@ -240,6 +240,12 @@ import {
 	upsertMember,
 } from "./state";
 import {
+	listStatusBoards,
+	putStatusBoard,
+	removeStatusBoard,
+	type StoredBoard,
+} from "./status-boards";
+import {
 	forgetFileStorage,
 	releaseFileStorage,
 	reserveFileStorage,
@@ -1698,6 +1704,81 @@ export class WorkspaceDO extends DurableObject {
 		return this.#write(() =>
 			processSourceEvent(this.#db, sourceId, keyId, raw, workspaceUrl, Date.now(), projectionHash),
 		).response;
+	}
+
+	/**
+	 * A status board post from the bearer of one of the workspace's keys (AGT-363). The key's
+	 * program names its board in the path; the body is checked and written whole. No member
+	 * check: the key itself is the leave to write, as with source events. Nothing broadcasts:
+	 * boards are read on the overview, not synced.
+	 */
+	putStatusBoard(key: string, input: unknown): { status: number } {
+		if (this.#away()) return { status: 503 };
+		let result: { status: number } = { status: 500 };
+		this.ctx.storage.transactionSync(() => {
+			result = putStatusBoard(this.#db, key, input, Date.now());
+		});
+		return result;
+	}
+
+	/** The workspace's boards, for a member's overview. */
+	readStatusBoards(member: MemberProfile): StoredBoard[] | null {
+		const profile = memberProfile.safeParse(member);
+		if (!profile.success) return null;
+		if (!activeMember(this.#db, profile.data.id)) return null;
+		return listStatusBoards(this.#db);
+	}
+
+	/**
+	 * Restores exported boards on an import (AGT-363). Each is checked as a post would be; one
+	 * past the shape is dropped rather than stopping the rest, and the workspace's limit holds.
+	 * Only a member with the workspace's admin rights.
+	 */
+	restoreStatusBoards(
+		member: MemberProfile,
+		boards: unknown[],
+	): { restored: number; dropped: number } {
+		const profile = memberProfile.safeParse(member);
+		if (!profile.success) return { restored: 0, dropped: boards.length };
+		const row = activeMember(this.#db, profile.data.id);
+		if (!row || !isAdminRole(row.role)) return { restored: 0, dropped: boards.length };
+		let restored = 0;
+		let dropped = 0;
+		this.ctx.storage.transactionSync(() => {
+			for (const entry of boards) {
+				if (
+					typeof entry !== "object" ||
+					entry === null ||
+					typeof (entry as { key?: unknown }).key !== "string"
+				) {
+					dropped++;
+					continue;
+				}
+				const { key, ...body } = entry as {
+					key: string;
+					title: string;
+					asOf: number;
+					sections: unknown;
+				};
+				const result = putStatusBoard(this.#db, key, body, Date.now());
+				if (result.status === 200) restored++;
+				else dropped++;
+			}
+		});
+		return { restored, dropped };
+	}
+
+	/** Removes a board. Only a member with the workspace's admin rights. */
+	removeStatusBoard(member: MemberProfile, key: string): boolean {
+		const profile = memberProfile.safeParse(member);
+		if (!profile.success) return false;
+		const row = activeMember(this.#db, profile.data.id);
+		if (!row || !isAdminRole(row.role)) return false;
+		let removed = false;
+		this.ctx.storage.transactionSync(() => {
+			removed = removeStatusBoard(this.#db, key);
+		});
+		return removed;
 	}
 
 	openPanel(member: MemberProfile, input: unknown) {
