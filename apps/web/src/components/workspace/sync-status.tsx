@@ -5,9 +5,10 @@ import {
 } from "@gateweave/track-sync-client";
 import { useSyncClient, useSyncStatus } from "@gateweave/track-sync-client/react";
 import { Link } from "@tanstack/react-router";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "#/components/ui/button";
 import { issueKey } from "#/lib/issues";
+import { forgetAllWorkspaces } from "#/lib/offline";
 import { cn } from "#/lib/utils";
 import { ConfirmDialog } from "./confirm-dialog";
 import { Notice } from "./notice";
@@ -48,6 +49,11 @@ export function SyncGate({ children, storageKey }: { children: ReactNode; storag
 	const [confirmDiscard, setConfirmDiscard] = useState(false);
 	const [discardMessage, setDiscardMessage] = useState("");
 	const discardAttempt = useRef(0);
+	// The server ended the session: the remembered workspaces no longer open offline. The copy
+	// and its unsent edits stay for the same person's next sign-in.
+	useEffect(() => {
+		if (connection === "unauthorized") forgetAllWorkspaces();
+	}, [connection]);
 	const readable = client.getPending();
 	const descriptions = readable.slice(0, 5).map(({ mutation }) => {
 		const { args } = mutation;

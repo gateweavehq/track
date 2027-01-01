@@ -92,3 +92,27 @@ it("returns the workspace itself for a member", async () => {
 	calls.entry = workspace;
 	expect(await loader(args)).toEqual(workspace);
 });
+
+it("forgets the workspaces this device remembers when nobody is signed in, so they do not open offline", async () => {
+	reset();
+	localStorage.setItem(
+		"track:workspaces",
+		JSON.stringify({
+			userId: "person",
+			workspaces: { acme: { id: "one", userId: "person", name: "Acme", role: "owner" } },
+			last: "acme",
+		}),
+	);
+	calls.entry = { signedOut: true };
+	await loader(args).catch(() => {});
+	expect(localStorage.getItem("track:workspaces")).toBeNull();
+});
+
+it("keeps what the device remembers when the server could not be reached", async () => {
+	reset();
+	const remembered = JSON.stringify({ userId: "person", workspaces: {}, last: undefined });
+	localStorage.setItem("track:workspaces", remembered);
+	calls.entry = { id: "one", userId: "person", name: "Acme", role: "owner" };
+	await loader(args);
+	expect(localStorage.getItem("track:workspaces")).toBe(remembered);
+});

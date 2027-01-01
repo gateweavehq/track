@@ -11,6 +11,7 @@ import { SyncGate } from "#/components/workspace/sync-status";
 import { issueKey } from "#/lib/issues";
 import { changeName, rejectionReporter } from "#/lib/mutations";
 import {
+	forgetAllWorkspaces,
 	forgetKnownWorkspace,
 	knownWorkspace,
 	rememberWorkspace,
@@ -38,6 +39,9 @@ export const Route = createFileRoute("/$workspace")({
 			() => knownWorkspace(params.workspace),
 		);
 		if (entry && "signedOut" in entry) {
+			// Nobody is signed in: the workspaces this device remembers no longer open offline. The
+			// device copy and its unsent edits stay for the same person's next sign-in.
+			forgetAllWorkspaces();
 			throw redirect({ to: "/login", search: { redirect: location.href } });
 		}
 		if (!entry) {

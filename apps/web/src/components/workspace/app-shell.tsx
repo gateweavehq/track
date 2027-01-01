@@ -1,5 +1,5 @@
 import { useSyncClient } from "@gateweave/track-sync-client/react";
-import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 import {
 	Activity,
 	ArrowLeftRight,
@@ -43,6 +43,7 @@ import { Kbd } from "#/components/ui/kbd";
 import { authClient } from "#/lib/auth-client";
 import { MOD_LABEL } from "#/lib/hotkeys";
 import { legalEntries } from "#/lib/legal";
+import { loadFresh } from "#/lib/load-fresh";
 import { clearPendingInvitations } from "#/lib/pending-invitation";
 import { keepPushOn } from "#/lib/push-device";
 import {
@@ -373,7 +374,6 @@ function WorkspaceMenu() {
 	const legalPages = legalEntries(legal);
 	const admin = isAdmin(useMyRole());
 	const client = useSyncClient();
-	const navigate = useNavigate();
 	// A demo sandbox has no account of its own to be invited.
 	const invitations = usePendingInvitationCount(!demo);
 
@@ -389,7 +389,8 @@ function WorkspaceMenu() {
 		clearPendingInvitations();
 		// Workspace replicas are cached per user; leave nothing behind on a shared device.
 		await forgetEverything();
-		await navigate({ to: "/login" });
+		// A full load, so nothing the router kept for this person shows to the next one.
+		loadFresh("/login");
 	}
 
 	return (
