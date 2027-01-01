@@ -62,6 +62,8 @@ export function parseSender(value: string): string | EmailAddress | undefined {
 export function createMailer(
 	binding: SendEmail | undefined,
 	from: string | undefined,
+	/** Hears whether each email went out. One refused for its address is its owner's, and says nothing. */
+	note: (works: boolean) => Promise<void> = async () => {},
 ): Mailer | undefined {
 	if (!binding || !from) return undefined;
 	const sender = parseSender(from);
@@ -84,9 +86,12 @@ export function createMailer(
 			} catch (error) {
 				// Many sends run in the background, where nothing else says why. Only the code,
 				// since Workers Logs keeps this and a message can hold the address.
-				console.error("email: a message was not sent", { code: codeOf(error) });
+				const code = codeOf(error);
+				console.error("email: a message was not sent", { code });
+				if (!code.startsWith("E_RECIPIENT_")) await note(false);
 				throw error;
 			}
+			await note(true);
 		},
 	};
 }

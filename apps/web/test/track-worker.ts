@@ -198,12 +198,13 @@ export default {
 `;
 
 // Stands in for Cloudflare Email Service behind the EMAIL binding: `send` keeps each message,
-// and a fetch lists them.
+// and a fetch lists them. It fails for addresses at mail-down.example.com.
 const OUTBOX = `
 import { WorkerEntrypoint } from "cloudflare:workers";
 const sent = [];
 export default class Outbox extends WorkerEntrypoint {
 	async send(message) {
+		if (message.to.endsWith("@mail-down.example.com")) throw new Error("Not sent");
 		sent.push(message);
 		return { messageId: crypto.randomUUID() };
 	}

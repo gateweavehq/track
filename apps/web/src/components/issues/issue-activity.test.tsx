@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import {
 	type Activity,
+	CHANGE_FAILED_MESSAGE,
 	type Comment,
 	type Issue,
 	MAX_BATCH_UNDO_ACTIVITIES,
@@ -548,6 +549,20 @@ describe("comment text that has not been sent", () => {
 			);
 		});
 		expect(box(page, "Comment").value).toBe("Typed since\n\nTyped before");
+		expect(refusal?.message).toContain("in the comment box");
+	});
+
+	it("comes back to the box when the server failed to save it every time, and only then", () => {
+		const page = renderActivity(issue);
+		const comment = { name: "comment.create", args: { issueId: issue.id, body: "Typed once" } };
+		const forbidden = new MutationError("forbidden", "Not yours", comment);
+		const failed = new MutationError("invalid", CHANGE_FAILED_MESSAGE, comment);
+		let refusal: MutationError | undefined;
+		act(() => {
+			expect(keepRefusedComment("owner", forbidden)).toBe(forbidden);
+			refusal = keepRefusedComment("owner", failed);
+		});
+		expect(box(page, "Comment").value).toBe("Typed once");
 		expect(refusal?.message).toContain("in the comment box");
 	});
 

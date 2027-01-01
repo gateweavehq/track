@@ -75,6 +75,13 @@ export type Op = {
 export const REJECT_REASONS = ["invalid", "forbidden", "not_found", "conflict", "expired"] as const;
 export type RejectReason = (typeof REJECT_REASONS)[number];
 
+/**
+ * What a refusal says when the server failed on a mutation every time it was sent, so the fault is
+ * the server's and not the change's. Its reason is `invalid`, which every client knows.
+ */
+export const CHANGE_FAILED_MESSAGE =
+	"The server could not save this after several tries. Try again later, and if it keeps failing, tell whoever runs this server";
+
 export type ServerMessage =
 	/**
 	 * The versions `from` through `to`, both included, and the ops among them meant for this

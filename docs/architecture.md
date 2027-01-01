@@ -429,14 +429,16 @@ step as run, so a new install is not late before its first run; a new step needs
 The workspace object's alarm runs its steps the same way: a step that throws is logged by name and
 waits, 5 minutes after the first failure and doubling up to 6 hours, while the other steps run and the
 next alarm is always set. After three failures in a row the object notes the step in `alarm_failure`,
-and takes the note away when the step works again. A run in which every email, push or decision it
-tried to send failed counts too, without a pause; an address the email service refuses by itself, or
+and takes the note away when the step works again. A run in which every push or decision it tried to
+send failed counts too, and one in which any inbox digest failed, without a pause; an address the email service refuses by itself, or
 a subscription a push service will not take, does not. Nor does a webhook receiver that fails, while
 a signing secret that cannot be read does. `/health/jobs` answers all workspaces' notes as one entry,
 `workspace-alarm`, with no workspace in it. A note nobody writes again stops counting after 13 hours.
 While Turnstile refuses the request form's secret key, `/health/jobs` also lists
 `request-form-check` as `failed`, until a token is checked again or for 24 hours after the last
-refusal.
+refusal. It lists `push-key` the same way while `PUSH_VAPID_KEY` is set and cannot be read, and
+`email` for 24 hours after an email that could not be sent for a reason other than its address, or
+for 15 minutes once another went out.
 
 What stays, and the page says so before anyone confirms:
 
@@ -1373,6 +1375,15 @@ without waking a hibernated Durable Object.
   mutation the same way it learns about everyone else's.
 - A rejection is `reject { id, reason, message }` with reason `invalid`, `forbidden`,
   `not_found` or `conflict`. The client drops the mutation and its optimistic effect.
+- A mutation that fails for a reason of the server's own, such as a storage error, is neither acked
+  nor rejected: the server closes the socket with `1011`, and the client sends it again when it has
+  reconnected. Until the socket closes, the server takes no later mutation from it, as one may build
+  on the one that failed. The first failure closes it at once and each further one later, from 2
+  seconds up to 2 minutes, so a mutation that always fails makes no fast loop. At the eighth failure
+  the server rejects it as `invalid` with `CHANGE_FAILED_MESSAGE`, and the app puts a comment's text
+  back in its box. From the third on, `alarm_failure` holds `changes` for the workspace, until that
+  mutation goes through, or for 13 hours once one was refused. Logs name the mutation and the
+  error's kind and code only. The count is in memory: an object that restarts begins again.
 - Mutation ids are recorded for 30 days (`MUTATION_ID_RETENTION_MS`), so resending a mutation
   after a reconnect is safe. A repeat returns the original version without writing again. A
   client never sends a mutation it has kept for more than 29 days: it cannot know whether an

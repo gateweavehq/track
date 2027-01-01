@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { EMAIL_FROM, type SentEmail, startTrack } from "./track-worker";
 
 // Password reset and invitations by email, against the built Worker with email configured.
@@ -58,6 +58,24 @@ async function emailTo(address: string, subject: string): Promise<SentEmail> {
 async function emailsTo(address: string) {
 	return (await track.emails()).filter((sent) => sent.to === address);
 }
+
+describe("an email that cannot be sent", () => {
+	it("shows in /health/jobs, by kind alone", async () => {
+		const health = async () => {
+			const response = await track.fetch(`${origin}/health/jobs`);
+			const { jobs } = (await response.json()) as { jobs: { name: string; state: string }[] };
+			return jobs.find((job) => job.name === "email");
+		};
+		await signUp("203.0.113.90", "Ada Reyes", "ada@example.com", "a-long-test-password");
+		await emailTo("ada@example.com", "Verify your email for Gateweave Track");
+		expect(await health()).toBeUndefined();
+
+		await signUp("203.0.113.91", "Kai Moss", "kai@mail-down.example.com", "a-long-test-password");
+		await vi.waitFor(async () =>
+			expect(await health()).toEqual({ name: "email", ageMinutes: 0, state: "failed" }),
+		);
+	});
+});
 
 describe("password reset", () => {
 	const client = "203.0.113.10";

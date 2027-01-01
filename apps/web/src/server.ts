@@ -70,7 +70,10 @@ async function route(request: Request, nonce: string): Promise<Response> {
 	// Before the set-up check: a status page asks even a deployment without a database, and gets 503.
 	if (url.pathname === "/health/jobs" && request.method === "GET") {
 		return env.DB
-			? handleJobsHealth(db, demoEnabled())
+			? handleJobsHealth(db, demoEnabled(), {
+					email: Boolean(env.EMAIL && env.EMAIL_FROM),
+					push: Boolean(env.PUSH_VAPID_KEY) && !demoEnabled(),
+				})
 			: Response.json(
 					{ ok: false, jobs: [] },
 					{ status: 503, headers: { "cache-control": "public, max-age=60" } },

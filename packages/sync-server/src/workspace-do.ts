@@ -10,6 +10,7 @@ import {
 	archivedIssuesPageRequest,
 	archivedIssuesRequest,
 	auditPageRequest,
+	CHANGE_FAILED_MESSAGE,
 	CloseCode,
 	type CommentVia,
 	claimWorkRunInput,
@@ -441,6 +442,8 @@ export type AlarmStep =
 	| "digests"
 	| "requester-notices"
 	| "backfill";
+/** What `noteAlarmStep` hears of: the steps, and members' changes that fail for a reason of ours. */
+export type AlarmNote = AlarmStep | "changes";
 type StepPause = { until: number; failures: number };
 /**
  * Failures in a row of a step, whether failed sends are among them, and whether a note of it may
@@ -465,17 +468,28 @@ export interface RequesterOfRequest {
 	unsent: { accepted: boolean; at: number } | null;
 }
 
+/** What a log may say of an error: its kind and code. A message can hold an address or a row. */
+function faultOf(error: unknown): { kind: string; code?: string } {
+	const kind = error instanceof Error ? error.name : typeof error;
+	const code = error instanceof Error && "code" in error ? error.code : undefined;
+	return typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? { kind, code } : { kind };
+}
+
 /** An address the email service refuses by itself is that address's fault, not the deployment's. */
 function refusedAddress(error: unknown): boolean {
 	const code = error instanceof Error && "code" in error ? error.code : undefined;
 	return typeof code === "string" && code.startsWith("E_RECIPIENT_");
 }
 
-/** Sends each, and answers `failed` when none went out and one failed for a reason of ours. */
+/**
+ * Sends each, and answers `failed` when none went out and one failed for a reason of ours. With
+ * `every`, one that failed is enough, whatever else went out.
+ */
 async function sendEach<T>(
 	items: readonly T[],
 	send: (item: T) => Promise<SendResult>,
 	message: string,
+	{ every = false }: { every?: boolean } = {},
 ): Promise<StepOutcome> {
 	let sent = 0;
 	let failed = 0;
@@ -486,12 +500,13 @@ async function sendEach<T>(
 					if (result !== "skipped") sent++;
 				},
 				(error: unknown) => {
-					console.error(message, error);
+					console.error(message, faultOf(error));
 					if (!refusedAddress(error)) failed++;
 				},
 			),
 		),
 	);
+	if (every && failed > 0) return "failed";
 	if (sent > 0) return undefined;
 	return failed > 0 ? "failed" : "idle";
 }
@@ -503,6 +518,19 @@ export const STEP_PAUSE_MAX_MS = 6 * 60 * 60_000;
  * that the others still run.
  */
 export const alarmStepProbe = { start(_name: AlarmStep): void {} };
+/**
+ * How long a socket stays open after a change on it failed for a reason of ours, by how often that
+ * change failed before. Closing the socket has the client send the change again within a second, as
+ * its own pauses start over with each connection that works, so the pauses are made here, for every
+ * client. A change that fails once more after the last of them is refused. Tests shorten them.
+ */
+export const changeRetry = { waits: [0, 2_000, 5_000, 15_000, 30_000, 60_000, 120_000] };
+/** A change nobody sent again for this long starts over. */
+const CHANGE_FORGOTTEN_MS = 60 * 60_000;
+type FailingChange = { failures: number; at: number; noted: boolean };
+/** A change that was not applied, and that the client sends again on its next socket. */
+class ChangeWaits extends Error {}
+
 /** When the alarm could not work out its next time: it looks again in an hour. */
 const ALARM_FALLBACK_MS = 60 * 60_000;
 
@@ -2068,7 +2096,7 @@ export class WorkspaceDO extends DurableObject {
 			else this.#mutate(ws, message.output.id, message.output.mutation);
 		} catch (error) {
 			// The client reconnects and resends pending mutations; mutation ids keep that safe.
-			console.error("sync: unexpected error", error);
+			console.error("sync: unexpected error", faultOf(error));
 			ws.close(1011, "Internal error");
 		}
 	}
@@ -2196,6 +2224,8 @@ export class WorkspaceDO extends DurableObject {
 				digests,
 				(digest) => this.sendInboxDigest(digest),
 				"email: inbox digest not sent",
+				// A digest is sent at most once, so each one that failed is news somebody never got.
+				{ every: true },
 			);
 		});
 		await step("requester-notices", async () => {
@@ -2350,7 +2380,7 @@ export class WorkspaceDO extends DurableObject {
 	}
 
 	/** Returns whether it was noted. */
-	async #tellAlarmStep(name: AlarmStep, failing: boolean): Promise<boolean> {
+	async #tellAlarmStep(name: AlarmNote, failing: boolean): Promise<boolean> {
 		try {
 			await this.noteAlarmStep(name, failing);
 			return true;
@@ -2363,10 +2393,10 @@ export class WorkspaceDO extends DurableObject {
 	}
 
 	/**
-	 * Hears that a step keeps failing, and that it works again. Nothing here; the app's Worker
-	 * overrides it, for `GET /health/jobs`.
+	 * Hears that a step, or a member's change, keeps failing, and that it works again. Nothing here;
+	 * the app's Worker overrides it, for `GET /health/jobs`.
 	 */
-	protected async noteAlarmStep(_step: AlarmStep, _failing: boolean): Promise<void> {}
+	protected async noteAlarmStep(_step: AlarmNote, _failing: boolean): Promise<void> {}
 
 	#stepPausedUntil(name: AlarmStep): number | null {
 		return this.ctx.storage.kv.get<StepPause>(stepPauseKey(name))?.until ?? null;
@@ -2411,6 +2441,8 @@ export class WorkspaceDO extends DurableObject {
 			ws.close(CloseCode.InvalidMessage, "Send hello before mutating");
 			return;
 		}
+		// It closes soon, and the client sends this again after the change that failed.
+		if (this.#stalled.has(ws)) return;
 		const member = activeMember(this.#db, state.userId);
 		if (!member) {
 			ws.close(CloseCode.Forbidden, "Not a workspace member");
@@ -2433,15 +2465,83 @@ export class WorkspaceDO extends DurableObject {
 			undefined,
 			undefined,
 			via,
+			ws,
 		).then(
 			(result) => {
 				send(ws, { type: "ack", id, version: result.version });
 			},
 			(error) => {
-				if (!(error instanceof MutationRejected)) throw error;
+				if (!(error instanceof MutationRejected)) {
+					// It was logged, and the socket closes for the client to send it again. Closing it
+					// must not depend on that either: an answer that never comes leaves it unsent.
+					if (!(error instanceof ChangeWaits)) this.#stall(ws, 0, 1011, "Internal error");
+					return;
+				}
 				send(ws, { type: "reject", id, reason: error.reason, message: error.message });
 			},
 		);
+	}
+
+	/**
+	 * Sockets on which a change failed for a reason of ours, until they close. What comes after it
+	 * waits too: it may build on that change, such as an edit of the issue it makes.
+	 */
+	readonly #stalled = new WeakSet<WebSocket>();
+	/** Changes that failed for a reason of ours, by client and mutation id. */
+	readonly #failingChanges = new Map<string, FailingChange>();
+	/** A change was refused for a reason of ours, so the note of it stays until it runs out. */
+	#changeGivenUp = false;
+
+	/**
+	 * A change failed for a reason of ours. Closes its socket, later each time, so that the client
+	 * sends it again. One that failed every time is refused instead, so that its person hears of it
+	 * and what they did after it goes on. Returns what the mutation ends with.
+	 */
+	#changeFailed(ws: WebSocket, key: string, name: Mutation["name"], error: unknown): Error {
+		if (this.#away()) {
+			this.#stall(ws, 0, 1012, "Workspace moving");
+			return new ChangeWaits();
+		}
+		const now = Date.now();
+		for (const [other, { at }] of this.#failingChanges) {
+			if (now - at > CHANGE_FORGOTTEN_MS) this.#failingChanges.delete(other);
+		}
+		const failures = (this.#failingChanges.get(key)?.failures ?? 0) + 1;
+		const wait = changeRetry.waits[failures - 1];
+		const noted = failures >= STEP_FAILURES_NOTED || wait === undefined;
+		console.error(`sync: change ${name} failed (${failures} in a row)`, faultOf(error));
+		if (noted) this.ctx.waitUntil(this.#tellAlarmStep("changes", true));
+		if (wait === undefined) {
+			this.#failingChanges.delete(key);
+			this.#changeGivenUp = true;
+			return new MutationRejected("invalid", CHANGE_FAILED_MESSAGE);
+		}
+		this.#failingChanges.set(key, { failures, at: now, noted });
+		this.#stall(ws, wait, 1011, "Internal error");
+		return new ChangeWaits();
+	}
+
+	#stall(ws: WebSocket, wait: number, code: number, reason: string): void {
+		this.#stalled.add(ws);
+		const close = () => {
+			try {
+				ws.close(code, reason);
+			} catch {
+				// Already closing.
+			}
+		};
+		if (wait === 0) close();
+		else setTimeout(close, wait);
+	}
+
+	/** Forgets that a change failed, now that it went through or was refused for its own reason. */
+	#changeSettled(key: string): void {
+		const change = this.#failingChanges.get(key);
+		if (!change) return;
+		this.#failingChanges.delete(key);
+		if (!change.noted || this.#changeGivenUp) return;
+		if ([...this.#failingChanges.values()].some((other) => other.noted)) return;
+		this.ctx.waitUntil(this.#tellAlarmStep("changes", false));
 	}
 
 	/**
@@ -2461,8 +2561,10 @@ export class WorkspaceDO extends DurableObject {
 		/** Checked inside the transaction, just before the write: true skips it, writing nothing. */
 		skip?: () => boolean,
 		via?: CommentVia,
+		/** The socket it came over, if it did, which a failure of ours closes (see #changeFailed). */
+		from?: WebSocket,
 	): Promise<WriteResult> {
-		const task = this.#mutationQueue.then(async () => {
+		const apply = async () => {
 			const preparation = await this.#prepareMutation(mutation);
 			return this.#write(() => {
 				// Membership can change while queued. Even a skipped write can reveal an issue.
@@ -2477,6 +2579,22 @@ export class WorkspaceDO extends DurableObject {
 					skip,
 				);
 			});
+		};
+		const task = this.#mutationQueue.then(async () => {
+			if (!from) return apply();
+			if (this.#stalled.has(from)) throw new ChangeWaits();
+			const key = JSON.stringify([clientId, mutationId]);
+			try {
+				const result = await apply();
+				this.#changeSettled(key);
+				return result;
+			} catch (error) {
+				if (!(error instanceof MutationRejected)) {
+					throw this.#changeFailed(from, key, mutation.name, error);
+				}
+				this.#changeSettled(key);
+				throw error;
+			}
 		});
 		this.#mutationQueue = task.then(
 			() => undefined,
