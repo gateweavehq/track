@@ -153,7 +153,7 @@ export function IssuesPage({
 		const relative = relativeCycles(cycles.values(), teams, now.getTime());
 		return issues.filter(
 			(issue) =>
-				matchesFilters(issue, active, now, relative, statuses) &&
+				matchesFilters(issue, active, now, relative, statuses, teams) &&
 				(!text ||
 					matchesQuery(
 						text,

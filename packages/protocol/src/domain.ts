@@ -95,8 +95,14 @@ export interface Team {
 	/** How the team's cycles run, or null when the team does not work in cycles. */
 	cycles: CycleSettings | null;
 	/**
+	 * The IANA time zone the team's days are counted in: reminders, what is overdue, and weeks.
+	 * Cycles run in the same one. Absent or null where nobody has set one; read it with
+	 * `teamTimeZone`.
+	 */
+	timeZone?: string | null;
+	/**
 	 * Archives the team's closed issues once no one has touched them for this many months
-	 * (`AUTOMATION_MONTH_MS` each), or null for never.
+	 * (calendar months), or null for never.
 	 */
 	archiveAfterMonths: number | null;
 	/**
@@ -126,8 +132,6 @@ export interface Team {
 	updatedAt: number;
 }
 
-/** A month, for a team's automations: thirty days. */
-export const AUTOMATION_MONTH_MS = 30 * 24 * 60 * 60 * 1000;
 /** The longest wait a team's automation takes, in months. */
 export const MAX_AUTOMATION_MONTHS = 24;
 

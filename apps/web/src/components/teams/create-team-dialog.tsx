@@ -16,6 +16,7 @@ import {
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { useWorkspace } from "#/components/workspace/context";
+import { localZone } from "#/lib/cycles";
 import { useTeams } from "#/lib/queries";
 import { suggestKey } from "#/lib/teams";
 
@@ -33,7 +34,7 @@ export function CreateTeamForm({ onCreated }: { onCreated?: () => void }) {
 		event.preventDefault();
 		const mutation = {
 			name: "team.create" as const,
-			args: { id: uuidv7(), key: effectiveKey, name },
+			args: { id: uuidv7(), key: effectiveKey, name, timeZone: localZone() },
 		};
 		const parsed = v.safeParse(mutationSchema, mutation);
 		if (!parsed.success) {

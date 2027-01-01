@@ -1,4 +1,4 @@
-import { AUTOMATION_MONTH_MS, defaultStatuses, type Issue } from "@gateweave/track-protocol";
+import { defaultStatuses, type Issue, monthsBefore } from "@gateweave/track-protocol";
 import { describe, expect, it } from "vitest";
 import {
 	automationChoices,
@@ -33,7 +33,7 @@ function issue(id: string, status: string, months: number, fields: Partial<Issue
 		sortOrder: "a0",
 		version: 1,
 		createdAt: 0,
-		updatedAt: NOW - months * AUTOMATION_MONTH_MS - 60_000,
+		updatedAt: monthsBefore(NOW, months) - 60_000,
 		archivedAt: null,
 		intake: false,
 		outboundExcluded: false,
@@ -70,6 +70,19 @@ describe("team automations", () => {
 		const noCanceled = statuses.filter((status) => status.category !== "canceled");
 		expect(closeTarget(noCanceled)).toBeUndefined();
 		expect(dueToClose(issues, noCanceled, 3, NOW)).toEqual([]);
+	});
+
+	it("keep an issue due past the end of a shorter month", () => {
+		const touched = (at: string) => [issue("old", "done", 0, { updatedAt: Date.parse(at) })];
+		const due = (at: string, now: string) =>
+			dueToArchive(touched(at), statuses, 1, Date.parse(now)).length === 1;
+		// A month after noon on 28 February is noon on 28 March, and every moment from then on.
+		expect(due("2027-02-28T12:00:00Z", "2027-03-28T12:00:00Z")).toBe(false);
+		expect(due("2027-02-28T12:00:00Z", "2027-03-28T23:59:00Z")).toBe(true);
+		expect(due("2027-02-28T12:00:00Z", "2027-03-29T00:01:00Z")).toBe(true);
+		// A month after 31 January is the last day of February.
+		expect(due("2027-01-31T01:00:00Z", "2027-02-27T23:59:00Z")).toBe(false);
+		expect(due("2027-01-31T01:00:00Z", "2027-02-28T02:00:00Z")).toBe(true);
 	});
 
 	it("offer the usual waits, and keep one set some other way", () => {
