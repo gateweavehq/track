@@ -23,7 +23,7 @@ import { startGuidedTeam } from "#/lib/workspace";
 export const Route = createFileRoute("/")({
 	validateSearch: homeSearch,
 	beforeLoad: async () => {
-		const { session, sandbox, legal } = await withOfflineFallback(
+		const { session, sandbox, legal, email } = await withOfflineFallback(
 			() => getHome(),
 			() => {
 				// An installed app starts here. Without a connection, open the workspace used last.
@@ -34,13 +34,13 @@ export const Route = createFileRoute("/")({
 		);
 		if (!session) throw redirect({ to: "/login" });
 		if (sandbox) throw redirect({ to: "/$workspace", params: { workspace: sandbox } });
-		return { session, legal };
+		return { session, legal, email };
 	},
 	component: WorkspacesPage,
 });
 
 function WorkspacesPage() {
-	const { session, legal } = Route.useRouteContext();
+	const { session, legal, email } = Route.useRouteContext();
 	const { error: linkError } = Route.useSearch();
 	const linkFailure = confirmationLinkFailure(linkError, session.user.emailVerified);
 	const router = useRouter();
@@ -113,7 +113,7 @@ function WorkspacesPage() {
 						<p>
 							You are not in any workspace yet. If someone invited you, open the link they sent.
 						</p>
-						{session.user.emailVerified || linkFailure ? null : (
+						{session.user.emailVerified || linkFailure || !email ? null : (
 							<>
 								<p>Invitations to {session.user.email} show here once you confirm the address.</p>
 								<VerifyEmailButton email={session.user.email} callbackURL="/" size="sm" />

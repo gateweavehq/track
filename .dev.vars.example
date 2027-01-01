@@ -61,8 +61,8 @@ BETTER_AUTH_SECRET=
 
 # Optional: turns on teams' public request forms, behind Turnstile. Left out, the forms are off.
 # To try them locally, uncomment Cloudflare's published always-pass test pair below. A deploy must
-# never keep these two lines: outside local development the test keys stop every page. Set a real
-# widget's keys there instead.
+# never keep these two lines: unless GATEWEAVE_ENVIRONMENT says local or staging, the test keys stop
+# every page. Set a real widget's keys there instead.
 # TURNSTILE_SITE_KEY=1x00000000000000000000AA
 # TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 
