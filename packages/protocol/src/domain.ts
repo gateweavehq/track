@@ -218,6 +218,15 @@ export interface Issue {
 }
 
 /**
+ * The fields of an issue that insights read. The server sends insights only these: a whole issue
+ * carries its description, and a big team's issues would pass the 32 MiB limit of one call.
+ */
+export type InsightIssue = Pick<
+	Issue,
+	"id" | "teamId" | "projectId" | "status" | "assigneeId" | "labelIds" | "createdAt" | "intake"
+>;
+
+/**
  * What replicas keep of an archived issue: enough for links and relations by key, the archive
  * page, search by key and title, and the progress of its project, cycle and parent (in issues and
  * points). Its description, labels, comments, history, proposals and pull requests stay on the

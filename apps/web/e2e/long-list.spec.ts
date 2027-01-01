@@ -156,3 +156,46 @@ test("a long list renders only the rows near the screen, and the keyboard still 
 	await press(page, "j", todo.length - 1);
 	await expectSelected(page, todo[todo.length - 1] as string);
 });
+
+test("a long board column renders only the cards near the screen, and the keyboard still reaches the rest", async ({
+	page,
+}) => {
+	const { slug } = await startWorkspace(page);
+	await importIssues(page, slug);
+	await page.goto(`/${slug}/team/ENG`);
+	await page.getByRole("button", { name: "Board", exact: true }).click();
+	const first = todo[0] as string;
+	const far = todo[100] as string;
+	await expect(issueRow(page, first)).toBeVisible();
+
+	// Only the cards near the screen are in the page, in each column.
+	const rendered = page.locator("[data-checked]");
+	expect(await rendered.count()).toBeLessThan(COUNT / 2);
+	await expect(issueRow(page, far)).toHaveCount(0);
+
+	// The keyboard moves down past cards that were not rendered, and lands on the one it meant.
+	await issueRow(page, first).focus();
+	await press(page, "j", 100);
+	await expect(issueRow(page, far)).toBeFocused();
+	await expect(issueRow(page, far)).toBeInViewport();
+	await expect(issueRow(page, first)).toHaveCount(0);
+	expect(await rendered.count()).toBeLessThan(COUNT / 2);
+	// Screen readers hear where the card is in its whole column.
+	const card = page.locator("li[data-card]").filter({ has: issueRow(page, far) });
+	await expect(card).toHaveAttribute("aria-posinset", "101");
+	await expect(card).toHaveAttribute("aria-setsize", String(todo.length));
+
+	// Moved into the next column from far down this one, the card keeps its focus.
+	await page.keyboard.press("Alt+ArrowRight");
+	const started = page.getByRole("region", { name: "In Progress" });
+	await expect(started.getByRole("link", { name: far })).toBeFocused();
+	await expect(started.getByRole("link", { name: far })).toBeInViewport();
+
+	// And back up to the first of the long column.
+	// Back into the long column, at the row the card had in its new one.
+	await page.keyboard.press("h");
+	await expect(issueRow(page, todo[5] as string)).toBeFocused();
+	await press(page, "k", 5);
+	await expect(issueRow(page, first)).toBeFocused();
+	await expect(issueRow(page, first)).toBeInViewport();
+});

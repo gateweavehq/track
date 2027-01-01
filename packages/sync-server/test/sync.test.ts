@@ -26,6 +26,7 @@ import { ARCHIVE_ROW_ALLOWANCE, archiveSize } from "../src/archive";
 import * as schema from "../src/db/schema";
 import { compact } from "../src/log";
 import { COMMENT_HISTORY_TRUNCATION } from "../src/mutations";
+import { findInsightSource } from "../src/queries";
 import {
 	freshWorkspace,
 	SESSION,
@@ -3260,6 +3261,62 @@ describe("insight source", () => {
 		const project = await workspace.insightSource({ projectId: "project-1" });
 		expect(project.issues.map((issue) => issue.id)).toEqual(["issue-2"]);
 		expect(project.activities).toEqual([]);
+	});
+
+	// WEB-352: insights read a few fields of each issue. A whole issue, with its description and
+	// field stamps, made a big team's answer pass the 32 MiB limit of one call.
+	it("sends only the fields insights read, in the same few queries for 3 issues as for 60", async () => {
+		const { workspace, admin } = await withTeam();
+		const long = "A long description. ".repeat(500);
+		const measure = async () =>
+			runInDurableObject(workspace, (_, state) => {
+				const exec = vi.spyOn(state.storage.sql, "exec");
+				const source = findInsightSource(drizzle(state.storage, { schema }), { teamId: TEAM_ID });
+				const queries = exec.mock.calls.length;
+				exec.mockRestore();
+				return { source, queries, bytes: JSON.stringify(source).length };
+			});
+		for (let i = 0; i < 3; i++) {
+			await admin.apply({
+				name: "issue.create",
+				args: {
+					id: `few-${i}`,
+					teamId: TEAM_ID,
+					title: `Few ${i}`,
+					sortOrder: `a${i}`,
+					description: long,
+				},
+			});
+		}
+		const few = await measure();
+		for (let i = 3; i < 60; i++) {
+			await admin.apply({
+				name: "issue.create",
+				args: {
+					id: `few-${i}`,
+					teamId: TEAM_ID,
+					title: `Many ${i}`,
+					sortOrder: `b${i}`,
+					description: long,
+				},
+			});
+		}
+		const many = await measure();
+
+		expect(Object.keys(many.source.issues[0] ?? {}).sort()).toEqual([
+			"assigneeId",
+			"createdAt",
+			"id",
+			"intake",
+			"labelIds",
+			"projectId",
+			"status",
+			"teamId",
+		]);
+		expect(many.source.issues).toHaveLength(60);
+		expect(many.queries).toBe(few.queries);
+		// No description travels: each issue costs a couple of hundred bytes, not ten thousand.
+		expect(many.bytes / 60).toBeLessThan(400);
 	});
 });
 
