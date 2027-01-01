@@ -12,7 +12,9 @@ const teams = new Map([
 	["c", { cycles: null, timeZone: "America/Los_Angeles" }],
 ]);
 let everyIssue = new Map<string, object>(activeIssues);
-const projectInsights = vi.fn((_: { timeZone: string; issues: unknown[] }) => ({ byTeam: [] }));
+const projectInsights = vi.hoisted(() =>
+	vi.fn((_: { timeZone: string; issues: unknown[] }) => ({ byTeam: [] })),
+);
 
 vi.mock("#/lib/queries", () => ({
 	useActiveIssuesById: () => activeIssues,

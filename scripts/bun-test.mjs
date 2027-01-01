@@ -20,6 +20,9 @@ export const GROUPS = [
 export const WORKERS_ONLY =
 	/^(?:packages\/sync-server\/|packages\/sync-client\/|apps\/web\/test\/)/;
 
+/** Lets a closed dialog hand the focus back before the page is gone. */
+const LATE = fileURLToPath(new URL("./bun-late.ts", import.meta.url));
+
 /** The files of each group, sorted, from what git tracks or would track. */
 export function bunTestFiles(cwd = root) {
 	const files = execFileSync(
@@ -45,7 +48,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 		const own = files.map((path) => `./${path.slice(cwd.length + 1)}`);
 		if (reverse) own.reverse();
 		console.log(`bun test: ${own.length} files in ${cwd}${reverse ? ", in reverse order" : ""}`);
-		const run = spawnSync("bun", ["test", ...own], { cwd: `${root}${cwd}`, stdio: "inherit" });
+		const run = spawnSync("bun", ["test", "--preload", LATE, ...own], {
+			cwd: `${root}${cwd}`,
+			stdio: "inherit",
+		});
 		if (run.status !== 0) failed = true;
 	}
 	process.exit(failed ? 1 : 0);
