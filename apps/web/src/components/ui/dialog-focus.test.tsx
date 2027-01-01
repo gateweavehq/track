@@ -35,7 +35,10 @@ function Page({ remove = false, field = false }: { remove?: boolean; field?: boo
 					<DialogContent>
 						<DialogTitle>Delete ENG-12?</DialogTitle>
 						<DialogDescription>It goes for good.</DialogDescription>
-						{field && <input aria-label="Reason" autoFocus />}
+						{field && (
+							// oxlint-disable-next-line jsx-a11y/no-autofocus -- what the dialogs here do is what is tested.
+							<input aria-label="Reason" autoFocus />
+						)}
 					</DialogContent>
 				</Dialog>
 			)}
