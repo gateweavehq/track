@@ -7,14 +7,22 @@
 // On its own, it checks what a hand-resolved merge most easily breaks: the journal's numbering,
 // its `when` times (the migrator skips an entry no later than the last one a workspace applied,
 // so an out-of-order one is silently never run), the snapshot chain Drizzle Kit generates from,
-// and migrations.js. With a base, a branch that adds migrations must come after every migration
+// and migrations.js, and that what the protocol carries (the entity and message shapes) has not
+// changed since packages/protocol/shape.json was written unless PROTOCOL_VERSION went up. With a base, a branch that adds migrations must come after every migration
 // the base has, and a branch that changes PROTOCOL_VERSION must go above the base's. See
 // .claude/skills/schema-change/SKILL.md for how to renumber.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+	protocolShape,
+	readStoredShape,
+	SHAPE_FILE,
+	shapeFileText,
+	shapeProblems,
+} from "./protocol-shape.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const DRIZZLE = "packages/sync-server/drizzle";
@@ -29,9 +37,10 @@ const args = process.argv.slice(2);
 const baseIndex = args.indexOf("--base");
 const base = baseIndex === -1 ? null : args[baseIndex + 1];
 if (baseIndex !== -1 && !base) {
-	console.error("Usage: node scripts/check-migrations.mjs [--base <git ref>]");
+	console.error("Usage: node scripts/check-migrations.mjs [--base <git ref>] [--write-shape]");
 	process.exit(2);
 }
+const writeShape = args.includes("--write-shape");
 
 const read = (path) => readFileSync(join(root, path), "utf8");
 const pad = (idx) => String(idx).padStart(4, "0");
@@ -118,6 +127,16 @@ for (const entry of entries) {
 	}
 }
 
+// What the protocol carries, against the picture stored for this PROTOCOL_VERSION.
+
+const workingVersion = protocolVersion(read(MESSAGES), "the working tree");
+const shape = protocolShape(root);
+if (writeShape) {
+	writeFileSync(join(root, SHAPE_FILE), shapeFileText(workingVersion, shape));
+	console.log(`Wrote ${SHAPE_FILE} for PROTOCOL_VERSION ${workingVersion}.`);
+}
+for (const problem of shapeProblems(readStoredShape(root), shape, workingVersion)) fail(problem);
+
 // Against the base.
 
 if (base) {
@@ -143,7 +162,7 @@ if (base) {
 		}
 	}
 
-	const version = protocolVersion(read(MESSAGES), "the working tree");
+	const version = workingVersion;
 	const forkVersion = protocolVersion(readAt(mergeBase, MESSAGES), mergeBase);
 	const baseVersion = protocolVersion(readAt(base, MESSAGES), base);
 	if (version !== forkVersion && version <= baseVersion) {

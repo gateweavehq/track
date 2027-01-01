@@ -32,7 +32,8 @@ one that moves the schema forward.
 4. Migrations run in the `WorkspaceDO` constructor inside `blockConcurrencyWhile`, the first time
    each workspace wakes up after a deploy. They must be fast and must never fail on existing data.
 5. If the change is visible to clients (a new entity field), update `packages/protocol` too and
-   bump `PROTOCOL_VERSION` (see the `add-mutation` skill).
+   bump `PROTOCOL_VERSION` (see the `add-mutation` skill), then record the new shapes with
+   `node scripts/check-migrations.mjs --write-shape`.
 6. For what Drizzle cannot express, such as an FTS5 table, write the SQL yourself in a custom
    migration: `bun run --cwd packages/sync-server db:generate --custom --name <name>`
    makes the empty file and its journal entry. Keep such tables out of `schema.ts`, so Drizzle
