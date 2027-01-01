@@ -1,4 +1,4 @@
-import { isAdminRole, SYSTEM_ACTOR_ID } from "@gateweave/track-protocol";
+import { isAdminRole, mentionLink, SYSTEM_ACTOR_ID } from "@gateweave/track-protocol";
 import { and, count, eq, isNull, lte, min, sql } from "drizzle-orm";
 import * as v from "valibot";
 import { comments, issues, type MemberRow, members, panelSeats, panels } from "./db/schema";
@@ -158,14 +158,15 @@ export function openPanel(db: Db, member: MemberRow, input: OpenPanelInput, now:
 	db.insert(panelSeats)
 		.values(input.seats.map((memberId) => ({ panelId: id, memberId })))
 		.run();
-	// Seats learn the panel id from this comment; it holds no position text.
+	// Seats learn the panel id from this comment; it holds no position text. Each seat is mentioned,
+	// so that one who does not follow the issue is told too.
 	const changes = new ChangeSet(db, SYSTEM_ACTOR_ID, now);
 	postComment(
 		db,
 		changes,
 		input.issueId,
 		crypto.randomUUID(),
-		`Panel opened (id \`${id}\`). Seats: ${input.seats.map((s) => memberName(db, s)).join(", ")}. Deadline: ${new Date(input.deadlineAt).toISOString()}. Each seat submits one position with \`submit_position\`; all positions are revealed together under aliases when the last one is in or the deadline passes.`,
+		`Panel opened (id \`${id}\`). Seats: ${input.seats.map((s) => mentionLink({ id: s, name: memberName(db, s) ?? s })).join(", ")}. Deadline: ${new Date(input.deadlineAt).toISOString()}. Each seat submits one position with \`submit_position\`; all positions are revealed together under aliases when the last one is in or the deadline passes.`,
 	);
 	return {
 		...publish(db, changes),

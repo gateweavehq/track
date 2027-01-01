@@ -15,6 +15,7 @@ import { ConfirmDialog } from "#/components/workspace/confirm-dialog";
 import { useWorkspace } from "#/components/workspace/context";
 import { getIntakeOptions, intakeFormUrl } from "#/lib/intake";
 import { intakeAddress } from "#/lib/intake-email";
+import { NOBODY_FOLLOWS, nobodyFollowsIntake } from "#/lib/intake-followers";
 import { readIntakeKeys } from "#/lib/intake-keys";
 import { useTeams } from "#/lib/queries";
 
@@ -145,6 +146,11 @@ export function IntakeChannelsDialog({
 						team accepts or declines each one. Turning one on makes you follow the intake, so you
 						hear of what comes in. Anyone can follow it or stop from its page.
 					</DialogDescription>
+					{nobodyFollowsIntake(team) && (
+						<p role="status" className="text-sm text-amber-700 dark:text-amber-400">
+							{NOBODY_FOLLOWS} Follow it from the intake page.
+						</p>
+					)}
 				</DialogHeader>
 				<Channel
 					title="Request form"

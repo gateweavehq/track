@@ -276,4 +276,33 @@ describe("limits", () => {
 		expect(track.logs.filter((log) => log.message.startsWith("email: not sent"))).toHaveLength(1);
 		expect(track.logs.filter((log) => log.message.startsWith("rate limit:"))).toEqual([]);
 	});
+
+	it("still tells a person at the cap about a change to their own account", async () => {
+		const cookie = await signUp(
+			"203.0.113.60",
+			"Ines Duarte",
+			"ines@example.com",
+			"a-long-test-password",
+		);
+		for (let n = 1; n <= 6; n++) {
+			await authApi("/request-password-reset", {
+				client: `203.0.113.${60 + n}`,
+				body: { email: "ines@example.com", redirectTo: "/reset-password" },
+			});
+		}
+		for (let attempt = 0; attempt < 100; attempt++) {
+			if ((await emailsTo("ines@example.com")).length === 5) break;
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		}
+		expect(await emailsTo("ines@example.com")).toHaveLength(5);
+
+		const changed = await authApi("/change-password", {
+			client: "203.0.113.60",
+			cookie,
+			body: { currentPassword: "a-long-test-password", newPassword: "another-long-test-password" },
+		});
+		expect(changed.status).toBe(200);
+		const told = await emailTo("ines@example.com", "Your Gateweave Track password was changed");
+		expect(told.text).toContain("ines@example.com");
+	});
 });

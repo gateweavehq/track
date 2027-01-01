@@ -23,6 +23,7 @@ import {
 import { Notice } from "#/components/workspace/notice";
 import { actorName } from "#/lib/actors";
 import { formatDateTime, formatRelative } from "#/lib/dates";
+import { NOBODY_FOLLOWS, nobodyFollowsIntake } from "#/lib/intake-followers";
 import { issueKey } from "#/lib/issues";
 import { send } from "#/lib/mutations";
 import {
@@ -239,6 +240,14 @@ export function TeamIntake({ team }: { team: Team }) {
 					<span className="hidden sm:inline">New request</span>
 				</Button>
 			</header>
+			{nobodyFollowsIntake(team) && (
+				<p
+					role="status"
+					className="border-b px-3 py-2 text-sm text-amber-700 sm:px-4 dark:text-amber-400"
+				>
+					{NOBODY_FOLLOWS} Press Follow to hear of them.
+				</p>
+			)}
 			{issues.length === 0 ? (
 				<Notice
 					title="No requests waiting"

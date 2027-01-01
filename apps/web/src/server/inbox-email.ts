@@ -59,5 +59,7 @@ export async function emailInboxDigest(digest: InboxDigest): Promise<SendResult>
 				"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
 			}
 		: undefined;
-	return mailer.send({ to: recipient.email, ...message, ...(headers && { headers }) });
+	// Workspace news for a member, who chose it and can turn it off: not counted against what
+	// others can ask to be mailed to this address.
+	return mailer.send({ to: recipient.email, ...message, ...(headers && { headers }), own: true });
 }

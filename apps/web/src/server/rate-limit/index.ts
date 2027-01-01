@@ -17,8 +17,9 @@ export { RateLimiter } from "./durable-object";
 export const HOURLY_MULTIPLE = 20;
 
 /**
- * Emails one address can be sent, whatever they are: 5 at once, refilling over an hour, within
- * 10 that refill over a day.
+ * Emails one address can be sent that somebody else can ask for (a reset, a confirmation, an
+ * invitation, a request's answer): 5 at once, refilling over an hour, within 10 that refill over a
+ * day. Mails about the person's own account or workspace (`Email.own`) are not counted.
  */
 export const EMAILS_PER_RECIPIENT: Rule[] = [
 	{ window: 60 * 60, max: 5 },
@@ -306,6 +307,10 @@ export function limitRecipients(mailer: Mailer | undefined): LimitedMailer | und
 	if (!mailer) return undefined;
 	return {
 		async send(email) {
+			if (email.own) {
+				await mailer.send(email);
+				return undefined;
+			}
 			const { allowed } = await consumeDurably(
 				`email:${email.to.trim().toLowerCase()}`,
 				EMAILS_PER_RECIPIENT,

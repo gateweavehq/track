@@ -2,6 +2,7 @@ import type { InboxItem } from "@gateweave/track-protocol";
 import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { useEffect, useMemo, useState } from "react";
 import { useWorkspace } from "#/components/workspace/context";
+import { clearAppBadge } from "#/lib/app-badge";
 import { nextReturn, unreadCount } from "#/lib/inbox";
 import { send } from "#/lib/mutations";
 import { useInbox, useInboxItem, useIssuesById } from "#/lib/queries";
@@ -38,6 +39,8 @@ export function useUnreadInboxCount(): number {
 		badge.catch(() => {
 			// Not installed, or the platform has no badges.
 		});
+		// Leaving the workspace leaves no count of it on the icon.
+		return clearAppBadge;
 	}, [count]);
 	return count;
 }

@@ -549,8 +549,11 @@ the same time whether or not the account exists. Invitations put text chosen by 
 such as their name and their workspace name, in front of any address, sent from our domain. So
 only inviters who verified their own address trigger an email. Each person can send 100
 invitation emails, counted as each is handed to the mailer and refilling over a day, and invite-member requests
-are rate limited to 20 a minute. Whatever the kind, one address gets at most 5 emails at once and 10 a day; past that, email to it is
-dropped without telling the requester.
+are rate limited to 20 a minute. Of the emails somebody else can ask for (a reset, a confirmation, an invitation, a request's
+answer), one address gets at most 5 at once and 10 a day; past that, such email to it is dropped
+without telling the requester. Emails about the person's own account or workspace (password
+changed, password tries spent, account deleted, inbox digests) neither count nor wait for it
+(`Email.own`).
 
 Inbox digests go only to a verified address of someone who is still a member, checked in D1 when
 the digest is sent, and never from the public demo. Each carries `List-Unsubscribe` and
