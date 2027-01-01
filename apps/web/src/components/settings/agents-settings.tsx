@@ -68,9 +68,9 @@ export function AgentsSettings({
 				<p className="text-sm text-muted-foreground">
 					An agent is a member for an AI agent, such as one that triages new issues. It connects
 					over MCP with a key, can do what members do except create or change projects and approve
-					issues, and everyone sees its changes as they happen.
-					It never signs in, and it cannot manage the workspace. Choose which kinds of change it
-					only proposes, for a person to accept.
+					issues, and everyone sees its changes as they happen. It never signs in, and it cannot
+					manage the workspace. Choose which kinds of change it only proposes, for a person to
+					accept.
 					{!admin && " Admins create agents and their keys."}
 				</p>
 			</div>
