@@ -4,7 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { PROTOCOL_DIR, protocolShape, readStoredShape, shapeProblems } from "./protocol-shape.mjs";
+import {
+	normalize,
+	PROTOCOL_DIR,
+	protocolShape,
+	readStoredShape,
+	shapeChanges,
+	shapeProblems,
+	withoutComments,
+	writeProblem,
+} from "./protocol-shape.mjs";
 
 // An open page keeps a cache in the protocol's shapes. A change to them without a higher
 // PROTOCOL_VERSION let a page from before read the new shape wrong, and nothing said so.
@@ -90,4 +99,43 @@ test("a higher version asks for a new picture, and passes with one", () => {
 	assert.match(shapeProblems(stored, shape, VERSION + 1)[0], new RegExp(`written for ${VERSION}`));
 	assert.deepEqual(shapeProblems({ version: VERSION + 1, shape }, shape, VERSION + 1), []);
 	assert.match(shapeProblems(null, shape, VERSION)[0], /is missing/);
+});
+
+test("a changed length or pattern that a schema uses is a changed shape", (t) => {
+	const pattern = copy(t);
+	pattern.edit("statuses.ts", "{0,31}", "{0,15}");
+	assert.match(
+		shapeChanges(protocolShape(root), protocolShape(pattern.dir)).join(" "),
+		/STATUS_KEY_PATTERN/,
+	);
+
+	const size = copy(t);
+	size.edit("messages.ts", "ARCHIVE_PAGE_SIZE = 200", "ARCHIVE_PAGE_SIZE = 100");
+	assert.match(
+		shapeChanges(protocolShape(root), protocolShape(size.dir)).join(" "),
+		/ARCHIVE_PAGE_SIZE/,
+	);
+});
+
+test("spaces in a string or a pattern count, spaces around it do not", (t) => {
+	const { dir, edit } = copy(t);
+	edit("messages.ts", '| { type: "reset" }', '| { type: " reset " }');
+	assert.deepEqual(shapeChanges(protocolShape(root), protocolShape(dir)), [
+		"messages.ts:ServerMessage",
+	]);
+	assert.equal(normalize('type A =\n\t| "a b"\n\t| "c";'), 'type A=|"a b"|"c"');
+	assert.notEqual(normalize("const P = /a b/;"), normalize("const P = /ab/;"));
+	assert.equal(
+		withoutComments("const P = /^https?:\\/\\//; // why\nconst n = a / b; /* c */").trim(),
+		"const P = /^https?:\\/\\//; \nconst n = a / b;",
+	);
+});
+
+test("a changed shape is not stored while the version has not gone up", () => {
+	const stored = { version: 7, shape: { "messages.ts:A": "type A=1" } };
+	const changed = { "messages.ts:A": "type A=2" };
+	assert.match(writeProblem(stored, changed, 7), /messages\.ts:A.*still 7/);
+	assert.equal(writeProblem(stored, changed, 8), null);
+	assert.equal(writeProblem(stored, stored.shape, 7), null);
+	assert.equal(writeProblem(null, changed, 7), null);
 });

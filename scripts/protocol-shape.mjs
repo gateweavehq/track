@@ -17,27 +17,32 @@ export const SHAPE_FILE = "packages/protocol/shape.json";
 /** Where the picture starts: what goes over the socket. */
 const ROOT_FILES = ["messages.ts", "messages-schema.ts", "valibot/messages.ts"];
 
+/**
+ * A string, template or regular expression. A slash starts a regular expression only after a sign
+ * that cannot end a value, so a division is not taken for one.
+ */
+const LITERAL =
+	/(["'`])(?:\\[\s\S]|(?!\1)[^\\])*\1|(?<=(?:^|[=(,:[!&|?{};>])\s*)\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/[a-z]*/g;
+
 /** The source with its comments removed; strings, template literals and their contents stay. */
 export function withoutComments(source) {
 	let out = "";
 	let i = 0;
+	const literalAt = new RegExp(LITERAL.source, "y");
 	while (i < source.length) {
 		const char = source[i];
 		const next = source[i + 1];
+		literalAt.lastIndex = i;
 		if (char === "/" && next === "/") {
 			while (i < source.length && source[i] !== "\n") i++;
 		} else if (char === "/" && next === "*") {
 			const end = source.indexOf("*/", i + 2);
 			i = end === -1 ? source.length : end + 2;
 			out += " ";
-		} else if (char === '"' || char === "'" || char === "`") {
-			let j = i + 1;
-			while (j < source.length && source[j] !== char) j += source[j] === "\\" ? 2 : 1;
-			out += source.slice(i, j + 1);
-			i = j + 1;
 		} else {
-			out += char;
-			i++;
+			const text = literalAt.exec(source)?.[0] ?? char;
+			out += text;
+			i += text.length;
 		}
 	}
 	return out;
@@ -58,7 +63,7 @@ function statements(source) {
 			current = [];
 		}
 		current.push(line);
-		for (const char of line.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "")) {
+		for (const char of line.replace(LITERAL, "")) {
 			if (char === "{" || char === "(" || char === "[") depth++;
 			else if (char === "}" || char === ")" || char === "]") depth--;
 		}
@@ -67,28 +72,44 @@ function statements(source) {
 	return found;
 }
 
-/** One line for a declaration, the same whatever its formatting. */
+/** One line for a declaration, the same whatever its formatting; what stands in a literal stays. */
 export function normalize(text) {
-	return text
+	const literals = [];
+	const code = text.replace(LITERAL, (literal) => {
+		literals.push(literal);
+		return "\u0001";
+	});
+	return code
 		.replace(/\s+/g, " ")
 		.replace(/ ?([^\w$ ]) ?/g, "$1")
 		.replace(/,([}\])>])/g, "$1")
 		.replace(/;}/g, "}")
 		.replace(/;$/, "")
-		.trim();
+		.trim()
+		.replaceAll("\u0001", () => literals.shift());
 }
 
 const TYPE = /^(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+([\w$]+)/;
 /** Constants a type is made from (`as const`), and Valibot schemas. */
 const CONSTANT =
 	/^(?:export\s+)?const\s+([\w$]+)(?:\s*:[^=]+)?\s*=\s*(?:[[{][\s\S]*\bas const\b|v\.)/;
+/**
+ * Any other constant that is no function: a length or a pattern that a schema uses. Only one that is
+ * reached by its name is part of the picture.
+ */
+const VALUE =
+	/^(?:export\s+)?const\s+([\w$]+)(?:\s*:[^=]+)?\s*=(?!>)(?!\s*(?:async\b|function\b))(?![^"'`]*=>)/;
 /** In the Valibot folder every constant is a schema or a part of one, however it is wrapped. */
 const SCHEMA_CONSTANT = /^(?:export\s+)?const\s+([\w$]+)/;
 
-/** Every shape declaration in the protocol folder, by name: `file:Name` to its normalized text. */
+/**
+ * Every declaration in the protocol folder, by name: `file:Name` to its normalized text, and which of
+ * them are only values.
+ */
 export function declarations(root) {
 	const dir = join(root, PROTOCOL_DIR);
 	const found = new Map();
+	const values = new Set();
 	const walk = (folder) => {
 		for (const entry of readdirSync(folder, { withFileTypes: true })) {
 			const path = join(folder, entry.name);
@@ -100,24 +121,30 @@ export function declarations(root) {
 					const match =
 						TYPE.exec(text) ??
 						(file.startsWith("valibot/") ? SCHEMA_CONSTANT : CONSTANT).exec(text);
-					if (match) found.set(`${file}:${match[1]}`, normalize(text));
+					const value = match ? null : VALUE.exec(text);
+					const name = (match ?? value)?.[1];
+					if (!name) continue;
+					found.set(`${file}:${name}`, normalize(text));
+					if (value) values.add(`${file}:${name}`);
 				}
 			}
 		}
 	};
 	walk(dir);
-	return found;
+	return { found, values };
 }
 
 /** The picture: the declarations the message files reach, by name, sorted. */
 export function protocolShape(root) {
-	const all = declarations(root);
+	const { found: all, values } = declarations(root);
 	const byName = new Map();
 	for (const key of all.keys()) {
 		const name = key.slice(key.indexOf(":") + 1);
 		byName.set(name, [...(byName.get(name) ?? []), key]);
 	}
-	const reached = new Set([...all.keys()].filter((key) => ROOT_FILES.includes(key.split(":")[0])));
+	const reached = new Set(
+		[...all.keys()].filter((key) => ROOT_FILES.includes(key.split(":")[0]) && !values.has(key)),
+	);
 	const queue = [...reached];
 	while (queue.length > 0) {
 		const key = queue.pop();
@@ -125,7 +152,7 @@ export function protocolShape(root) {
 		const text = all.get(key);
 		// Names it uses, leaving out quoted strings, property keys (`id:`, `title?:`) and member
 		// access (`v.string`).
-		const code = text.replace(/(["'])(?:\\.|(?!\1).)*\1/g, '""');
+		const code = text.replace(LITERAL, (literal) => (literal.startsWith("`") ? literal : '""'));
 		for (const word of new Set(code.match(/(?<![\w$.])[A-Za-z_$][\w$]*(?![\w$])(?!\??:)/g))) {
 			// A name declared in the same file means that one; any other is imported.
 			const own = `${file}:${word}`;
@@ -158,6 +185,17 @@ export function readStoredShape(root) {
 /** The file text of a picture, as `--write-shape` stores it. */
 export function shapeFileText(version, shape) {
 	return `${JSON.stringify({ version, shape }, null, "\t")}\n`;
+}
+
+/** Why the picture may not be stored again: the shape changed and the version did not go up. */
+export function writeProblem(stored, current, version) {
+	if (!stored || version > stored.version) return null;
+	const changed = shapeChanges(stored.shape ?? {}, current);
+	if (changed.length === 0) return null;
+	return (
+		`What the protocol carries changed (${changed.slice(0, 8).join(", ")}) and PROTOCOL_VERSION is still ` +
+		`${version}. Raise it in packages/protocol/src/messages.ts first; ${SHAPE_FILE} was not written.`
+	);
 }
 
 const WRITE = "node scripts/check-migrations.mjs --write-shape";

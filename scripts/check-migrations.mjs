@@ -8,7 +8,8 @@
 // its `when` times (the migrator skips an entry no later than the last one a workspace applied,
 // so an out-of-order one is silently never run), the snapshot chain Drizzle Kit generates from,
 // and migrations.js, and that what the protocol carries (the entity and message shapes) has not
-// changed since packages/protocol/shape.json was written unless PROTOCOL_VERSION went up. With a base, a branch that adds migrations must come after every migration
+// changed since packages/protocol/shape.json was written unless PROTOCOL_VERSION went up. --write-shape
+// stores it anew, and refuses while the version has not gone up. With a base, a branch that adds migrations must come after every migration
 // the base has, and a branch that changes PROTOCOL_VERSION must go above the base's. See
 // .claude/skills/schema-change/SKILL.md for how to renumber.
 
@@ -22,6 +23,7 @@ import {
 	SHAPE_FILE,
 	shapeFileText,
 	shapeProblems,
+	writeProblem,
 } from "./protocol-shape.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -131,11 +133,15 @@ for (const entry of entries) {
 
 const workingVersion = protocolVersion(read(MESSAGES), "the working tree");
 const shape = protocolShape(root);
-if (writeShape) {
+const refused = writeShape ? writeProblem(readStoredShape(root), shape, workingVersion) : null;
+if (refused) fail(refused);
+else if (writeShape) {
 	writeFileSync(join(root, SHAPE_FILE), shapeFileText(workingVersion, shape));
 	console.log(`Wrote ${SHAPE_FILE} for PROTOCOL_VERSION ${workingVersion}.`);
 }
-for (const problem of shapeProblems(readStoredShape(root), shape, workingVersion)) fail(problem);
+if (!refused) {
+	for (const problem of shapeProblems(readStoredShape(root), shape, workingVersion)) fail(problem);
+}
 
 // Against the base.
 
@@ -165,6 +171,10 @@ if (base) {
 	const version = workingVersion;
 	const forkVersion = protocolVersion(readAt(mergeBase, MESSAGES), mergeBase);
 	const baseVersion = protocolVersion(readAt(base, MESSAGES), base);
+	// A picture deleted and written anew would pass on its own; the one it started from still tells.
+	const forkShape = readAt(mergeBase, SHAPE_FILE);
+	const rewritten = forkShape ? writeProblem(JSON.parse(forkShape), shape, version) : null;
+	if (rewritten && !refused) fail(rewritten);
 	if (version !== forkVersion && version <= baseVersion) {
 		fail(
 			`This branch changes PROTOCOL_VERSION (${forkVersion} to ${version}), but ${base} is at ` +
