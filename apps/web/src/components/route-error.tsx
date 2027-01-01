@@ -1,5 +1,6 @@
 import { type ErrorComponentProps, useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { DeploymentContact } from "#/components/legal-links";
 import { Button } from "#/components/ui/button";
 import { Notice } from "#/components/workspace/notice";
 import { referenceIn } from "#/lib/error-reference";
@@ -49,6 +50,7 @@ export function RouteError({ error }: ErrorComponentProps) {
 					<code>{reference}</code>.
 				</>
 			)}
+			<DeploymentContact />
 		</Notice>
 	);
 }

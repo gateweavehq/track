@@ -9,6 +9,7 @@ import { schema } from "../db";
 import { type Mailer, ownIf } from "../email/mailer";
 import { accountDeletedEmail } from "../email/templates";
 import { mustKeepAccount, RUNS_THE_SERVER } from "./deployment";
+import { onlyOwnerMessage } from "./only-owner";
 
 // "Deleting an account" in docs/architecture.md.
 
@@ -35,10 +36,10 @@ async function workspacesOnlyTheyOwn(db: Database, userId: string): Promise<stri
 	return rows.map(({ name }) => name);
 }
 
-function onlyOwnerOf(names: string[]) {
+function onlyOwnerOf(names: string[], privacy: string | undefined) {
 	return APIError.from("FORBIDDEN", {
 		code: "ONLY_OWNER_OF_WORKSPACES",
-		message: `You are the only owner of ${names.join(", ")}. Make someone else an owner of each, or delete it, first.`,
+		message: onlyOwnerMessage(names, privacy),
 	});
 }
 
@@ -48,13 +49,20 @@ interface DeleteAccountConfig {
 	mailer: Mailer | undefined;
 	/** Runs once the account is gone, to have its workspaces forget the person. */
 	onAccountDeleted: ((userId: string) => Promise<void>) | undefined;
+	/** The deployment's privacy page, whom the only owner of a workspace asks to delete it. */
+	privacyPolicy?: string | undefined;
 }
 
 /**
  * Better Auth's own `/delete-user` stays off. It lets someone with a password through without it, on
  * a recent session, and its hooks can only remove a member from a workspace, which leaves their name.
  */
-export function deleteAccount({ db, mailer, onAccountDeleted }: DeleteAccountConfig) {
+export function deleteAccount({
+	db,
+	mailer,
+	onAccountDeleted,
+	privacyPolicy,
+}: DeleteAccountConfig) {
 	return {
 		id: "delete-account",
 		endpoints: {
@@ -77,7 +85,7 @@ export function deleteAccount({ db, mailer, onAccountDeleted }: DeleteAccountCon
 					if (await mustKeepAccount(db, user.id)) throw APIError.from("FORBIDDEN", RUNS_THE_SERVER);
 
 					const onlyTheirs = await workspacesOnlyTheyOwn(db, user.id);
-					if (onlyTheirs.length > 0) throw onlyOwnerOf(onlyTheirs);
+					if (onlyTheirs.length > 0) throw onlyOwnerOf(onlyTheirs, privacyPolicy);
 
 					// A cookie from the last day is not enough for this, where there is a password to ask for.
 					const accounts = await internalAdapter.findAccounts(user.id);
@@ -115,7 +123,7 @@ export function deleteAccount({ db, mailer, onAccountDeleted }: DeleteAccountCon
 					} catch (error) {
 						// Another owner has just left a workspace, and now this person is its only one.
 						const refused = await workspacesOnlyTheyOwn(db, user.id);
-						if (refused.length > 0) throw onlyOwnerOf(refused);
+						if (refused.length > 0) throw onlyOwnerOf(refused, privacyPolicy);
 						throw error;
 					}
 					deleteSessionCookie(ctx);

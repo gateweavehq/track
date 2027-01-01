@@ -52,7 +52,7 @@ import { AttachButton, useAttachFiles } from "./attach-files";
 import { CopyIssueLinkButton } from "./copy-issue-link-button";
 import { DateField } from "./date-field";
 import { FlowsReview } from "./flows-review";
-import { IntakeNotice } from "./intake";
+import { IntakeNotice, RequesterNote } from "./intake";
 import { IssueActivity } from "./issue-activity";
 import { ParentPicker } from "./issue-picker";
 import { IssueProposals } from "./issue-proposals";
@@ -152,6 +152,7 @@ export function IssueDetail({ issue, team }: { issue: ActiveIssue; team: Team })
 			<div className="flex flex-1 flex-col lg:flex-row">
 				<article className="min-w-0 space-y-4 px-6 py-8 lg:flex-1 lg:px-12">
 					<IntakeNotice issue={issue} team={team} />
+					<RequesterNote issue={issue} />
 					{parent && parentKey && (
 						<Link
 							to="/$workspace/issue/$issueKey"

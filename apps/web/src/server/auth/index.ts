@@ -1,4 +1,5 @@
 import { env, waitUntil } from "cloudflare:workers";
+import { legalLinks } from "#/server/legal";
 import { readText } from "../body";
 import { createDb } from "../db";
 import { demoEnabled } from "../demo/mode";
@@ -134,6 +135,7 @@ function buildAuth() {
 			waitUntil(logFailure(finishWorkspaceDeletion(db, workspaceId), "workspace deletion"));
 		},
 		// What this misses stays noted, and the daily cron asks again.
+		privacyPolicy: legalLinks()?.privacy,
 		onAccountDeleted: (userId) =>
 			logFailure(forgetInWorkspaces(db, userId), "forgetting a deleted account"),
 		// One that fails is noted, and the daily run tells the workspace again.

@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { type LegalLinks as Links, legalEntries } from "#/lib/legal";
 
 // In a new tab, so what is half typed on this page stays. Without a referrer, since some of these
@@ -35,5 +36,34 @@ export function LegalLinks({ links, agreeing }: { links: Links | undefined; agre
 				))}
 			</nav>
 		</footer>
+	);
+}
+
+/**
+ * Where to reach whoever runs this server, for a page that failed or is missing: its legal
+ * pages, asked for only when such a page shows. Nothing while they load, offline, or where the
+ * deployment set none, so such a page looks as it always did.
+ */
+export function DeploymentContact() {
+	const [links, setLinks] = useState<Links | null>(null);
+	useEffect(() => {
+		let live = true;
+		// Imported here, so the pages that never fail keep the server function out of the root.
+		import("#/lib/legal-links-fn")
+			.then(({ getLegalLinks }) => getLegalLinks())
+			.then(
+				(found) => live && setLinks(found),
+				() => {},
+			);
+		return () => {
+			live = false;
+		};
+	}, []);
+	if (legalEntries(links ?? undefined).length === 0) return null;
+	return (
+		<div className="mt-3 space-y-1">
+			<p className="text-xs text-muted-foreground">To reach whoever runs this server:</p>
+			<LegalLinks links={links ?? undefined} />
+		</div>
 	);
 }

@@ -18,6 +18,8 @@ const REPLY_KEY = /^[a-z2-7]{26}$/;
 
 /** A decision on a request, for the person who filed it through a form or by email. */
 export interface RequesterNotice {
+	/** The request the decision is on. */
+	issueId: string;
 	workspaceId: string;
 	email: string;
 	accepted: boolean;
@@ -68,6 +70,17 @@ export function noteDecision(
 	return row !== undefined;
 }
 
+/**
+ * Puts back the reply of a decision whose email did not go, for a person to send it once more; null
+ * once it went. A newer decision that waits for the sweep keeps its own.
+ */
+export function keepUnsentReply(db: Db, issueId: string, reply: string | null): void {
+	db.update(schema.requesters)
+		.set({ reply })
+		.where(and(eq(schema.requesters.issueId, issueId), isNull(schema.requesters.notice)))
+		.run();
+}
+
 /** Forgets who filed a deleted request, so nobody is told of it. */
 export function forgetRequester(db: Db, issueId: string): void {
 	db.delete(schema.requesters).where(eq(schema.requesters.issueId, issueId)).run();
@@ -109,6 +122,21 @@ export function readRequesterNotices(db: Db): RequesterNoticeRow[] {
 		.innerJoin(schema.teams, eq(schema.teams.id, schema.issues.teamId))
 		.where(isNotNull(schema.requesters.notice))
 		.all();
+}
+
+/** Who filed one request, with its title and team, whatever the state of its notice. */
+export function readRequester(db: Db, issueId: string): RequesterNoticeRow | undefined {
+	return db
+		.select({
+			requester: schema.requesters,
+			title: schema.issues.title,
+			team: schema.teams.name,
+		})
+		.from(schema.requesters)
+		.innerJoin(schema.issues, eq(schema.issues.id, schema.requesters.issueId))
+		.innerJoin(schema.teams, eq(schema.teams.id, schema.issues.teamId))
+		.where(eq(schema.requesters.issueId, issueId))
+		.get();
 }
 
 /** The key a notice's reply address carries, with what the requester's row stores for it. */
@@ -197,6 +225,7 @@ export function writeRequesterNotices(
 			.get();
 		if (!updated) continue;
 		notices.push({
+			issueId: requester.issueId,
 			workspaceId: requester.workspaceId,
 			email: requester.email,
 			accepted: notice === "accepted",

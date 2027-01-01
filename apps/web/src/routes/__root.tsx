@@ -3,6 +3,7 @@ import { createRootRoute, HeadContent, Link, Scripts } from "@tanstack/react-rou
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { type ReactNode, useEffect } from "react";
 import { DemoOpening, useOpeningActive } from "#/components/demo-opening";
+import { DeploymentContact } from "#/components/legal-links";
 import { Button } from "#/components/ui/button";
 import { OFFLINE_ATTACHMENT_NOTICES, Toaster } from "#/components/ui/sonner";
 import { Notice } from "#/components/workspace/notice";
@@ -80,6 +81,7 @@ function NotFound() {
 				}
 			>
 				Check the address, or start from your workspaces.
+				<DeploymentContact />
 			</Notice>
 		</main>
 	);

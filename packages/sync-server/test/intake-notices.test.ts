@@ -235,6 +235,7 @@ describe("deciding on a request", () => {
 		expect(sent).toEqual(
 			expect.arrayContaining([
 				{
+					issueId: wanted.id,
 					workspaceId: "ws-1",
 					email: "sam@customer.test",
 					accepted: true,
@@ -345,6 +346,144 @@ describe("deciding on a request", () => {
 });
 
 // A requester's reply to the decision email becomes a comment on their request (TRK-55).
+describe("a decision whose email did not go", () => {
+	/** Makes the object's sender answer as given from now on, recording what it was asked. */
+	async function sender(workspace: Workspace, answer: () => Promise<"skipped" | undefined>) {
+		const asked: RequesterNotice[] = [];
+		await runInDurableObject(workspace, (instance: WorkspaceDO) => {
+			const hook = instance as unknown as {
+				sendRequesterNotice(notice: RequesterNotice): Promise<"skipped" | undefined>;
+			};
+			vi.spyOn(hook, "sendRequesterNotice").mockImplementation(async (notice) => {
+				asked.push(notice);
+				return answer();
+			});
+		});
+		return asked;
+	}
+	const requesterOf = (workspace: Workspace, id: string) =>
+		runInDurableObject(workspace, (instance: WorkspaceDO) => instance.requesterOf(id));
+	const resend = (workspace: Workspace, id: string) =>
+		runInDurableObject(workspace, (instance: WorkspaceDO) => instance.resendRequesterNotice(id));
+
+	it("says on the request that a skipped decision was not sent, and never sends it again by itself", async () => {
+		const { workspace, as, file } = await setup();
+		const request = await file("Export to PDF", "sam@customer.test");
+		const asked = await sender(workspace, async () => "skipped");
+		await as(alice, {
+			name: "issue.decline",
+			args: { id: request.id, reply: { id: "c-1", body: "Not this year." } },
+		});
+		await runAlarm(workspace);
+		expect(asked).toHaveLength(1);
+		expect(await requesterOf(workspace, request.id)).toEqual({
+			email: "sam@customer.test",
+			unsent: { accepted: false, at: expect.any(Number) },
+		});
+		await runAlarm(workspace);
+		expect(asked).toHaveLength(1);
+	});
+
+	it("keeps a failed send too, and a person's press sends it once, with the same reply", async () => {
+		const { workspace, as, file } = await setup();
+		const request = await file("Export to PDF", "sam@customer.test");
+		await sender(workspace, async () => {
+			throw new Error("mail service down");
+		});
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		await as(alice, {
+			name: "issue.decline",
+			args: { id: request.id, reply: { id: "c-1", body: "Not this year." } },
+		});
+		await runAlarm(workspace);
+		expect((await requesterOf(workspace, request.id))?.unsent).toEqual({
+			accepted: false,
+			at: expect.any(Number),
+		});
+
+		const asked = await sender(workspace, async () => undefined);
+		expect(await resend(workspace, request.id)).toBe("sent");
+		expect(asked).toEqual([
+			expect.objectContaining({
+				issueId: request.id,
+				email: "sam@customer.test",
+				accepted: false,
+				reply: "Not this year.",
+				request: { title: "Export to PDF" },
+			}),
+		]);
+		expect((await requesterOf(workspace, request.id))?.unsent).toBeNull();
+		// Sent: nothing is left to send again.
+		expect(await resend(workspace, request.id)).toBe("none");
+		expect(asked).toHaveLength(1);
+	});
+
+	it("keeps the unsent reply where somebody named in it, and the deleted request, take it along", async () => {
+		const { workspace, as, file } = await setup();
+		const request = await file("Export to PDF", "sam@customer.test");
+		await sender(workspace, async () => "skipped");
+		await as(owner, {
+			name: "issue.decline",
+			args: {
+				id: request.id,
+				reply: { id: "c-1", body: `Ask @[Alice](mention:${alice.id}) instead.` },
+			},
+		});
+		await runAlarm(workspace);
+		const held = () =>
+			runInDurableObject(workspace, async (_, state) =>
+				JSON.stringify([
+					drizzle(state.storage, { schema }).select().from(schema.requesters).all(),
+					[...state.storage.kv.list()],
+				]),
+			);
+		expect(await held()).toContain("Alice");
+
+		await workspace.forgetPerson(alice.id);
+		expect(await held()).not.toContain("Alice");
+
+		const asked = await sender(workspace, async () => undefined);
+		expect(await resend(workspace, request.id)).toBe("sent");
+		expect(asked[0]?.reply).toContain("Deleted member");
+		expect(await held()).not.toContain("instead.");
+	});
+
+	it("leaves nothing of an unsent reply once its request is deleted", async () => {
+		const { workspace, as, file } = await setup();
+		const request = await file("Export to PDF", "sam@customer.test");
+		await sender(workspace, async () => "skipped");
+		await as(owner, {
+			name: "issue.decline",
+			args: { id: request.id, reply: { id: "c-1", body: "Not this year." } },
+		});
+		await runAlarm(workspace);
+		await as(owner, { name: "issue.delete", args: { id: request.id } });
+		const held = await runInDurableObject(workspace, async (_, state) =>
+			JSON.stringify([
+				drizzle(state.storage, { schema }).select().from(schema.requesters).all(),
+				[...state.storage.kv.list()],
+			]),
+		);
+		expect(held).not.toContain("Not this year.");
+		expect(await requesterOf(workspace, request.id)).toBeNull();
+	});
+
+	it("shows the address and no unsent decision when it went, and nothing for a request filed without one", async () => {
+		const { workspace, as, file, sent } = await setup();
+		const request = await file("Export to PDF", "sam@customer.test");
+		const anonymous = await file("No address", null);
+		await as(alice, { name: "issue.accept", args: { id: request.id } });
+		await runAlarm(workspace);
+		expect(sent).toHaveLength(1);
+		expect(await requesterOf(workspace, request.id)).toEqual({
+			email: "sam@customer.test",
+			unsent: null,
+		});
+		expect(await requesterOf(workspace, anonymous.id)).toBeNull();
+		expect(await resend(workspace, request.id)).toBe("none");
+	});
+});
+
 describe("replying to a decision", () => {
 	async function decided() {
 		const { workspace, as, file, sent } = await setup();

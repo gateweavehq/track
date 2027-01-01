@@ -12,6 +12,7 @@ import { db } from "./auth";
 import { readText } from "./body";
 import { schema } from "./db";
 import { demoEnabled } from "./demo/mode";
+import { requestSentText } from "./intake-form-sent";
 import { noteRobotCheck } from "./jobs";
 import { limitRequests, mayFileRequest } from "./rate-limit";
 import { findWorkspaceStub } from "./workspaces";
@@ -183,7 +184,7 @@ export async function handleIntakeFormRequest(request: Request): Promise<Respons
 	return message(
 		201,
 		"Request sent",
-		`Thanks. Your request is with ${escapeHtml(form.teamName)} at ${escapeHtml(workspace.name)}, who will look at it.`,
+		escapeHtml(requestSentText(form.teamName, workspace.name, Boolean(email))),
 	);
 }
 

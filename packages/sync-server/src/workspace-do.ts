@@ -187,10 +187,12 @@ import {
 	findReplyRequest,
 	findReplyTarget,
 	hasRequesterNotices,
+	keepUnsentReply,
 	maintainReplyKeys,
 	type PreparedReplyKey,
 	prepareReplyKey,
 	type RequesterNotice,
+	readRequester,
 	readRequesterNotices,
 	requesterReply,
 	writeRequesterNotices,
@@ -454,6 +456,23 @@ type StepOutcome = "failed" | "idle" | undefined;
 /** What a sender answers when it had nobody to send to, such as with email off. */
 export type SendResult = "skipped" | undefined;
 
+/**
+ * A decision on a request whose email did not go, kept in the object's storage by issue. Its reply
+ * stays in the requester's row, which is what goes when the request or somebody named in it goes.
+ */
+interface UnsentNotice {
+	accepted: boolean;
+	at: number;
+}
+const unsentNoticeKey = (issueId: string) => `requester-unsent:${issueId}`;
+
+/** Who filed a request, for its page. */
+export interface RequesterOfRequest {
+	email: string;
+	/** The decision whose email did not go, and when it was last tried. */
+	unsent: { accepted: boolean; at: number } | null;
+}
+
 /** An address the email service refuses by itself is that address's fault, not the deployment's. */
 function refusedAddress(error: unknown): boolean {
 	const code = error instanceof Error && "code" in error ? error.code : undefined;
@@ -501,6 +520,8 @@ export class WorkspaceDO extends DurableObject {
 	#sealer: Promise<WebhookSealer | null> | null = null;
 	#webhookSealerErrorLogged = false;
 	#replyKeyErrorLogged = false;
+	/** Requests whose decision a person is sending again now. */
+	readonly #resendingNotices = new Set<string>();
 	#activeSnapshotCaptures = new Map<
 		symbol,
 		{ memberId: string; capture: ReturnType<typeof readSnapshotResponse> }
@@ -846,6 +867,84 @@ export class WorkspaceDO extends DurableObject {
 
 	// RPC for server-side clients, such as MCP tools acting for a member. They read slices of
 	// the workspace instead of keeping a replica, and write through the same mutations.
+
+	/**
+	 * Who filed a request through a form or by email, for its page: their address, and the
+	 * decision whose email did not go (skipped or failed), which only a person sends again. Null
+	 * for a request nobody filed that way, or one whose requester left no address.
+	 */
+	requesterOf(issueId: string): RequesterOfRequest | null {
+		const row = readRequester(this.#db, issueId);
+		if (!row) return null;
+		const unsent = this.ctx.storage.kv.get<UnsentNotice>(unsentNoticeKey(issueId));
+		return {
+			email: row.requester.email,
+			// A newer decision that waits for the sweep replaces the one that did not go.
+			unsent:
+				unsent && row.requester.notice === null
+					? { accepted: unsent.accepted, at: unsent.at }
+					: null,
+		};
+	}
+
+	/**
+	 * Sends once more, for a person who pressed it, the decision whose email did not go. Never
+	 * sent again by itself, and only one press at a time is taken: a second gets "none".
+	 */
+	async resendRequesterNotice(issueId: string): Promise<"sent" | "skipped" | "failed" | "none"> {
+		if (this.#resendingNotices.has(issueId)) return "none";
+		const key = unsentNoticeKey(issueId);
+		const unsent = this.ctx.storage.kv.get<UnsentNotice>(key);
+		const row = readRequester(this.#db, issueId);
+		if (!unsent || !row || row.requester.notice !== null) return "none";
+		this.#resendingNotices.add(issueId);
+		try {
+			let sealer: WebhookSealer | null = null;
+			try {
+				sealer = await this.#webhookSealer();
+			} catch (error) {
+				if (!(error instanceof SecretsKeyError)) throw error;
+				return "failed";
+			}
+			const prepared = await prepareReplyKey(row.requester.replyKey, sealer);
+			if (!prepared) return "failed";
+			if (prepared.stored !== row.requester.replyKey) {
+				this.ctx.storage.transactionSync(() =>
+					this.#db
+						.update(schema.requesters)
+						.set({ replyKey: prepared.stored, replyKeyHash: prepared.digest })
+						.where(eq(schema.requesters.issueId, issueId))
+						.run(),
+				);
+			}
+			const notice: RequesterNotice = {
+				issueId,
+				workspaceId: row.requester.workspaceId,
+				email: row.requester.email,
+				accepted: unsent.accepted,
+				reply: row.requester.reply,
+				request: { title: row.title },
+				team: row.team,
+				replyKey: prepared.plaintext,
+			};
+			try {
+				const result = await this.sendRequesterNotice(notice);
+				if (result === "skipped") {
+					this.ctx.storage.kv.put(key, { ...unsent, at: Date.now() });
+					return "skipped";
+				}
+				this.ctx.storage.kv.delete(key);
+				keepUnsentReply(this.#db, issueId, null);
+				return "sent";
+			} catch (error) {
+				console.error("email: decision on a request not sent", error);
+				this.ctx.storage.kv.put(key, { ...unsent, at: Date.now() });
+				return "failed";
+			}
+		} finally {
+			this.#resendingNotices.delete(issueId);
+		}
+	}
 
 	/** Teams and members, for resolving keys and names. */
 	directory(): Directory {
@@ -1524,6 +1623,31 @@ export class WorkspaceDO extends DurableObject {
 	 * Emails whoever filed a request through a form or by email the decision on it. Does nothing
 	 * here; the app's Worker overrides it, as it does `sendInboxDigest`.
 	 */
+	/**
+	 * Sends a decision from the sweep, and keeps in this object's own storage that it did not go
+	 * (skipped or failed), so the request's page can say so and a person can send it once more.
+	 */
+	async #sendNotingUnsent(notice: RequesterNotice): Promise<SendResult> {
+		const key = unsentNoticeKey(notice.issueId);
+		const note = () => {
+			this.ctx.storage.kv.put(key, {
+				accepted: notice.accepted,
+				at: Date.now(),
+			} satisfies UnsentNotice);
+			keepUnsentReply(this.#db, notice.issueId, notice.reply);
+		};
+		let result: SendResult;
+		try {
+			result = await this.sendRequesterNotice(notice);
+		} catch (error) {
+			note();
+			throw error;
+		}
+		if (result === "skipped") note();
+		else this.ctx.storage.kv.delete(key);
+		return result;
+	}
+
 	protected async sendRequesterNotice(_notice: RequesterNotice): Promise<SendResult> {
 		return "skipped";
 	}
@@ -2124,7 +2248,7 @@ export class WorkspaceDO extends DurableObject {
 				if (keys.size === 0) return rows.length > 0 ? "failed" : "idle";
 				return sendEach(
 					notices,
-					(notice) => this.sendRequesterNotice(notice),
+					(notice) => this.#sendNotingUnsent(notice),
 					"email: decision on a request not sent",
 				);
 			}
