@@ -8,6 +8,42 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.67.1] - 2027-01-01
+
+Imports keep their dates and rows, and confirming an address now takes a press.
+
+### Fixed
+
+- **Confirming an address.** The link in a verification mail opens a page, and the address is confirmed there by a press,
+  in the account's own session or with its password. Links already sent keep working. A link that expired or was used
+  says so and offers a new one. Resetting the password of an account whose address was never confirmed also removes its
+  other sign-ins and what apps were granted.
+- **CSV import** reads 31.12.2026 and decimal commas. What it cannot read is counted before you start, never guessed. Running
+  an import again archives what an earlier run left.
+- **Request forms.** When Turnstile cannot be reached, the form says that it cannot be sent now and does not blame the
+  person. Replies to a request filed with capitals in the address arrive.
+- **GitHub and MCP.** A passing fault at GitHub no longer reads as an installation that is not yours. An assistant is told
+  to try again when the sign-in keys cannot be read.
+- **Invitations** count only while whoever sent them may still invite. The members page shows who sent each.
+- **Signing out** starts a new page, and a browser whose session ended no longer opens the workspaces it remembered. Unsent
+  edits stay for the same person. Downloaded files are asked for again each time.
+- **Long boards** draw cards as they come into view, and insights read less.
+- **File storage.** A server without it says so, and an upload is no longer tried for ever.
+- **First steps.** An empty home page says what somebody who was invited does and can send the confirmation link, a URL that
+  is taken says so, and the example settings no longer carry Turnstile test keys that stop a deployed server.
+- **Pages** no longer fail for everyone after a visitor left while the first one loaded.
+- **Formatted text** comes back by itself after a moment without a connection.
+- **Texts.** The starter guide says which pull requests close an issue, and the settings say what an agent can do.
+
+All in [#673](https://github.com/gateweavehq/track/pull/673), [#674](https://github.com/gateweavehq/track/pull/674), [#675](https://github.com/gateweavehq/track/pull/675),
+[#676](https://github.com/gateweavehq/track/pull/676), [#677](https://github.com/gateweavehq/track/pull/677), [#678](https://github.com/gateweavehq/track/pull/678),
+[#679](https://github.com/gateweavehq/track/pull/679), [#680](https://github.com/gateweavehq/track/pull/680), [#681](https://github.com/gateweavehq/track/pull/681), [#682](https://github.com/gateweavehq/track/pull/682)
+and [#683](https://github.com/gateweavehq/track/pull/683).
+
+### If you run your own
+
+- No database migration and no new setting.
+
 ## [0.67.0] - 2027-01-01
 
 Every team can have its own time zone, and text in any script can be imported, searched and turned into an address.
