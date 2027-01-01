@@ -8,6 +8,32 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.67.0] - 2027-01-01
+
+Every team can have its own time zone, and text in any script can be imported, searched and turned into an address.
+
+### Added
+
+- **A time zone per team.** Reminders, overdue issues, the due filters and weeks in insights go by the team's day, not by
+  each reader's device. A new team takes its creator's zone, and admins change it in the team's settings. A team that had
+  a zone for its cycles keeps that one. A team without one is reminded at 09:00 UTC, as before.
+
+### Fixed
+
+- **Automations.** "12 months" are twelve calendar months, not 360 days, and an issue that is due at a month's end stays due.
+- **Insights.** A project's page and `get_insights` count the same weeks, also with archived issues.
+- **Import.** A CSV from Excel with semicolons or tabs is read. A file that is not UTF-8 is refused with the way to save
+  it, instead of losing letters such as ş and ğ.
+- **Search over MCP** finds Arabic, Thai, Korean, Japanese and Cyrillic words as they are stored.
+- **Addresses.** "Işık Yazılım" suggests `isik-yazilim`. Addresses that exist do not change.
+
+All in [#669](https://github.com/gateweavehq/track/pull/669), [#670](https://github.com/gateweavehq/track/pull/670) and
+[#671](https://github.com/gateweavehq/track/pull/671).
+
+### If you run your own
+
+- Migration `0059` of the sync server runs with the deploy and only adds a column. No new setting.
+
 ## [0.66.5] - 2027-01-01
 
 The job health now also tells of emails, pushes and decisions that could not be sent from a workspace.
