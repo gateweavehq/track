@@ -160,7 +160,7 @@ function guideIssues(mcpUrl: string | null): GuideIssue[] {
 			description: lines(
 				"Admins connect a repository, or a whole organization, from Settings, then GitHub.",
 				"",
-				"A pull request that names an issue's key shows on the issue and moves it along: In Progress for a draft, In Review when opened. Merging it sets the issue to Done when its branch is named for the issue, such as eng-12-fix-login, or when its title or description says Fixes ENG-12, Closes ENG-12 or Resolves ENG-12. A key named any other way only links the pull request, and Part of ENG-12 always leaves the issue open.",
+				"A pull request that names an issue's key shows on the issue and moves it along: In Progress for a draft, In Review when opened. Merging it sets the issue to Done when its branch is named for the issue, such as eng-12-fix-login, or when its title or description says Fixes ENG-12, Closes ENG-12 or Resolves ENG-12. A key named any other way only links the pull request, and Part of ENG-12 in the description leaves the issue open. A commit on the default branch counts for itself: Fixes ENG-12 in its message sets the issue to Done.",
 			),
 			status: "backlog",
 			priority: 4,
