@@ -100,6 +100,24 @@ describe("attachment quota", () => {
 		expect((await upload(cookie, path(other), 600)).status).toBe(201);
 	});
 
+	it("counts the bucket again before it answers full, so a cut-off upload's space comes back", async () => {
+		const cookie = await signUp("Remy", "remy@quota.test", "203.0.113.91");
+		const workspace = await createWorkspace(cookie, "quota-cut-off");
+		expect((await upload(cookie, path(workspace), 200)).status).toBe(201);
+		// As an upload cut off after its reservation and before its release leaves the count.
+		const taken = await track.rpc<{ ok: boolean }>(workspace, "reserveFileStorage", {
+			bytes: QUOTA_BYTES - 200,
+			limit: QUOTA_BYTES,
+		});
+		expect(taken.ok).toBe(true);
+
+		// Only 200 bytes are in the bucket, so this fits once it is counted again.
+		expect((await upload(cookie, path(workspace), 600)).status).toBe(201);
+		// And the fresh count holds: what is left is what the bucket does not hold.
+		expect((await upload(cookie, path(workspace), QUOTA_BYTES - 800 + 1)).status).toBe(413);
+		expect((await upload(cookie, path(workspace), QUOTA_BYTES - 800)).status).toBe(201);
+	});
+
 	it("counts everything uploaded while the quota was off once it is on again", async () => {
 		const cookie = await signUp("Olive", "olive@quota.test");
 		const workspace = await createWorkspace(cookie, "quota-toggled");
