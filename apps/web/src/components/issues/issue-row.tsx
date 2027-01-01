@@ -108,7 +108,9 @@ export const IssueRow = memo(function IssueRow({
 				}}
 				className={cn(
 					"relative z-10 border-muted-foreground/60",
-					!checking && !checked && "opacity-0 focus-visible:opacity-100 group-hover:opacity-100",
+					!checking &&
+						!checked &&
+						"opacity-0 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100",
 				)}
 			/>
 			{properties.has("priority") && (

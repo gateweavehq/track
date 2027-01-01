@@ -478,7 +478,7 @@ const TableRow = memo(function TableRow({
 								"border-muted-foreground/60",
 								!checking &&
 									!checked &&
-									"opacity-0 focus-visible:opacity-100 group-hover:opacity-100",
+									"opacity-0 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100",
 							)}
 						/>
 						<Link

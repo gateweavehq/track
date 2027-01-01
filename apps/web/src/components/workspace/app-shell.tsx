@@ -25,7 +25,7 @@ import {
 	UserPlus,
 	UserRound,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useUnreadInboxCount } from "#/components/inbox/hooks";
 import { MemberAvatar } from "#/components/members/member-avatar";
@@ -65,12 +65,50 @@ import { UploadOutboxDrain } from "./upload-outbox";
 export function AppShell({ children }: { children: ReactNode }) {
 	const { name, demo, userId } = useWorkspace();
 	const [menuOpen, setMenuOpen] = useState(false);
+	const menuRef = useRef<HTMLElement>(null);
+	const openButtonRef = useRef<HTMLButtonElement>(null);
 	const demoBar = useDemoBar(demo);
 	const pathname = useRouterState({ select: (state) => state.location.pathname });
 
 	// On small screens the sidebar is an overlay; close it once the user has gone somewhere.
 	// oxlint-disable-next-line react-hooks/exhaustive-deps -- runs on navigation by design.
 	useEffect(() => setMenuOpen(false), [pathname]);
+
+	// As a dialog would: the open menu takes the focus, Escape closes it, and closing gives the
+	// focus back to the button, rather than leaving it on a link that is now out of sight.
+	useEffect(() => {
+		if (!menuOpen) return;
+		const menu = menuRef.current;
+		// The menu's visibility is still turning on when this runs, and a hidden element takes no
+		// focus: it is tried again each frame until it lands, for about half a second at most.
+		let frame = 0;
+		let tries = 0;
+		const focusFirst = () => {
+			menu?.querySelector<HTMLElement>("a[href], button:not([disabled])")?.focus();
+			if (!menu?.contains(document.activeElement) && tries++ < 30) {
+				frame = requestAnimationFrame(focusFirst);
+			}
+		};
+		frame = requestAnimationFrame(focusFirst);
+		const openButton = openButtonRef.current;
+		const onKeyDown = (event: KeyboardEvent) => {
+			// A dialog or a menu above this one has taken the press for itself.
+			if (event.key === "Escape" && !event.defaultPrevented) setMenuOpen(false);
+		};
+		document.addEventListener("keydown", onKeyDown);
+		// Wide enough for the sidebar to stand beside the page, it is no overlay to close.
+		const wide = window.matchMedia("(min-width: 48rem)");
+		const onWide = (event: MediaQueryListEvent) => event.matches && setMenuOpen(false);
+		wide.addEventListener("change", onWide);
+		return () => {
+			cancelAnimationFrame(frame);
+			document.removeEventListener("keydown", onKeyDown);
+			wide.removeEventListener("change", onWide);
+			if (menu?.contains(document.activeElement) || document.activeElement === document.body) {
+				openButton?.focus();
+			}
+		};
+	}, [menuOpen]);
 
 	// Push turned on in this browser stays tied to the current session (push-device.ts).
 	useEffect(() => {
@@ -91,6 +129,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 					/>
 				)}
 				<aside
+					id="workspace-menu"
+					ref={menuRef}
 					className={cn(
 						"fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col border-r bg-background transition-[translate,visibility] md:static md:w-60 md:translate-x-0",
 						// Out of sight it is also out of reach of the keyboard and a screen reader.
@@ -99,12 +139,16 @@ export function AppShell({ children }: { children: ReactNode }) {
 				>
 					<Sidebar />
 				</aside>
-				<div className="flex min-w-0 flex-1 flex-col">
+				{/* Behind the open menu, the page is out of reach, as behind a dialog. */}
+				<div className="flex min-w-0 flex-1 flex-col" inert={menuOpen || undefined}>
 					<div className="flex h-12 shrink-0 items-center gap-2 border-b px-2 md:hidden">
 						<Button
+							ref={openButtonRef}
 							variant="ghost"
 							size="icon"
 							aria-label="Open menu"
+							aria-expanded={menuOpen}
+							aria-controls="workspace-menu"
 							onClick={() => setMenuOpen(true)}
 						>
 							<Menu />

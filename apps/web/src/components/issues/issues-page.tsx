@@ -207,6 +207,10 @@ export function IssuesPage({
 						>
 							{text || filtering ? `${filtered.length}/${issues.length}` : issues.length}
 						</span>
+						{/* Always there, so a screen reader hears the count change as the filter does. */}
+						<span role="status" className="sr-only">
+							{text || filtering ? `${filtered.length} of ${issues.length} issues` : ""}
+						</span>
 					</div>
 					<div className="ml-auto flex items-center gap-1.5 sm:gap-2">
 						<div className="relative">
@@ -223,7 +227,7 @@ export function IssuesPage({
 								}}
 								placeholder="Filter issues"
 								aria-label="Filter issues"
-								className="h-8 w-14 rounded-md border bg-transparent pr-2 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring sm:w-32 lg:w-56"
+								className="h-8 w-14 rounded-md border bg-transparent pr-2 pl-8 text-base outline-none md:text-sm placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring sm:w-32 lg:w-56"
 							/>
 						</div>
 						{headerActions}

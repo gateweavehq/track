@@ -173,7 +173,13 @@ export function LabelMenu({
 								>
 									<LabelDot color={label.color} />
 									<span className="truncate">{label.name}</span>
-									{selected.has(label.id) && <Check className="ml-auto size-4" />}
+									{selected.has(label.id) && (
+										<>
+											<Check className="ml-auto size-4" />
+											{/* Enter takes an applied label off: a screen reader hears which ones are. */}
+											<span className="sr-only">, applied</span>
+										</>
+									)}
 								</CommandItem>
 							))}
 						</CommandGroup>
