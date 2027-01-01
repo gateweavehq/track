@@ -284,6 +284,13 @@ export function runTokens(text: string): string[] {
 	return text.normalize("NFC").match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
 }
 
+/** A query without its words of these scripts. Signs stay, as some are letters to the index: ™ is tm. */
+export function withoutRunTokens(text: string): string {
+	return text
+		.normalize("NFC")
+		.replace(/[\p{L}\p{M}\p{N}]+/gu, (token) => (RUN_SCRIPT.test(token) ? " " : token));
+}
+
 /** Keeps the rows of `issueSearch` that match an expression from `matchExpression`. */
 export function matches(expression: string) {
 	return sql`${issueSearch} match ${expression}`;

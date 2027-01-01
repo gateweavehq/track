@@ -27,7 +27,7 @@ import {
 	writeRequesterNotices,
 } from "../src/requesters";
 import { sealedKeyId } from "../src/webhook-secrets";
-import { freshWorkspace, holdAlarm, SESSION, type Workspace } from "./client";
+import { freshWorkspace, holdAlarm, SESSION, settled, type Workspace } from "./client";
 import { webhookSecretSettings } from "./worker";
 
 // What people hear of a decision on a request (TRK-41): the members who follow it, in their
@@ -107,12 +107,11 @@ async function setup({ link = true } = {}) {
 }
 
 /**
- * Runs the alarm, which emails decisions. Entering the object already waits for a run the
- * runtime started on its own, and `runDurableObjectAlarm` awaits the one it starts, so the
- * alarm time itself is not a completion signal: continuing work may schedule it for now.
+ * Runs the alarm, which emails decisions. A decision asks for an alarm now, which can fire on its
+ * own: then this finds none to start and waits for the run under way.
  */
 async function runAlarm(workspace: Workspace) {
-	await runDurableObjectAlarm(workspace);
+	if (!(await runDurableObjectAlarm(workspace))) await settled(workspace);
 }
 
 async function proposedDecline(draft: string, agent = triage) {

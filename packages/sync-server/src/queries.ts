@@ -25,6 +25,7 @@ import {
 	count,
 	desc,
 	eq,
+	inArray,
 	isNotNull,
 	isNull,
 	max,
@@ -42,6 +43,7 @@ import {
 	RANK,
 	RUN_SCRIPT,
 	runTokens,
+	withoutRunTokens,
 } from "./search";
 import {
 	type Db,
@@ -238,10 +240,25 @@ function findIssueRows(
 	// it, and FTS5 knows no inside-match: for these the words are looked for inside the raw text
 	// instead. The scan is bounded by the workspace's size — this Durable Object holds only its own
 	// workspace — and by the filters above; a token is sought in the title, the description and the
-	// comments, and every token must be found. No bm25 here: most recently updated first.
+	// comments, and every token must be found. The query's other words, such as a key or a Latin word,
+	// are found as in any other search. No bm25 here: most recently updated first.
 	const tokens = runTokens(text);
 	if (tokens.some((token) => RUN_SCRIPT.test(token))) {
-		const holds = tokens.map(
+		const inside = tokens.filter((token) => RUN_SCRIPT.test(token));
+		const others = withoutRunTokens(text);
+		const otherWords = matchExpression(others);
+		if (otherWords) {
+			const withComments = JSON.stringify([...commentMatches(db, others).keys()]);
+			const indexed = db
+				.select({ id: issueSearchDocs.issueId })
+				.from(issueSearch)
+				.innerJoin(issueSearchDocs, eq(issueSearchDocs.id, issueSearch.rowid))
+				.where(matches(otherWords));
+			filters.push(
+				sql`(${inArray(schema.issues.id, indexed)} or ${schema.issues.id} in (select value from json_each(${withComments})))`,
+			);
+		}
+		const holds = inside.map(
 			(token) => sql`(
 				instr(lower(${schema.issues.title}), lower(${token})) > 0
 				or instr(lower(coalesce(${schema.issues.description}, '')), lower(${token})) > 0

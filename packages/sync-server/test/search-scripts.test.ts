@@ -73,3 +73,18 @@ it("keeps Latin words on the prefix index even in a mixed query's absence", asyn
 		"issue-lat",
 	]);
 });
+
+it("finds the other words of a mixed query as any search does", async () => {
+	const { workspace, create } = await setup();
+	await create("issue-1", "修复登录页面 rebuild Çiçek");
+	await create("issue-2", "登录 only");
+	await create("issue-3", "登录 footmbar");
+	const found = async (text: string) =>
+		(await workspace.issues({ text, limit: 10 })).map((row) => row.id);
+	expect(await found("ENG-1 登录")).toEqual(["issue-1"]);
+	expect(await found("登录 cicek")).toEqual(["issue-1"]);
+	expect(await found("reb 登录")).toEqual(["issue-1"]);
+	expect(await found("build 登录")).toEqual([]);
+	expect(await found("foo™bar")).toEqual(["issue-3"]);
+	expect(await found("登录 foo™bar")).toEqual(["issue-3"]);
+});
