@@ -2610,7 +2610,8 @@ it has one. The code is `packages/sync-server/src/github.ts`, with the gateways 
   headers and the raw body (at most 1 MiB, JSON only); the object answers 404 for an unknown
   connection and 401 for a signature that does not match, before reading the body, and writes
   nothing for either. Each delivery is applied once: its `X-GitHub-Delivery` id is recorded as
-  the applied mutation `github:<id>`, so GitHub redelivering it changes nothing.
+  the applied mutation `github:<id>`, so GitHub redelivering it changes nothing. A delivery from before a
+  merge that comes after it changes nothing either: a merged pull request never opens again.
 - **Linking.** Keys in a pull request's branch name, title and description link it to those
   issues, matched case-insensitively against team keys and live issues. A key in the branch name,
   or after a closing word (close, closes, closed, fix, fixes, fixed, resolve, resolves, resolved),
