@@ -1,4 +1,4 @@
-import { and, inArray, like, lt } from "drizzle-orm";
+import { and, inArray, like, lt, type SQL, type SQLWrapper, sql } from "drizzle-orm";
 import { db } from "../auth";
 import { deleteOrphanedAgents } from "../auth/agents";
 import { schema } from "../db";
@@ -11,6 +11,11 @@ import { assertDemo, SANDBOX_LIFETIME_MS, VISITOR_DOMAIN } from "./mode";
  * that clears up to 900 visitors an hour, more than a busy launch day opens.
  */
 const BATCH = 150;
+
+/** `column in (values)` with one bound value: D1 takes at most 100 in a query, and a run holds more. */
+function inList(column: SQLWrapper, values: string[]): SQL {
+	return sql`${column} in (select value from json_each(${JSON.stringify(values)}))`;
+}
 
 export interface CleanupResult {
 	workspaces: number;
@@ -49,7 +54,7 @@ export async function cleanUpDemo(now = Date.now()): Promise<CleanupResult> {
 	const memberships = await db
 		.select({ workspaceId: schema.member.organizationId, userId: schema.member.userId })
 		.from(schema.member)
-		.where(inArray(schema.member.userId, visitorIds))
+		.where(inList(schema.member.userId, visitorIds))
 		.all();
 
 	const failedVisitors = new Set<string>();
@@ -73,7 +78,7 @@ export async function cleanUpDemo(now = Date.now()): Promise<CleanupResult> {
 	// A visitor whose workspace is still there stays too, so the next run finds it again.
 	const removable = visitorIds.filter((id) => !failedVisitors.has(id));
 	if (removable.length > 0) {
-		await db.delete(schema.user).where(inArray(schema.user.id, removable));
+		await db.delete(schema.user).where(inList(schema.user.id, removable));
 	}
 	// The sample's agent, and any agent a visitor made, belonged to the sandbox alone.
 	await deleteOrphanedAgents(db);
