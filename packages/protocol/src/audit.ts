@@ -101,6 +101,7 @@ export type AuditTargetType = (typeof AUDIT_TARGET_TYPES)[number];
 export type TeamChange =
 	| { change: "name" | "key"; from: string; to: string }
 	| { change: "archiveAfterMonths" | "closeAfterMonths"; from: number | null; to: number | null }
+	| { change: "timeZone"; from: string | null; to: string | null }
 	/** Turned on, set differently, or turned off. */
 	| { change: "cycles"; to: "on" | "changed" | "off" }
 	/** Turned on, given a new link or address, or turned off. */

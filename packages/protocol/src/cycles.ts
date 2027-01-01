@@ -1,4 +1,4 @@
-import type { Cycle } from "./domain";
+import type { Cycle, CycleSettings, Team } from "./domain";
 
 /** How many cycles a team with cycles on keeps scheduled after the one that is running. */
 export const UPCOMING_CYCLES = 2;
@@ -32,6 +32,54 @@ export function isTimeZone(timeZone: string): boolean {
 	} catch {
 		return false;
 	}
+}
+
+/**
+ * The time zone a team's days are counted in: its own, or the one its cycles run in for a team
+ * that had cycles before it had a zone. Null when the team has neither.
+ */
+export function teamTimeZone(team: Partial<ZonedTeam> | undefined): string | null {
+	return team?.timeZone ?? team?.cycles?.timeZone ?? null;
+}
+
+type ZonedTeam = Pick<Team, "timeZone" | "cycles">;
+
+/**
+ * What a change to a team does to its zone and its cycles, which share one: new cycle settings
+ * bring their zone, a new zone moves the cycles along, and turning cycles off keeps theirs. The
+ * server and the client's prediction both go by it.
+ */
+export function teamZonePatch(
+	team: ZonedTeam,
+	patch: { timeZone?: string; cycles?: CycleSettings | null },
+): Partial<ZonedTeam> {
+	const { timeZone, cycles } = patch;
+	if (cycles) {
+		const settings = { weeks: cycles.weeks, timeZone: cycles.timeZone };
+		return { cycles: settings, timeZone: cycles.timeZone };
+	}
+	const zone = timeZone ?? (cycles === null ? teamTimeZone(team) : null);
+	return {
+		...(cycles === null && { cycles: null }),
+		...(zone !== null && { timeZone: zone }),
+		...(cycles === undefined &&
+			timeZone !== undefined &&
+			team.cycles && { cycles: { ...team.cycles, timeZone } }),
+	};
+}
+
+/**
+ * The moment `months` calendar months before `at`, at the same time of day in UTC: the last day of
+ * the month where it has no such day.
+ */
+export function monthsBefore(at: number, months: number): number {
+	const date = new Date(at);
+	const day = date.getUTCDate();
+	date.setUTCDate(1);
+	date.setUTCMonth(date.getUTCMonth() - months);
+	const last = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+	date.setUTCDate(Math.min(day, last));
+	return date.getTime();
 }
 
 /** The calendar day it is at `at` (epoch ms) in `timeZone`, as `YYYY-MM-DD`. */

@@ -6,6 +6,8 @@ import {
 	type Issue,
 	isClosedCategory,
 	type StatusCategory,
+	type Team,
+	teamTimeZone,
 	type WorkflowStatus,
 } from "@gateweave/track-protocol";
 import * as v from "valibot";
@@ -232,6 +234,20 @@ function insightsOf({
 		byAssignee: ranked(countBy(open, (issue) => [issue.assigneeId])),
 		byLabel: ranked(countBy(open, (issue) => issue.labelIds)),
 	};
+}
+
+/**
+ * The one time zone the teams of these issues count days in, or null where they differ or a team
+ * has none. A project has no zone of its own.
+ */
+export function sharedZone(
+	issues: Iterable<Pick<Issue, "teamId">>,
+	teams: ReadonlyMap<string, Pick<Team, "cycles" | "timeZone">>,
+): string | null {
+	const zones = new Set<string | null>();
+	for (const { teamId } of issues) zones.add(teamTimeZone(teams.get(teamId)));
+	const [zone = null] = zones;
+	return zones.size === 1 ? zone : null;
 }
 
 /** The Monday on or before `day`. */

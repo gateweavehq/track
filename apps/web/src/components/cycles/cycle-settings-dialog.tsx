@@ -15,7 +15,7 @@ import {
 } from "#/components/ui/dialog";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
-import { earliestStart, localZone, startProblem, suggestedStart, timeZones } from "#/lib/cycles";
+import { earliestStart, startProblem, suggestedStart, teamZone, timeZones } from "#/lib/cycles";
 import { send } from "#/lib/mutations";
 import { useTeamCycles } from "#/lib/queries";
 import { cycleDates } from "./meta";
@@ -35,7 +35,7 @@ export function CycleSettingsDialog({ team, onClose }: { team: Team; onClose: ()
 	const id = useId();
 	const [enabled, setEnabled] = useState(team.cycles !== null);
 	const [weeks, setWeeks] = useState(team.cycles?.weeks ?? 2);
-	const [timeZone, setTimeZone] = useState(team.cycles?.timeZone ?? localZone());
+	const [timeZone, setTimeZone] = useState(() => teamZone(team));
 	const today = dayIn(timeZone, Date.now());
 	const [initialStart] = useState(() => suggestedStart(cycles, today));
 	const [startsOn, setStartsOn] = useState(initialStart);

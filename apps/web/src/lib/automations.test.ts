@@ -1,4 +1,4 @@
-import { AUTOMATION_MONTH_MS, defaultStatuses, type Issue } from "@gateweave/track-protocol";
+import { defaultStatuses, type Issue, monthsBefore } from "@gateweave/track-protocol";
 import { describe, expect, it } from "vitest";
 import {
 	automationChoices,
@@ -33,7 +33,7 @@ function issue(id: string, status: string, months: number, fields: Partial<Issue
 		sortOrder: "a0",
 		version: 1,
 		createdAt: 0,
-		updatedAt: NOW - months * AUTOMATION_MONTH_MS - 60_000,
+		updatedAt: monthsBefore(NOW, months) - 60_000,
 		archivedAt: null,
 		intake: false,
 		outboundExcluded: false,

@@ -2,7 +2,7 @@ import type { Issue } from "@gateweave/track-protocol";
 import { CalendarClock, Gauge } from "lucide-react";
 import { formatDay, formatShortDay } from "#/lib/dates";
 import { estimateLabel, isIssueOverdue } from "#/lib/issues";
-import { useStatuses } from "#/lib/queries";
+import { useStatuses, useTeamZone } from "#/lib/queries";
 import { isIssueClosed } from "#/lib/statuses";
 import { cn } from "#/lib/utils";
 
@@ -15,8 +15,10 @@ export function DueDate({
 	className?: string;
 }) {
 	const statuses = useStatuses();
+	const timeZone = useTeamZone(issue.teamId);
 	if (!issue.dueDate) return null;
-	const overdue = isIssueOverdue(issue, isIssueClosed(statuses, issue));
+	const closed = isIssueClosed(statuses, issue);
+	const overdue = isIssueOverdue(issue, closed, new Date(), timeZone);
 	const label = `${overdue ? "Overdue, due" : "Due"} ${formatDay(issue.dueDate)}`;
 	return (
 		<span

@@ -1535,7 +1535,7 @@ starts from a snapshot that holds them slim.
 
 A team can have Track archive its closed issues, and cancel the ones nobody started, once no one
 has touched them for a number of months (`Team.archiveAfterMonths`, `Team.closeAfterMonths`: 1 to
-24, or null for off; a month is 30 days). Admins set them in the team settings, which say how many
+24, or null for off; months are calendar months, counted back in UTC). Admins set them in the team settings, which say how many
 issues each rule would change on its first run, from the local copy (`apps/web/src/lib/automations.ts`).
 The workspace's alarm applies them (`packages/sync-server/src/automations.ts`).
 
@@ -1781,9 +1781,9 @@ linked from the team page and the palette, worked out in the browser from the re
 (`apps/web/src/lib/insights.ts`). Nothing is stored or computed on the server, so it costs the
 Durable Object nothing and works offline.
 
-- **Created and closed by week**, weeks starting on Monday, in the time zone of the team's
-  cycles; a team without cycles has none, so its weeks are in the viewer's own time zone, and two
-  people in different zones can see an issue in different weeks. Closing is
+- **Created and closed by week**, weeks starting on Monday, in the team's time zone
+  (`Team.timeZone`). A team without one counts weeks in the viewer's own zone, and two people in
+  different zones can see an issue in different weeks. Closing is
   read from history: a status change from an open category into a closed one, so reopening and
   closing again counts twice. An issue filed straight into a closed status (an import, a note
   of done work) counts as closed when it was created. Archived issues count: archiving takes an
@@ -1804,13 +1804,13 @@ Each project has one too (`/$workspace/project/$projectId/insights`), linked fro
 page, with the same numbers over the issues in it now, from any team, each issue's history read
 with its own team's statuses. An issue moved out of the project takes its history with it. Open
 issues are counted by team instead of by status, since each team has its own. A project has no
-time zone, so its weeks are the viewer's.
+time zone: its weeks are the one its teams share, else the viewer's.
 
 Over MCP, `get_insights` gives an agent the same numbers for a team or a project, to write a
 status summary or a project update from. It runs the same code on the server's reading of the
 Durable Object (`insightSource`: the scope's live issues and only their status changes), with
-keys, names and emails instead of ids. A team with cycles counts its weeks in their time zone;
-anything else in UTC, since an agent has no time zone of its own.
+keys, names and emails instead of ids. A team counts its weeks in its time zone, and a project in
+the one its teams share; anything else in UTC, since an agent has no time zone of its own.
 
 ### Projects
 
@@ -1965,9 +1965,17 @@ be a real day, like a project's target date) and an estimate (`estimate`: whole 
 1000). They are ordinary fields of the issue patch, with per-field conflict detection, and each
 change is recorded in the issue's history.
 
-- A day is a day on the calendar, the same in every time zone, not an instant. "Overdue" is
-  decided in the viewer's time zone: an issue in no completed or canceled status, whose due date
-  is before today.
+- A day is a day on the calendar, not an instant. Where it begins and ends is the team's to say:
+  `Team.timeZone`, an IANA zone. "Overdue" is an issue in no completed or canceled status, whose
+  due date is before today in that zone, so everyone on the team reads the same; the due-date
+  filters and the reminder go by it too. A team without a zone is read by the viewer's day, and
+  reminded by UTC.
+- A new team takes the zone of the person who creates it (an agent has none to give), and an admin
+  changes it in the team's settings. Cycles run in the same zone: new cycle settings set it, a new
+  zone moves the cycles along, and turning cycles off keeps it. A team whose cycles had a zone
+  before teams did is read by that one (`teamTimeZone`). The field is optional on the wire, so no
+  protocol bump: a client that does not send or know it works as before.
+- The date field names the team's zone where it differs from the reader's.
 - The server does not require the start to come before the due date. The issue page only keeps
   them in order in the date pickers.
 - Teams pick their own scale. The UI offers 1, 2, 3, 5, 8, 13 and 21 points, and shows any other
@@ -2229,7 +2237,7 @@ The server reads mentions from the text, so the app, MCP and imports follow the 
 #### Due-date reminders
 
 On the day an open, assigned issue is due, from 09:00 (`REMINDER_HOUR`) in its team's time zone,
-which is the one its cycles follow or UTC, Track tells the assignee with a `due` event and the
+or UTC where it has none, Track tells the assignee with a `due` event and the
 `system` actor (`packages/sync-server/src/reminders.ts`). The alarm sends them and plans the next
 one as it plans cycle boundaries; a write that sets a due date, or assigns, reopens or moves an
 issue that has one, has it plan again. `due_reminders` keeps, per issue, the date it last reminded

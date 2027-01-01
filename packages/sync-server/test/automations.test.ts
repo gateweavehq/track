@@ -1,9 +1,5 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import {
-	AUTOMATION_MONTH_MS,
-	type MutationInput,
-	SYSTEM_ACTOR_ID,
-} from "@gateweave/track-protocol";
+import { type MutationInput, monthsBefore, SYSTEM_ACTOR_ID } from "@gateweave/track-protocol";
 import { inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { describe, expect, it, vi } from "vitest";
@@ -76,7 +72,7 @@ async function setup() {
 	/** Makes the issues look last touched this many months (and a day) before the next run. */
 	const age = (months: number, ...ids: string[]) =>
 		runInDurableObject(workspace, (_, state) => {
-			const updatedAt = clock + 2 * DAY - months * AUTOMATION_MONTH_MS - DAY;
+			const updatedAt = monthsBefore(clock + 2 * DAY, months) - DAY;
 			const db = drizzle(state.storage, { schema });
 			// A Durable Object binds at most 100 values in a statement.
 			for (let i = 0; i < ids.length; i += 50) {

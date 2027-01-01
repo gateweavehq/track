@@ -1,9 +1,11 @@
 import { calendarDate } from "@gateweave/track-protocol/valibot";
+import { useHydrated } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import type { Ref } from "react";
 import * as v from "valibot";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
+import { localZone } from "#/lib/cycles";
 import { cn } from "#/lib/utils";
 
 /**
@@ -17,6 +19,7 @@ export function DateField({
 	min,
 	max,
 	overdue = false,
+	timeZone,
 	inputRef,
 }: {
 	label: string;
@@ -25,10 +28,15 @@ export function DateField({
 	min?: string | null;
 	max?: string | null;
 	overdue?: boolean;
+	/** The zone the day is counted in, named where it differs from the reader's. */
+	timeZone?: string | null;
 	inputRef?: Ref<HTMLInputElement>;
 }) {
+	// The server does not know the reader's zone, so its first paint names none.
+	const hydrated = useHydrated();
+	const elsewhere = hydrated && timeZone && timeZone !== localZone() ? timeZone : null;
 	return (
-		<div className="flex items-center gap-1">
+		<div className="flex flex-wrap items-center gap-x-1">
 			<Input
 				ref={inputRef}
 				type="date"
@@ -58,6 +66,11 @@ export function DateField({
 				>
 					<X />
 				</Button>
+			)}
+			{elsewhere && (
+				<p className="w-full px-2 text-xs text-muted-foreground">
+					{elsewhere.replaceAll("_", " ")} time
+				</p>
 			)}
 		</div>
 	);

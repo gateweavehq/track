@@ -28,9 +28,10 @@ export function formatRelative(time: number, now = Date.now()): string {
 const short = new Intl.DateTimeFormat(UI_LOCALE, { month: "short", day: "numeric" });
 const long = new Intl.DateTimeFormat(UI_LOCALE, { dateStyle: "medium", timeStyle: "short" });
 
-/** "Oct 27". */
-export function formatShortDate(time: number): string {
-	return short.format(time);
+/** "Oct 27", with the year when it is not this year's. */
+export function formatShortDate(time: number, now = Date.now()): string {
+	const sameYear = new Date(time).getFullYear() === new Date(now).getFullYear();
+	return sameYear ? short.format(time) : day.format(time);
 }
 
 /** "Oct 27, 2026, 5:31 PM", for tooltips. */

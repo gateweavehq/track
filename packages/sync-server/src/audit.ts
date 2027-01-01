@@ -276,6 +276,9 @@ function teamChanges(before: schema.TeamRow, after: schema.TeamRow): TeamChange[
 			changes.push({ change, from: before[change], to: after[change] });
 		}
 	}
+	if (before.timeZone !== after.timeZone) {
+		changes.push({ change: "timeZone", from: before.timeZone, to: after.timeZone });
+	}
 	const cycles = turned(before.cycles, after.cycles);
 	if (cycles) changes.push({ change: "cycles", to: cycles === "renewed" ? "changed" : cycles });
 	const form = turned(before.intakeFormKey, after.intakeFormKey);

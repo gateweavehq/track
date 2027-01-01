@@ -1233,6 +1233,7 @@ describe("Track MCP tools", () => {
 						{ key: "done", name: "Done", category: "completed" },
 						{ key: "canceled", name: "Canceled", category: "canceled" },
 					],
+					timeZone: null,
 					templates: [],
 				},
 			],

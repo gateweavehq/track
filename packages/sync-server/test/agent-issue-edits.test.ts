@@ -911,6 +911,7 @@ it("migrates a workspace with existing issues and mutation ids", async () => {
 		db.run(sql`drop table hold_state`);
 		db.run(sql`drop table holds`);
 		db.run(sql`alter table pull_requests drop column revision`);
+		db.run(sql`alter table teams drop column time_zone`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${migration.when}`);
 		await migrate(db, migrations);
 	});
@@ -1174,6 +1175,7 @@ it("does not offer undo for a mixed patch or retrofit legacy activity with a mat
 		db.run(sql`drop table hold_state`);
 		db.run(sql`drop table holds`);
 		db.run(sql`alter table pull_requests drop column revision`);
+		db.run(sql`alter table teams drop column time_zone`);
 		db.run(sql`delete from __drizzle_migrations where created_at >= ${migration.when}`);
 		await migrate(db, migrations);
 	});

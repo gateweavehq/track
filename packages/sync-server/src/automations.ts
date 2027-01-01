@@ -1,7 +1,7 @@
 import {
-	AUTOMATION_MONTH_MS,
 	isClosedCategory,
 	liveStatuses,
+	monthsBefore,
 	SYSTEM_ACTOR_ID,
 } from "@gateweave/track-protocol";
 import { and, asc, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
@@ -178,7 +178,7 @@ function untouched(
 				isNull(schema.issues.archivedAt),
 				eq(schema.issues.intake, false),
 				inArray(schema.issues.status, statuses),
-				lt(schema.issues.updatedAt, now - months * AUTOMATION_MONTH_MS),
+				lt(schema.issues.updatedAt, monthsBefore(now, months)),
 			),
 		)
 		.orderBy(asc(schema.issues.updatedAt), asc(schema.issues.id))

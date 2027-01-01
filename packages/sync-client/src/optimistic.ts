@@ -24,6 +24,7 @@ import {
 	type SyncedIssue,
 	statusId,
 	type TemplateRepeat,
+	teamZonePatch,
 	toSyncedIssue,
 	type WorkflowStatus,
 } from "@gateweave/track-protocol";
@@ -42,13 +43,14 @@ export function applyOptimistic(draft: Draft, pending: PendingMutation, userId: 
 	const { mutation, createdAt: now } = pending;
 	switch (mutation.name) {
 		case "team.create": {
-			const { id, key, name } = mutation.args;
+			const { id, key, name, timeZone = null } = mutation.args;
 			if (draft.get("team", id)) return;
 			draft.put("team", {
 				id,
 				key,
 				name,
 				cycles: null,
+				timeZone,
 				archiveAfterMonths: null,
 				closeAfterMonths: null,
 				intakeForm: false,
@@ -125,8 +127,7 @@ export function applyOptimistic(draft: Draft, pending: PendingMutation, userId: 
 			if (!team) return;
 			// The cycles themselves are the server's to date, make and remove, and the request
 			// form's link and the intake email address are the server's to make.
-			const { cycles, intakeForm, intakeEmail, ...patch } = mutation.args.patch;
-			const settings = cycles && { weeks: cycles.weeks, timeZone: cycles.timeZone };
+			const { cycles, timeZone, intakeForm, intakeEmail, ...patch } = mutation.args.patch;
 			// As on the server: whoever opens a way in starts following what comes through it.
 			const opened =
 				(intakeForm === true && !team.intakeForm) || (intakeEmail === true && !team.intakeEmail);
@@ -137,7 +138,7 @@ export function applyOptimistic(draft: Draft, pending: PendingMutation, userId: 
 					!team.intakeFollowers.includes(userId) && {
 						intakeFollowers: [...team.intakeFollowers, userId],
 					}),
-				...(cycles === undefined ? {} : { cycles: settings }),
+				...teamZonePatch(team, { timeZone, cycles }),
 				...(intakeForm !== undefined && { intakeForm }),
 				...(intakeEmail !== undefined && { intakeEmail }),
 				updatedAt: now,

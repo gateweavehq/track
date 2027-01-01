@@ -20,7 +20,8 @@ const KINDS: { kind: NotificationKind; label: string; description: string }[] = 
 	{
 		kind: "due",
 		label: "Due dates",
-		description: "An open issue assigned to you is due today. Track tells you in the morning.",
+		description:
+			"An open issue assigned to you is due today. Track tells you at 09:00 in the team's time zone, or 09:00 UTC where it has none.",
 	},
 	{
 		kind: "status",

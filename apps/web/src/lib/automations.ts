@@ -1,7 +1,7 @@
 import {
-	AUTOMATION_MONTH_MS,
 	type Issue,
 	isClosedCategory,
+	monthsBefore,
 	type WorkflowStatus,
 } from "@gateweave/track-protocol";
 
@@ -33,7 +33,7 @@ function untouched(
 	months: number,
 	now: number,
 ): Issue[] {
-	const before = now - months * AUTOMATION_MONTH_MS;
+	const before = monthsBefore(now, months);
 	return issues.filter(
 		(issue) => issue.archivedAt === null && keys.has(issue.status) && issue.updatedAt < before,
 	);

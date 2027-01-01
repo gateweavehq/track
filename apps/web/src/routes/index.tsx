@@ -8,6 +8,7 @@ import { Checkbox } from "#/components/ui/checkbox";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { authClient } from "#/lib/auth-client";
+import { localZone } from "#/lib/cycles";
 import { lastWorkspace, withOfflineFallback } from "#/lib/offline";
 import { clearPendingInvitations } from "#/lib/pending-invitation";
 import { forgetEverything } from "#/lib/replica";
@@ -129,7 +130,9 @@ function CreateWorkspace() {
 		if (guided) {
 			// The workspace exists either way. Without its guided team it opens on "Create your first
 			// team", which offers the guided start again.
-			const started = await startGuidedTeam({ data: effectiveSlug }).catch((cause: unknown) => ({
+			const started = await startGuidedTeam({
+				data: { slug: effectiveSlug, timeZone: localZone() },
+			}).catch((cause: unknown) => ({
 				ok: false as const,
 				message: String(cause),
 			}));

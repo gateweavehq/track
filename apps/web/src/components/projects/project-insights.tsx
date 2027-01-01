@@ -4,12 +4,17 @@ import { useMemo } from "react";
 import { Breakdown, InsightsPage } from "#/components/insights/insights-page";
 import { useWorkspace } from "#/components/workspace/context";
 import { localZone } from "#/lib/cycles";
-import { type InsightSearch, matchesInsightSearch, projectInsights } from "#/lib/insights";
+import {
+	type InsightSearch,
+	matchesInsightSearch,
+	projectInsights,
+	sharedZone,
+} from "#/lib/insights";
 import { useActiveIssuesById, useActivitiesById, useStatuses, useTeamsById } from "#/lib/queries";
 
 /**
  * A project's insights, across the teams its issues are in. A project has no time zone of its
- * own, so its weeks are the viewer's.
+ * own: its weeks are counted in its teams' zone where they share one, else in the viewer's.
  */
 export function ProjectInsights({
 	project,
@@ -26,19 +31,19 @@ export function ProjectInsights({
 	const activities = useActivitiesById();
 	const statuses = useStatuses();
 	const teams = useTeamsById();
-	const insights = useMemo(
-		() =>
-			projectInsights({
-				projectId: project.id,
-				issues: [...issues.values()].filter((issue) => matchesInsightSearch(issue, search)),
-				activities: activities.values(),
-				statuses,
-				timeZone: localZone(),
-				now: Date.now(),
-				weeks: search.weeks ?? 12,
-			}),
-		[project.id, issues, activities, statuses, search],
-	);
+	const insights = useMemo(() => {
+		const all = [...issues.values()];
+		const inProject = all.filter((issue) => issue.projectId === project.id);
+		return projectInsights({
+			projectId: project.id,
+			issues: all.filter((issue) => matchesInsightSearch(issue, search)),
+			activities: activities.values(),
+			statuses,
+			timeZone: sharedZone(inProject, teams) ?? localZone(),
+			now: Date.now(),
+			weeks: search.weeks ?? 12,
+		});
+	}, [project.id, issues, activities, statuses, teams, search]);
 
 	return (
 		<InsightsPage
