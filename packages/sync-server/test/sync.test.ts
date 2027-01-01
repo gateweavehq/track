@@ -212,6 +212,47 @@ describe("connection", () => {
 			expect((await open(workspace, alice.id)).status).toBe(400);
 		});
 
+		// The gateway checks the membership and then asks, so a removal can arrive in between.
+		it("leaves someone who was removed as they are, whatever a request of theirs says", async () => {
+			const workspace = freshWorkspace();
+			await workspace.syncMember(owner);
+			await workspace.syncMember(alice);
+			await workspace.removeMember(alice.id);
+
+			const snapshot = await workspace.snapshotResponse(alice);
+			expect(snapshot.status).toBe(404);
+			await snapshot.body?.cancel();
+			await workspace.snapshot(alice);
+			const write = { name: "issue.create", args: {} };
+			expect(await workspace.mutate(alice, "client", "late", write)).toMatchObject({
+				ok: false,
+				reason: "forbidden",
+			});
+			expect(await workspace.refreshMember(alice)).toBe(false);
+			expect((await open(workspace, alice.id)).status).toBe(400);
+			const { members } = await workspace.directory();
+			expect(members.find((member) => member.id === alice.id)?.removedAt).toEqual(
+				expect.any(Number),
+			);
+			// Whoever stayed is a member as before, with the profile their request came with.
+			expect(await workspace.refreshMember({ ...owner, name: "Renamed" })).toBe(true);
+			expect((await workspace.directory()).members).toContainEqual(
+				expect.objectContaining({ id: owner.id, name: "Renamed", removedAt: null }),
+			);
+		});
+
+		it("takes back someone whose membership is made again", async () => {
+			const workspace = freshWorkspace();
+			await workspace.syncMember(alice);
+			await workspace.removeMember(alice.id);
+			await workspace.syncMember(alice);
+			expect(await workspace.refreshMember(alice)).toBe(true);
+			const response = await open(workspace, alice.id);
+			expect(response.status).toBe(101);
+			response.webSocket?.accept();
+			response.webSocket?.close(1000);
+		});
+
 		// Workers Logs records this request's headers, so a gateway sending the profile here would put
 		// everyone's name and address in the logs. Refused, it cannot pass for working.
 		it("does not take a person's profile in the header", async () => {

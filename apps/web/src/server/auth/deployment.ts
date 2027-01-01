@@ -6,6 +6,7 @@ import { rejectArrays, withoutReceived } from "../../lib/server-input";
 import { allowEntry, allowNote, isDomainEntry, MAX_ALLOW_ENTRIES } from "../../lib/sign-up-allow";
 import type { Database } from "../db";
 import { schema } from "../db";
+import { inviterMayInvite } from "./invitations";
 import { OIDC_PROVIDER } from "./oidc-sign-in";
 
 // "Who runs this server" in docs/architecture.md. The triggers in `0011_sign_up_holds.sql` hold this
@@ -57,6 +58,7 @@ export async function mayMakeAccount(
 			OR EXISTS (
 				SELECT 1 FROM invitation
 				WHERE email = ${address} AND status = 'pending' AND expires_at > ${now}
+					AND ${inviterMayInvite}
 			)
 			OR (
 				${throughProvider ? 1 : 0} = 1

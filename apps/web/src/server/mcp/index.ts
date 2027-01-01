@@ -12,7 +12,7 @@ import { MCP_SCOPE } from "../auth/config";
 import { hasConsent } from "../auth/grants";
 import { readText } from "../body";
 import { type UploadAsker, uploadAddress } from "../files";
-import { findMembership, listWorkspaces, workspaceStub } from "../workspaces";
+import { asMember, findMembership, listWorkspaces, workspaceStub } from "../workspaces";
 import { figuresFor } from "./figures";
 import {
 	MACHINE_READ_SCOPE,
@@ -360,9 +360,13 @@ export function accessFor(
 				submitPosition: (input) => stub.submitPosition(membership.profile, input),
 				getPanel: (input) => stub.getPanel(membership.profile, input),
 				mutate: (mutation: MutationInput) =>
-					stub.mutate(membership.profile, clientId, uuidv7(), mutation, undoGroup, "mcp"),
+					asMember(db, membership, async () =>
+						stub.mutate(membership.profile, clientId, uuidv7(), mutation, undoGroup, "mcp"),
+					),
 				fileReport: (mutation: MutationInput) =>
-					stub.fileRequestOnce(membership.profile, clientId, uuidv7(), mutation),
+					asMember(db, membership, async () =>
+						stub.fileRequestOnce(membership.profile, clientId, uuidv7(), mutation),
+					),
 			};
 			return teamIds
 				? limitToTeams(access, teamIds, {

@@ -55,6 +55,7 @@ it("resends an invitation once while the first press is still sending", async ()
 					email: "ada@example.com",
 					role: "member",
 					expiresAt: Date.now() + 86_400_000,
+					invitedBy: "Maya",
 				},
 			]}
 			inviteByEmail
@@ -63,6 +64,7 @@ it("resends an invitation once while the first press is still sending", async ()
 			focusInvite={false}
 		/>,
 	);
+	expect(screen.getByText("Invited by Maya")).toBeTruthy();
 	const button = screen.getByRole("button", { name: "Resend" });
 	fireEvent.click(button);
 	fireEvent.click(button);

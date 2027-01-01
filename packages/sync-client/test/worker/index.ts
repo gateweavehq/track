@@ -39,7 +39,7 @@ export default {
 
 		const stub = env.WORKSPACE.getByName(workspace);
 		if (endpoint === "socket") {
-			await stub.syncMember(member);
+			await stub.refreshMember(member);
 			return stub.fetch("https://workspace/socket", {
 				headers: {
 					Upgrade: "websocket",

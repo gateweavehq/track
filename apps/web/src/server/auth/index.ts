@@ -3,6 +3,7 @@ import { createDb } from "../db";
 import { demoEnabled } from "../demo/mode";
 import { mailer } from "../email";
 import { forgetInWorkspaces } from "../erasure";
+import { pushMembership } from "../membership-sync";
 import {
 	allowInvitationEmail,
 	allowPasswordTry,
@@ -15,7 +16,6 @@ import {
 	findWorkspaceStub,
 	placeNewWorkspace,
 	reportAudit,
-	syncMembership,
 	syncUserEverywhere,
 } from "../workspaces";
 import { createAuth } from "./config";
@@ -115,9 +115,9 @@ function buildAuth() {
 				: undefined,
 		oidc,
 		// Membership lives in D1; each workspace's Durable Object keeps a replica for authorization
-		// and for showing members to clients. A failed push heals the next time that user connects.
+		// and for showing members to clients. A push that fails is noted, and the daily run repeats it.
 		onMembershipChange: (workspaceId, userId) =>
-			logFailure(syncMembership(db, workspaceId, userId), "membership sync"),
+			logFailure(pushMembership(db, workspaceId, userId), "membership sync"),
 		onUserUpdated: (userId) => logFailure(syncUserEverywhere(db, userId), "profile sync"),
 		// A socket this misses still closes when its session would have run out.
 		onSessionsEnded: (userId, sessionIds) =>
