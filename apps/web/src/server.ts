@@ -62,6 +62,11 @@ function notSetUp() {
 
 async function route(request: Request, nonce: string): Promise<Response> {
 	const url = new URL(request.url);
+	if (url.pathname === "/robots.txt" && (request.method === "GET" || request.method === "HEAD")) {
+		return new Response(request.method === "HEAD" ? null : "User-agent: *\nAllow: /\n", {
+			headers: { "Content-Type": "text/plain; charset=utf-8" },
+		});
+	}
 	// Before the set-up check: a status page asks even a deployment without a database, and gets 503.
 	if (url.pathname === "/health/jobs" && request.method === "GET") {
 		return env.DB
@@ -111,7 +116,11 @@ export default {
 		const response = await route(request, nonce);
 		// Vite's dev server adds inline scripts of its own for hot reload, which have no nonce.
 		if (import.meta.env.DEV) return response;
-		return withSecurityHeaders(request, response, { nonce, oidcIssuer: env.OIDC_ISSUER });
+		return withSecurityHeaders(request, response, {
+			nonce,
+			oidcIssuer: env.OIDC_ISSUER,
+			staging: env.GATEWEAVE_ENVIRONMENT === "staging",
+		});
 	},
 	// Email Routing sends mail for teams' intake addresses here (INTAKE_EMAIL_DOMAIN).
 	async email(message) {

@@ -9,7 +9,6 @@ import { Label } from "#/components/ui/label";
 import { authClient } from "#/lib/auth-client";
 import { resetSearch } from "#/lib/route-search";
 import { getLegalLinks } from "#/lib/session";
-import { useDocumentTitle } from "#/lib/title";
 
 type ResetOutcome =
 	{ status: "pending" | "done" | "expired" } | { status: "error"; message: string };
@@ -31,7 +30,6 @@ function ResetPasswordPage() {
 	// Each link keeps its own result for the life of this page, including on back navigation.
 	const [outcomes, setOutcomes] = useState(() => new Map<string, ResetOutcome>());
 	const shown = token ? outcomes.get(token) : undefined;
-	useDocumentTitle("Choose a new password");
 
 	useEffect(() => {
 		const readFragment = () => setPassedOn(window.location.hash.slice(1) || null);

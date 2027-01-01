@@ -77,7 +77,11 @@ export function contentSecurityPolicy(nonce: string, { url, oidcIssuer }: PagePo
 export function withSecurityHeaders(
 	request: Request,
 	response: Response,
-	{ nonce, oidcIssuer }: { nonce: string; oidcIssuer?: string | undefined },
+	{
+		nonce,
+		oidcIssuer,
+		staging,
+	}: { nonce: string; oidcIssuer?: string | undefined; staging?: boolean },
 ): Response {
 	// A socket's upgrade. It has no headers a browser reads, and a copy would lose the socket.
 	if (response.status === 101) return response;
@@ -86,6 +90,11 @@ export function withSecurityHeaders(
 	const { headers } = secured;
 	const url = new URL(request.url);
 	headers.set("X-Content-Type-Options", "nosniff");
+	// Crawlers must be able to fetch a page to see this instruction.
+	const publicPage =
+		["/", "/login", "/login/", "/robots.txt"].includes(url.pathname) ||
+		url.pathname.startsWith("/request/");
+	if (staging || !publicPage) headers.set("X-Robots-Tag", "noindex");
 	// An invitation's id and a reset's token are in their pages' addresses. This keeps paths and
 	// queries from other sites.
 	if (!headers.has("Referrer-Policy")) {
