@@ -163,7 +163,13 @@ function CreateWorkspace() {
 					}}
 					placeholder="acme"
 					required
+					aria-describedby={name.trim() && !effectiveSlug ? "workspace-slug-latin" : undefined}
 				/>
+				{name.trim() && !effectiveSlug ? (
+					<p id="workspace-slug-latin" className="text-xs text-muted-foreground">
+						The address needs Latin letters or digits: type one here.
+					</p>
+				) : null}
 			</div>
 			<div className="flex items-start gap-2">
 				<Checkbox

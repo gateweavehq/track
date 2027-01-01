@@ -53,6 +53,7 @@ import {
 	useTeams,
 } from "#/lib/queries";
 import { forgetEverything } from "#/lib/replica";
+import { firstCharacter } from "#/lib/slug";
 import { cn } from "#/lib/utils";
 import { isAdmin, useFlag, useMyRole, useWorkspace, useWorkspaceActions } from "./context";
 import { DemoBar, useDemoBar } from "./demo-bar";
@@ -399,7 +400,7 @@ function WorkspaceMenu() {
 					className="flex h-9 w-full items-center gap-2 rounded-md px-2 text-sm font-medium hover:bg-accent"
 				>
 					<span className="flex size-5 items-center justify-center rounded bg-primary text-[11px] text-primary-foreground">
-						{name.slice(0, 1).toUpperCase()}
+						{firstCharacter(name).toUpperCase()}
 					</span>
 					<span className="truncate">{name}</span>
 					{invitations > 0 && (
