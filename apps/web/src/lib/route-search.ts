@@ -18,6 +18,9 @@ export const membersSearch = plain(v.object({ invite: lenient(v.boolean()) }));
 
 export const forgotPasswordSearch = plain(v.object({ email: lenient(v.string()) }));
 
+// A confirmation link that failed, sent back to the home page with an error code.
+export const homeSearch = plain(v.object({ error: lenient(v.string()) }));
+
 // A verification link that failed sends the browser back here with an error code.
 export const invitationSearch = plain(v.object({ error: lenient(v.string()) }));
 

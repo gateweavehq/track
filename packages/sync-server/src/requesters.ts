@@ -37,8 +37,16 @@ export function recordRequester(
 	now: number,
 ): void {
 	db.insert(schema.requesters)
-		.values({ issueId, ...requester, createdAt: now })
+		.values({ issueId, ...requester, email: sameAddress(requester.email), createdAt: now })
 		.run();
+}
+
+/**
+ * An address as replies are matched against it: trimmed and in lower case. Requests filed
+ * before addresses were stored this way may still hold capitals, so both sides go through it.
+ */
+function sameAddress(address: string): string {
+	return address.trim().toLowerCase();
 }
 
 /**
@@ -305,7 +313,7 @@ export async function findReplyTarget(
 	sealer: WebhookSealer | null = null,
 ): Promise<ReplyResolution | null> {
 	const request = await findReplyRequest(db, key, sealer);
-	if (!request || request.email !== from.trim().toLowerCase()) return null;
+	if (!request || sameAddress(request.email) !== sameAddress(from)) return null;
 	return request;
 }
 
@@ -332,7 +340,7 @@ export function fileReply(
 	if (
 		!requester ||
 		requester.replyKey !== resolution.storedKey ||
-		requester.email !== reply.from.trim().toLowerCase()
+		sameAddress(requester.email) !== sameAddress(reply.from)
 	) {
 		return null;
 	}
