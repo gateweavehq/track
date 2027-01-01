@@ -11,6 +11,20 @@ export interface Email {
 	headers?: Record<string, string>;
 	/** Where a reply goes, in place of the sender. */
 	replyTo?: string;
+	/**
+	 * Tells the person about their own account or workspace, which only they or their workspace
+	 * start: it neither needs nor spends the allowance per address that mails others can ask for
+	 * (a reset, a confirmation, an invitation) share.
+	 */
+	own?: true;
+}
+
+/**
+ * `own` for an address the person has confirmed. An unconfirmed one may be a stranger's, so its
+ * mails stay under the allowance per address.
+ */
+export function ownIf(confirmed: boolean | undefined): { own?: true } {
+	return confirmed ? { own: true } : {};
 }
 
 export interface Mailer {

@@ -251,6 +251,61 @@ describe("inbox email", () => {
 		expect(sent.alice).toHaveLength(1);
 	});
 
+	it("sends nothing for news that is no longer so, or a kind the person wants in the inbox alone", async () => {
+		const { workspace, update, as, sent } = await setup();
+		// Assigned, and unassigned before the email went: unassigned is inbox news by default.
+		await update(owner, { assigneeId: alice.id });
+		await update(owner, { assigneeId: null });
+		await later(workspace, EMAIL_DELAY_MS);
+		await alarm(workspace);
+		expect(sent.alice).toEqual([]);
+
+		// A mention whose comment was deleted before the email went.
+		await as(bob, comment("comment-9", `[@Alice](mention:${alice.id}) can you look?`));
+		await as(bob, { name: "comment.delete", args: { id: "comment-9" } });
+		await later(workspace, EMAIL_DELAY_MS);
+		await alarm(workspace);
+		expect(sent.alice).toEqual([]);
+	});
+
+	it("sends nothing for a proposal somebody already decided", async () => {
+		const { workspace, sent } = await setup();
+		const now = Date.now();
+		// A proposal waiting in Alice's inbox for email, decided before the email went.
+		await runInDurableObject(workspace, (_, state) => {
+			const db = drizzle(state.storage, { schema });
+			db.insert(schema.proposals)
+				.values({
+					id: "proposal-done",
+					issueId: ISSUE_ID,
+					agentId: triage.id,
+					change: { kind: "status", to: "todo" } as never,
+					status: "dismissed",
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+			db.insert(schema.inboxItems)
+				.values({
+					id: privateId(ISSUE_ID, alice.id),
+					issueId: ISSUE_ID,
+					memberId: alice.id,
+					event: {
+						type: "proposal",
+						proposalId: "proposal-done",
+						change: { kind: "status", to: "todo" },
+					} as never,
+					actorId: triage.id,
+					unread: 1,
+					updatedAt: now,
+					emailAt: now - 1,
+				})
+				.run();
+		});
+		await alarm(workspace);
+		expect(sent.alice).toEqual([]);
+	});
+
 	it("leaves out news read, archived or snoozed before its time", async () => {
 		const { workspace, as, sent } = await setup();
 		await as(alice, { name: "issue.subscribe", args: { issueId: ISSUE_ID, subscribed: true } });

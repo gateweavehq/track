@@ -227,7 +227,12 @@ export function takeDueDigests(db: Db, now: number): InboxDigest[] {
 			.where(eq(schema.members.userId, memberId))
 			.get();
 		if (!workspace || !member || member.removedAt !== null || member.role === "agent") continue;
+		// An item keeps the time it was marked for email as later news joins it. Once the member is
+		// unassigned, the assignment that marked it is no longer so; only those who want that kind by
+		// email still hear of it.
+		const levels = readSettings(db, memberId);
 		const described = items
+			.filter((item) => item.event.type !== "unassigned" || levels.unassigned === "email")
 			.sort((a, b) => b.updatedAt - a.updatedAt)
 			.flatMap((item) => describe(db, item) ?? []);
 		if (described.length === 0) continue;
@@ -269,6 +274,15 @@ function describe(db: Db, item: schema.InboxItemRow): DigestItem | undefined {
 		return undefined;
 	}
 	if (type === "due" && isClosedStatus(db, issue.teamId, issue.status)) return undefined;
+	// A proposal somebody already accepted or dismissed asks nothing any more.
+	if (item.event.type === "proposal") {
+		const proposal = db
+			.select({ status: schema.proposals.status })
+			.from(schema.proposals)
+			.where(eq(schema.proposals.id, item.event.proposalId))
+			.get();
+		if (proposal?.status !== "open") return undefined;
+	}
 	let comment: string | null = null;
 	const commentId = "commentId" in item.event ? item.event.commentId : null;
 	if (commentId !== null) {
@@ -277,9 +291,9 @@ function describe(db: Db, item: schema.InboxItemRow): DigestItem | undefined {
 			.from(schema.comments)
 			.where(eq(schema.comments.id, commentId))
 			.get();
-		if (row && row.deletedAt === null) {
-			comment = mentionsAsText(row.body, (id) => memberName(db, id));
-		}
+		// News of a comment that has since been deleted is news of nothing.
+		if (!row || row.deletedAt !== null) return undefined;
+		comment = mentionsAsText(row.body, (id) => memberName(db, id));
 	}
 	// A removed status keeps its row, so the name is there even after an admin removed it.
 	const status =

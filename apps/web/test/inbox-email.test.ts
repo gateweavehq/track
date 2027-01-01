@@ -127,13 +127,14 @@ describe("inbox email", () => {
 	});
 });
 
-it("says an email was skipped once its address is over the cap", async () => {
+it("sends a member's digests apart from the cap, and says a requester's email was skipped over it", async () => {
 	await track.db.prepare("UPDATE user SET email_verified = 1 WHERE id = ?").bind(owner.id).run();
+	// Workspace news for a member neither needs nor spends what others can ask to be mailed.
 	const answers: unknown[] = [];
 	for (let n = 0; n < 6; n++) {
 		answers.push(await track.rpc(workspaceId, "sendInboxDigest", digest()));
 	}
-	expect(answers.at(-1)).toBe("skipped");
+	expect(answers).toEqual([null, null, null, null, null, null]);
 
 	const decisions: unknown[] = [];
 	for (let n = 0; n < 6; n++) {
