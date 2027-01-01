@@ -32,7 +32,8 @@ export interface OutboxStore {
 
 /**
  * What became of an upload: on the server, still waiting, or refused for good. `taken` says the
- * link holds someone else's file, so the text shows theirs until it links this one again.
+ * person's copy is all that is left of the file and is offered back to them: its link holds
+ * someone else's file, or this server keeps no files.
  */
 export type UploadResult =
 	| { status: "uploaded" }
@@ -43,7 +44,7 @@ export type UploadResult =
 export interface Refusal<T> {
 	item: T;
 	message: string;
-	/** Its link holds someone else's file, so the person's copy is all that is left of it. */
+	/** The person's copy is all that is left of it (`UploadResult.taken`). */
 	taken: boolean;
 }
 
@@ -189,14 +190,16 @@ export class UploadOutbox {
 		if (response.ok || response.status === 409) return { status: "uploaded" };
 		// The server is busy or down for now, or the session ran out while the file waited and it
 		// goes up once its owner signs in again. Anything else will be refused again.
-		if (response.status >= 500 || response.status === 429 || response.status === 401) {
+		// 501 is a server with no file storage, which waiting does not change.
+		const busy = response.status >= 500 && response.status !== 501;
+		if (busy || response.status === 429 || response.status === 401) {
 			return { status: "waiting" };
 		}
 		const body = (await response.json().catch(() => null)) as { error?: string } | null;
 		return {
 			status: "failed",
 			message: `${body?.error ?? `The server answered ${response.status}`}.`,
-			...(response.status === 412 && { taken: true as const }),
+			...((response.status === 412 || response.status === 501) && { taken: true as const }),
 		};
 	}
 

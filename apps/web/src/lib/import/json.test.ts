@@ -658,7 +658,7 @@ it("a file from before sources imports the same issue mutations", async () => {
 	);
 });
 
-it("chooses the oldest duplicate JSON issue and the last matching CSV parent as in v0.45", async () => {
+it("chooses the oldest duplicate JSON issue and the last matching CSV parent, and keeps both CSV rows", async () => {
 	const doc = JSON.parse(workspaceToJson(exported));
 	const first = doc.issues[0];
 	doc.issues = [
@@ -671,7 +671,7 @@ it("chooses the oldest duplicate JSON issue and the last matching CSV parent as 
 	).source;
 	for (const [source, titles] of [
 		[json, ["Earlier"]],
-		[csv, ["Last", "Child"]],
+		[csv, ["Last", "Child", "First"]],
 	] as const) {
 		const plan = await planImport(source, elsewhere(), "home-eng");
 		expect(argsOf(plan.mutations, "issue.create").map((row) => row.title)).toEqual(titles);
@@ -792,4 +792,24 @@ it("submits repeated relations and project updates and gates source restore on i
 			blocked ? "refused changes are resolved" : "1 source restored",
 		);
 	}
+});
+
+describe("an export whose issues link attached files", () => {
+	const file = (description: string) =>
+		JSON.stringify({
+			format: "gateweave-track-export",
+			version: 1,
+			teams: [{ id: "t1", key: "ENG", name: "Engineering" }],
+			members: [],
+			labels: [],
+			projects: [],
+			issues: [{ id: "i1", teamId: "t1", title: "Chairs", description }],
+		});
+
+	it("says that the files stay behind, and only then", () => {
+		expect(readJsonImport(file("![a](/api/files/ws/0000/a.png)")).notes.join(" ")).toContain(
+			"Attached files do not travel",
+		);
+		expect(readJsonImport(file("No files here")).notes).toEqual([]);
+	});
 });

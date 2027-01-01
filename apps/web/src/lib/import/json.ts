@@ -345,6 +345,15 @@ export function readJsonImport(text: string): { source: ImportSource; notes: str
 			"The issues' history stays behind: an import brings issues, comments and relations.",
 		);
 	}
+	const linksFiles = [
+		...allIssues.map((issue) => issue.description),
+		...file.comments.map((c) => c.body),
+	].some((text) => text?.includes("](/api/files/"));
+	if (linksFiles) {
+		notes.push(
+			"Attached files do not travel with an export: their links work only where the export was made, for members there. Add the files again to keep them.",
+		);
+	}
 	return {
 		source: {
 			name: file.workspace?.name?.trim() || "Track",

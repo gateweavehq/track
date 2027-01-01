@@ -77,6 +77,9 @@ type Column =
 	| "statusCategory"
 	| "type";
 
+/** Columns that only Track's own export has together. Its keys are the workspace's own. */
+const TRACK_COLUMNS = ["key", "title", "team", "creator", "created", "updated"];
+
 /** Headers by the names trackers and spreadsheets give them, Track's own first. */
 const HEADERS: Record<Column, string[]> = {
 	key: ["key", "issue key", "id", "issue id", "identifier", "number", "#"],
@@ -164,6 +167,7 @@ export function readCsvImport(text: string, knownLabels: readonly string[] = [])
 		),
 	];
 	const jira = names.includes("issue key") && (index.issueId >= 0 || index.type >= 0);
+	const track = TRACK_COLUMNS.every((name) => names.includes(name));
 	// Jira's text is in its wiki markup; Track's is Markdown.
 	const markdown = (value: string) => (jira ? jiraToMarkdown(value) : value);
 
@@ -179,14 +183,39 @@ export function readCsvImport(text: string, knownLabels: readonly string[] = [])
 		}
 	}
 	const issues: ImportedIssue[] = [];
+	const unread = { date: 0, estimate: 0 };
+	/** The cell as read, counting one that holds something this cannot read. */
+	const read = <T>(
+		row: string[],
+		column: Column,
+		parse: (value: string) => T | null,
+		kind: keyof typeof unread,
+	): T | null => {
+		const value = cell(row, column);
+		const parsed = value ? parse(value) : null;
+		if (value && parsed === null) unread[kind]++;
+		return parsed;
+	};
 	const keys = new Map<string, string>();
 	rows.forEach((row, rowIndex) => {
 		const title = cell(row, "title");
 		if (!title) return;
 		const key = cell(row, "key");
-		const created = parseTime(cell(row, "created"));
-		// The same row gets the same id each run, even when the file is edited around it.
-		const sourceId = `csv:${key || title}:${created ?? (key ? "" : rowIndex)}`;
+		const created = read(row, "created", parseTime, "date");
+		// The same row gets the same id each run, even when the file is edited around it. The time
+		// in it is read as it always was, so that earlier imports are still recognized.
+		const timeInId = identityTime(cell(row, "created"));
+		const sourceId = `csv:${key || title}:${timeInId ?? (key ? "" : rowIndex)}`;
+		// A spreadsheet's numbers start over in every file, so the title tells two rows apart.
+		const identity =
+			jira || track
+				? undefined
+				: {
+						titled: `${sourceId}:${title}`,
+						dated: timeInId !== null,
+						aliases:
+							created !== null && created !== timeInId ? [`csv:${key || title}:${created}`] : [],
+					};
 		if (key) keys.set(key.toLowerCase(), sourceId);
 		const issueId = cell(row, "issueId");
 		if (issueId) keys.set(issueId.toLowerCase(), sourceId);
@@ -206,6 +235,7 @@ export function readCsvImport(text: string, knownLabels: readonly string[] = [])
 		});
 		issues.push({
 			sourceId,
+			...(identity && { identity }),
 			title,
 			description: markdown(cell(row, "description")) || null,
 			status: withCategory(toStatus(cell(row, "status")), cell(row, "statusCategory")),
@@ -214,9 +244,9 @@ export function readCsvImport(text: string, knownLabels: readonly string[] = [])
 			assignee: toPerson(cell(row, "assignee")),
 			project: cell(row, "project") || null,
 			parentSourceId: cell(row, "parent") || null,
-			startDate: toDay(cell(row, "startDate")),
-			dueDate: toDay(cell(row, "dueDate")),
-			estimate: toEstimate(cell(row, "estimate")),
+			startDate: read(row, "startDate", toDay, "date"),
+			dueDate: read(row, "dueDate", toDay, "date"),
+			estimate: read(row, "estimate", toEstimate, "estimate"),
 			createdAt: created,
 			url: null,
 			reference: key || null,
@@ -229,7 +259,16 @@ export function readCsvImport(text: string, knownLabels: readonly string[] = [])
 			issue.parentSourceId = keys.get(issue.parentSourceId.toLowerCase()) ?? null;
 		}
 	}
-	return { source: { name: jira ? "Jira" : "CSV", issues }, ignored };
+	const notes = [
+		unread.date > 0 &&
+			`${unread.date} ${unread.date === 1 ? "date" : "dates"} could not be read and ${unread.date === 1 ? "stays" : "stay"} empty. Write dates as 2026-12-31 or 31.12.2026.`,
+		unread.estimate > 0 &&
+			`${unread.estimate} ${unread.estimate === 1 ? "estimate" : "estimates"} could not be read and ${unread.estimate === 1 ? "stays" : "stay"} empty.`,
+	].filter((note) => typeof note === "string");
+	return {
+		source: { name: jira ? "Jira" : "CSV", issues, ...(notes.length > 0 && { notes }) },
+		ignored,
+	};
 }
 
 /**
@@ -242,8 +281,10 @@ function readComment(
 ): Omit<ImportedComment, "sourceId"> | null {
 	if (!value) return null;
 	const match = /^([^;]+);([^;]*);([\s\S]*)$/.exec(value);
-	const createdAt = match ? parseTime(match[1] ?? "") : null;
-	if (!match || createdAt === null) return { body: value, author: null, createdAt: null };
+	if (!match || identityTime(match[1] ?? "") === null) {
+		return { body: value, author: null, createdAt: null };
+	}
+	const createdAt = parseTime(match[1] ?? "");
 	const body = (match[3] ?? "").trim();
 	if (!body) return null;
 	const account = (match[2] ?? "").trim();
@@ -378,25 +419,81 @@ export function toPriority(value: string): IssuePriority {
 	return PRIORITIES[value.trim().toLowerCase()] ?? 0;
 }
 
-/** `YYYY-MM-DD`, from a date or the date part of a timestamp, Jira's way of writing them too. */
+/** `YYYY-MM-DD`, from a date or the date part of a timestamp; null for one this cannot read. */
 function toDay(value: string): string | null {
-	const match = /^(\d{4}-\d{2}-\d{2})/.exec(value);
-	if (match?.[1]) return match[1];
-	const jira = jiraTime(value);
-	return jira === null ? null : new Date(jira).toISOString().slice(0, 10);
+	const time = /^\d{4}-\d{2}-\d{2}/.test(value)
+		? utcTime(value.slice(0, 4), value.slice(5, 7), value.slice(8, 10))
+		: (jiraTime(value) ?? numericTime(value));
+	return time === null ? null : new Date(time).toISOString().slice(0, 10);
 }
 
-/** Whole points; Jira writes story points as `3.0`. */
+/** The time in UTC, or null for a day or a time that no calendar or clock has. */
+function utcTime(year: string, month: string, day: string, hour = 0, minute = 0): number | null {
+	const time = Date.UTC(Number(year), Number(month) - 1, Number(day), hour, minute);
+	const date = new Date(time);
+	return date.getUTCMonth() === Number(month) - 1 &&
+		date.getUTCDate() === Number(day) &&
+		hour < 24 &&
+		minute < 60
+		? time
+		: null;
+}
+
+/**
+ * A date in numbers, with or without a time, read as UTC. With dots the day comes first, as in
+ * `31.12.2026`. With slashes only a date that reads one way: `31/12/2026`, not `01/02/2027`.
+ */
+function numericTime(value: string): number | null {
+	const match =
+		/^(?:(\d{4})\/(\d{1,2})\/(\d{1,2})|(\d{1,2})([./])(\d{1,2})\5(\d{4}))(?:,?\s+(\d{1,2}):(\d{2})(?::\d{2})?(?:\s*([AP]M))?)?$/i.exec(
+			value,
+		);
+	if (!match) return null;
+	const [, isoYear, isoMonth, isoDay, first, separator, second, year, hours, minutes, half] = match;
+	let hour = Number(hours ?? 0);
+	if (half) hour = (hour % 12) + (half.toUpperCase() === "PM" ? 12 : 0);
+	const minute = Number(minutes ?? 0);
+	if (isoYear) return utcTime(isoYear, isoMonth ?? "", isoDay ?? "", hour, minute);
+	const a = Number(first);
+	const b = Number(second);
+	// With slashes some write the month first. One of the two has to rule that out.
+	if (separator === "/" && a !== b && a <= 12 && b <= 12) return null;
+	const monthFirst = separator === "/" && b > 12;
+	return utcTime(
+		year ?? "",
+		(monthFirst ? first : second) ?? "",
+		(monthFirst ? second : first) ?? "",
+		hour,
+		minute,
+	);
+}
+
+/** Whole points; Jira writes story points as `3.0`, and some spreadsheets a decimal comma. */
 function toEstimate(value: string): number | null {
-	if (!/^\d+(\.\d+)?$/.test(value)) return null;
-	const points = Math.round(Number(value));
+	if (!/^\d+(\.\d+|,\d{1,2})?$/.test(value)) return null;
+	const points = Math.round(Number(value.replace(",", ".")));
 	return points <= 1000 ? points : null;
 }
 
+/** A time as the file's dates are read. Only an ISO date or a named month is left to `Date`. */
 function parseTime(value: string): number | null {
 	if (!value) return null;
-	const time = jiraTime(value) ?? Date.parse(value);
-	return Number.isNaN(time) || time < Date.UTC(2000, 0, 1) ? null : time;
+	const written =
+		/^\d{4}-\d{2}-\d{2}/.test(value) ||
+		/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i.test(value);
+	return since2000(jiraTime(value) ?? numericTime(value) ?? (written ? Date.parse(value) : null));
+}
+
+/**
+ * The time as imports have always put it into a row's id. It is not what the issue is dated:
+ * changing it would bring in again what an earlier import did.
+ */
+function identityTime(value: string): number | null {
+	return value ? since2000(jiraTime(value) ?? Date.parse(value)) : null;
+}
+
+function since2000(time: number | null): number | null {
+	return time === null || Number.isNaN(time) || time < Date.UTC(2000, 0, 1) ? null : time;
 }
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
