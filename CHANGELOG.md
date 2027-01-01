@@ -8,6 +8,32 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.66.3] - 2027-01-01
+
+One press makes one, for people and for agents.
+
+### Added
+
+- **A retry key for agents.** `create_issue`, `create_project` and `post_project_update` take an `idempotencyKey`, as
+  `add_comment` already does. The same call sent again after a lost answer gets the first result back; the same key with
+  other content is refused.
+
+### Fixed
+
+- **Invitations.** Two at once to one address sent two mails. There is now one open invitation for an address, and one that
+  ran out makes way for a new one. "Resend" waits while it sends.
+- **Members.** Somebody who accepted two invitations could be a member twice, and removing the member left the second
+  membership in place. A person is now a member once.
+
+All in [#661](https://github.com/gateweavehq/track/pull/661) and [#662](https://github.com/gateweavehq/track/pull/662).
+
+### If you run your own
+
+- Migration `0024` runs with the deploy. If your database already holds such twins, the membership with the most rights
+  stays and the other is deleted. Of two open invitations the one that lasts longest stays, and the others are marked
+  canceled.
+- No new setting.
+
 ## [0.66.2] - 2026-12-31
 
 Signing in and out says so when it did not work.
