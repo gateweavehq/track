@@ -1,6 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/server";
+import { type ModelAttribution, observeModels } from "./calling-model";
 
 type Settings = {
+	POSTHOG_DISABLED?: string;
 	POSTHOG_MCP_PROJECT_TOKEN?: string;
 	POSTHOG_MCP_HOST?: string;
 	POSTHOG_MCP_WORKSPACE?: string;
@@ -12,6 +14,7 @@ export type Figures = (call: {
 	client: string | undefined;
 	duration: number;
 	error?: Failure;
+	model?: ModelAttribution;
 }) => void;
 
 const clients = ["claude-code", "claude-desktop", "codex", "codex-cli", "cursor", "vscode"];
@@ -19,17 +22,18 @@ const clients = ["claude-code", "claude-desktop", "codex", "codex-cli", "cursor"
 /**
  * Sends the name, duration and result of each MCP tool call in one named workspace to PostHog.
  * Off until all three settings are there. Calls that name another workspace, or none, are never
- * sent, and no arguments, answers, people or keys are.
+ * sent. Exclude business inputs, answers, personal identifiers and credentials.
  */
 export function figuresFor(
 	env: Settings,
 	waitUntil: (pending: Promise<void>) => void,
 ): Figures | undefined {
+	if (env.POSTHOG_DISABLED?.trim() === "1") return;
 	const token = env.POSTHOG_MCP_PROJECT_TOKEN?.trim();
 	const only = env.POSTHOG_MCP_WORKSPACE?.trim();
 	const host = URL.parse(env.POSTHOG_MCP_HOST?.trim() ?? "");
 	if (!token || !only || host?.protocol !== "https:" || host.href !== `${host.origin}/`) return;
-	return ({ workspace, tool, client, duration, error }) => {
+	return ({ workspace, tool, client, duration, error, model }) => {
 		if (workspace !== only) return;
 		const clientName = client?.toLowerCase();
 		// These requests carry no session, so each call is its own: a random id that names nobody.
@@ -55,7 +59,10 @@ export function figuresFor(
 			const response = await fetch(new URL("/batch/", host), {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ api_key: token, batch: [event] }),
+				body: JSON.stringify({
+					api_key: token,
+					batch: [{ ...event, properties: { ...event.properties, ...(await model) } }],
+				}),
 				// Workers throw on "error". A redirect comes back as an answer that is not ok.
 				redirect: "manual",
 				signal: AbortSignal.timeout(2000),
@@ -71,6 +78,7 @@ type Handler = (...args: unknown[]) => Promise<{ isError?: boolean }>;
 
 /** Measures every tool registered after this. A failing observer never changes an answer. */
 export function measureTools(server: McpServer, figures: Figures) {
+	const modelFor = observeModels(server);
 	const registerTool = server.registerTool.bind(server);
 	server.registerTool = ((name: string, config: never, handler: Handler) => {
 		const measured: Handler = async (...args) => {
@@ -82,13 +90,10 @@ export function measureTools(server: McpServer, figures: Figures) {
 				return result;
 			} finally {
 				try {
-					figures({
-						workspace: (args[0] as { workspace?: unknown } | undefined)?.workspace,
-						tool: name,
-						client: server.server.getClientVersion()?.name,
-						duration: Math.max(0, Date.now() - start),
-						error,
-					});
+					const workspace = (args[0] as { workspace?: unknown } | undefined)?.workspace;
+					const duration = Math.max(0, Date.now() - start);
+					const client = server.server.getClientVersion()?.name;
+					figures({ workspace, tool: name, client, duration, error, model: modelFor(args.at(-1)) });
 				} catch {
 					// Observing a call must never replace its answer or exception.
 				}

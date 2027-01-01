@@ -180,6 +180,7 @@ updating. A site key missing there means the request forms were not open.
 | `TRACK_FLOWS_GROWTH_CLIENT_ID` | Public Growth OAuth client ID for the staged Flows pilot.                           |
 | `MCP_CIMD_CLIENT_IDS`          | Approved client metadata document URLs for the MCP pilot.                           |
 | `MCP_CIMD_ADVERTISE`           | Set to `1` to advertise the configured MCP pilot.                                   |
+| `POSTHOG_DISABLED`             | Set to `1` to pause PostHog and keep the three settings below.                      |
 | `POSTHOG_MCP_PROJECT_TOKEN`    | Sends figures about MCP tool calls to PostHog, with the two below.                  |
 | `POSTHOG_MCP_HOST`             | The PostHog address that takes them, such as `https://eu.i.posthog.com`.            |
 | `POSTHOG_MCP_WORKSPACE`        | The one workspace, by its slug, whose calls are counted: tool, duration and result. |
@@ -188,6 +189,20 @@ updating. A site key missing there means the request forms were not open.
 | `INTAKE_EMAIL_DOMAIN`          | The Email Routing domain that delivers intake mail to this Worker.                  |
 | `GATEWEAVE_ENVIRONMENT`        | Deployment mode. Use `cloud`, `staging` or `local` as described below.              |
 | `TRACK_DEMO`                   | `1` enables the public demo mode. Set by the demo Wrangler environment.             |
+
+The operator MCP server sends usage only for the configured workspace. Calls without a
+workspace are excluded. The external MCP endpoint has no PostHog exporter. Set the Worker
+variable `POSTHOG_DISABLED` to `1` and apply the configuration to stop new exports and
+restore the original tool schemas. Clear it to resume. Previously collected data stays
+in PostHog. Business arguments and responses are excluded.
+
+When enabled, the server advertises the optional `llm_model` field. The PostHog MCP SDK
+prefers supported client metadata and falls back to the self-reported argument. The SDK
+removes its argument before business validation. Reserve this field for analytics in every
+tool schema. The event includes a model label and its source only for exact names in
+`apps/web/src/server/mcp/calling-model.ts`, after lowercasing and removing a date suffix.
+Unlisted names and missing values stay unattributed. Both sources are unverified.
+Never use a model label for billing or access decisions.
 
 The Flows review requires `GATEWEAVE_ENVIRONMENT=staging`, `TRACK_FLOWS_PILOT`,
 `TRACK_FLOWS_GROWTH_CLIENT_ID`, and the private `GROWTH_FLOWS_REVIEW` service binding. Deploy

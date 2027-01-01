@@ -493,6 +493,24 @@ export interface TrackServerOptions {
 
 type RegisteredToolHandler = (input: unknown, extra: unknown) => Promise<CallToolResult>;
 
+// A client can keep the tool list it fetched before analytics was turned off.
+// Drop only its optional string before validation, without advertising it again.
+function ignoreCachedModel(server: McpServer) {
+	server.server.use("tools/call", (request, ctx, next) => {
+		const args = request.params?.arguments;
+		if (
+			typeof args !== "object" ||
+			args === null ||
+			Array.isArray(args) ||
+			!("llm_model" in args) ||
+			typeof args.llm_model !== "string"
+		)
+			return next(request, ctx);
+		const { llm_model: _ignored, ...rest } = args;
+		return next({ ...request, params: { ...request.params, arguments: rest } }, ctx);
+	});
+}
+
 /** Builds the MCP server for one request. */
 export function createTrackServer(
 	access: TrackAccess,
@@ -500,6 +518,7 @@ export function createTrackServer(
 ): McpServer {
 	const server = new McpServer({ name: "gateweave-track", version: "1.0.0" });
 	if (options.figures) measureTools(server, options.figures);
+	else ignoreCachedModel(server);
 	if (options.includePrompts === false) {
 		server.registerPrompt = (() => undefined) as unknown as typeof server.registerPrompt;
 	}
