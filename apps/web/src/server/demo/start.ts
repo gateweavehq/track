@@ -4,7 +4,7 @@ import { slugProblem } from "../../lib/slug";
 import { db, getAuth } from "../auth";
 import { AGENT_EMAIL_DOMAIN, AGENT_ROLE, deleteOrphanedAgents } from "../auth/agents";
 import { schema } from "../db";
-import { limitDemoStarts } from "../rate-limit";
+import { limitAllDemoStarts, limitDemoStarts } from "../rate-limit";
 import { destroyWorkspace, findWorkspaceStub, syncMembership } from "../workspaces";
 import { assertDemo, VISITOR_DOMAIN } from "./mode";
 import {
@@ -38,6 +38,14 @@ export async function startDemoSandbox(headers: Headers): Promise<{ slug: string
 	if (!allowance.allowed) {
 		throw new DemoError(
 			"You have opened a lot of demo workspaces. Try again in a little while, or deploy your own.",
+		);
+	}
+	// After the visitor's own limit, so that one refused there counts nothing here.
+	const total = await limitAllDemoStarts();
+	if (!total.allowed) {
+		const minutes = Math.ceil((total.retryAfter ?? 60) / 60);
+		throw new DemoError(
+			`The demo is very busy. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}, or deploy your own.`,
 		);
 	}
 

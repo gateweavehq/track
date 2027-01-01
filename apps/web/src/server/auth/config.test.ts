@@ -426,3 +426,40 @@ describe("the external access-token resource fence", () => {
 		).not.toThrow();
 	});
 });
+
+describe("workspaces of a demo visitor", () => {
+	const demo = (on: boolean) =>
+		createAuth({
+			db,
+			secret: "a-test-secret-that-is-long-enough-for-better-auth",
+			baseURL: "http://localhost:4710",
+			mailer: undefined,
+			demo: on,
+		});
+
+	async function create(on: boolean, email: string) {
+		const auth = demo(on);
+		const { headers } = await auth.api.signUpEmail({
+			body: { name: "You", email, password: "a-long-test-password" },
+			returnHeaders: true,
+		});
+		const cookie = headers
+			.getSetCookie()
+			.map((line) => line.split(";")[0])
+			.join("; ");
+		return auth.api.createOrganization({
+			headers: new Headers({ cookie }),
+			body: { name: "Another", slug: `ws-${crypto.randomUUID().slice(0, 8)}` },
+		});
+	}
+
+	it("are only the one the server made", async () => {
+		await expect(create(true, `${crypto.randomUUID()}@visitors.example.com`)).rejects.toThrow(
+			/not allowed/i,
+		);
+	});
+
+	it("are not limited for anyone else", async () => {
+		await expect(create(true, `${crypto.randomUUID()}@example.com`)).resolves.toBeTruthy();
+	});
+});

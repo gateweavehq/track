@@ -12,6 +12,7 @@ import { invitationLink } from "../../lib/invitation-link";
 import { slugProblem } from "../../lib/slug";
 import type { Database } from "../db";
 import { schema } from "../db";
+import { VISITOR_DOMAIN } from "../demo/visitor-domain";
 import type { Mailer } from "../email/mailer";
 import { invitationEmail, passwordResetEmail, verificationEmail } from "../email/templates";
 import { toRole } from "../roles";
@@ -742,6 +743,12 @@ export function createAuth(config: AuthConfig) {
 					]
 				: []),
 			organization({
+				// A demo visitor gets one sandbox, made by the server. More would each be a workspace
+				// that the limits on sandboxes never counted.
+				...(config.demo && {
+					allowUserToCreateOrganization: (user: { email: string }) =>
+						!user.email.endsWith(`@${VISITOR_DOMAIN}`),
+				}),
 				invitationExpiresIn: INVITATION_LIFETIME_SECONDS,
 				// Proving the invited address is what makes an invitation safe to hold: without it,
 				// anyone with the link can sign up under that address and join. Servers without
