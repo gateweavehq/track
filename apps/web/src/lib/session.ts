@@ -20,18 +20,21 @@ export const getSession = createServerFn({ method: "GET" }).handler(async () => 
 /**
  * What `/` needs: the session and, on the public demo, the visitor's sandbox. A returning
  * visitor goes straight back to it rather than to a list under a random-looking account.
+ * `email`: whether this server can send a confirmation link at all.
  */
 export const getHome = createServerFn({ method: "GET" }).handler(async () => {
-	const { getAuth } = await import("#/server/auth");
+	const { getAuth, emailEnabled } = await import("#/server/auth");
 	const { demoEnabled } = await import("#/server/demo/mode");
 	const { legalLinks } = await import("#/server/legal");
 	const headers = getRequestHeaders();
 	const auth = getAuth();
 	const session = withoutToken(await auth.api.getSession({ headers }));
 	const legal = legalLinks();
-	if (!session || !demoEnabled()) return { session, sandbox: undefined, legal };
+	if (!session || !demoEnabled()) {
+		return { session, sandbox: undefined, legal, email: emailEnabled };
+	}
 	const [sandbox] = await auth.api.listOrganizations({ headers });
-	return { session, sandbox: sandbox?.slug, legal };
+	return { session, sandbox: sandbox?.slug, legal, email: emailEnabled };
 });
 
 /** What `/settings/account` needs: whose account it is, and whether deleting it asks for a password. */

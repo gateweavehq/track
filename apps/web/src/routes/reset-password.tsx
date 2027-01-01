@@ -123,9 +123,13 @@ function ResetPasswordPage() {
 						type="password"
 						minLength={8}
 						autoComplete="new-password"
+						aria-describedby="password-rule"
 						autoFocus
 						required
 					/>
+					<p id="password-rule" className="text-xs text-muted-foreground">
+						At least 8 characters
+					</p>
 				</div>
 				<div className="space-y-2">
 					<Label htmlFor="confirm">Repeat it</Label>

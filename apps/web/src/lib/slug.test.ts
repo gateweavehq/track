@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { slugProblem } from "./slug";
+import { createWorkspaceRefusal, slugProblem } from "./slug";
 
 // What the Worker answers before the router, in `src/server.ts`. The rest of its gateways are
 // under /api.
@@ -49,5 +49,23 @@ describe("slugify", () => {
 		expect(firstCharacter("🚀 Team")).toBe("🚀");
 		expect(firstCharacter("  ada")).toBe("a");
 		expect(firstCharacter("")).toBe("");
+	});
+});
+
+describe("a workspace that could not be made", () => {
+	it("says a URL is taken in words, and what to do", () => {
+		expect(
+			createWorkspaceRefusal({
+				code: "ORGANIZATION_ALREADY_EXISTS",
+				message: "Organization already exists",
+			}),
+		).toBe("That URL is taken. Choose another.");
+	});
+
+	it("says any other refusal as it came", () => {
+		expect(
+			createWorkspaceRefusal({ code: "TOO_MANY_REQUESTS", message: "Too many requests" }),
+		).toBe("Too many requests");
+		expect(createWorkspaceRefusal({})).toBe("Could not create the workspace");
 	});
 });
