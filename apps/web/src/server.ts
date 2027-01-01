@@ -130,7 +130,8 @@ export default {
 		if (demoEnabled()) {
 			await runDailyStep(db, "demo-cleanup", async () => {
 				const { cleanUpDemo } = await import("./server/demo/cleanup");
-				await cleanUpDemo();
+				const { failed } = await cleanUpDemo();
+				if (failed > 0) throw new Error(`${failed} workspaces could not be deleted`);
 			});
 		}
 		await runDailyStep(db, "erasures", () => retryErasures(db));

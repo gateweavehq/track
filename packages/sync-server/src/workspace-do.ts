@@ -222,6 +222,7 @@ import {
 	activeMember,
 	type Db,
 	type MemberProfile,
+	nextSnapshotExpiry,
 	pruneSnapshotCaptures,
 	readSnapshot,
 	readSnapshotResponse,
@@ -595,13 +596,19 @@ export class WorkspaceDO extends DurableObject {
 		}
 	}
 
-	#reapSnapshotCaptures(now: number): number | null {
-		let next = pruneSnapshotCaptures(this.ctx.storage, now);
+	#reapSnapshotCaptures(now: number): void {
+		pruneSnapshotCaptures(this.ctx.storage, now);
 		for (const { capture } of this.#activeSnapshotCaptures.values()) {
 			if (capture.until <= now) capture.abort("Snapshot capture expired; retry");
-			else next = Math.min(next ?? capture.until, capture.until);
 		}
-		return next;
+	}
+
+	/** When the next capture runs out. It only looks: the alarm's own step does the cleanup. */
+	#nextCaptureExpiry(): number {
+		return Math.min(
+			nextSnapshotExpiry(this.ctx.storage) ?? Number.POSITIVE_INFINITY,
+			...[...this.#activeSnapshotCaptures.values()].map(({ capture }) => capture.until),
+		);
 	}
 
 	/**
@@ -2074,7 +2081,8 @@ export class WorkspaceDO extends DurableObject {
 		const soon = (at: number | null) =>
 			at === null ? Number.POSITIVE_INFINITY : Math.max(at, Date.now() + 60_000);
 		const paused = (name: AlarmStep, at: number) => Math.max(at, this.#stepPausedUntil(name) ?? 0);
-		const nextCaptureExpiry = this.#reapSnapshotCaptures(Date.now());
+		// These two have no time of their own: one that failed is due again when its pause ends.
+		const retry = (name: AlarmStep) => this.#stepPausedUntil(name) ?? Number.POSITIVE_INFINITY;
 		const deliveryAt = nextDeliveryAt(this.#db);
 		const nextDelivery =
 			webhookDeliveryUnavailable && deliveryAt !== null
@@ -2085,7 +2093,9 @@ export class WorkspaceDO extends DurableObject {
 		return more || backfillRemaining
 			? Date.now()
 			: Math.min(
-					nextCaptureExpiry ?? Number.POSITIVE_INFINITY,
+					paused("snapshot-captures", this.#nextCaptureExpiry()),
+					retry("requester-notices"),
+					retry("backfill"),
 					paused("compaction", this.#compactionDue()),
 					nextDelivery,
 					paused("digests", nextDigestAt(this.#db) ?? Number.POSITIVE_INFINITY),

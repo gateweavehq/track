@@ -13,7 +13,7 @@ vi.mock("./workspaces", () => ({ findWorkspaceStub: async () => ({ forgetPerson 
 vi.mock("cloudflare:workers", () => ({ env: {} }));
 
 const { DAILY_STEPS, handleJobsHealth, jobsHealth, runDailyStep } = await import("./jobs");
-const { erasurePause, ErasuresFailing, retryErasures } = await import("./erasure");
+const { ErasuresFailing, forgetInWorkspaces, retryErasures } = await import("./erasure");
 
 let mf: Miniflare;
 let db: Database;
@@ -133,11 +133,69 @@ it("GET /health/jobs: 200 when all are ok, names and ages only, cached a minute;
 	expect(await down.json()).toEqual({ ok: false, jobs: [] });
 });
 
-it("an erasure that failed waits as long as it has been failing, at least a day and at most a week", () => {
-	expect(erasurePause(0, null)).toBe(0);
-	expect(erasurePause(0, 60_000)).toBe(DAY);
-	expect(erasurePause(0, 3 * DAY)).toBe(3 * DAY);
-	expect(erasurePause(0, 30 * DAY)).toBe(7 * DAY);
+it.each([
+	["a day at least", 60_000, DAY],
+	["as long as it has been failing", 3 * DAY, 3 * DAY],
+	["a week at most", 30 * DAY, 7 * DAY],
+])("an erasure that failed waits %s", async (_, lastTriedAt, pause) => {
+	forgetPerson.mockResolvedValue(undefined);
+	await db
+		.insert(schema.pendingErasure)
+		.values({ userId: "u-waits", organizationId: "org-1", createdAt: 0, lastTriedAt })
+		.run();
+	// Not asked a moment before its pause is over. By then it may have failed for more than a day.
+	await retryErasures(db, lastTriedAt + pause - 1).catch(() => {});
+	expect(forgetPerson).not.toHaveBeenCalled();
+	await retryErasures(db, lastTriedAt + pause);
+	expect(forgetPerson).toHaveBeenCalledWith("u-waits");
+});
+
+it("erasures in their pause do not hide one that is due, however many they are", async () => {
+	const now = 100 * DAY;
+	forgetPerson.mockResolvedValue(undefined);
+	// Each was tried before the one that is due, and waits a week.
+	for (let batch = 0; batch < 5; batch++) {
+		const waiting = Array.from({ length: 20 }, (_, i) => ({
+			userId: `u-waits-${batch}-${i}`,
+			organizationId: "org-1",
+			createdAt: 0,
+			lastTriedAt: now - 3 * DAY,
+		}));
+		await db.insert(schema.pendingErasure).values(waiting).run();
+	}
+	await db
+		.insert(schema.pendingErasure)
+		.values({
+			userId: "u-due",
+			organizationId: "org-1",
+			createdAt: now - 2 * DAY - 60_000,
+			lastTriedAt: now - 2 * DAY,
+		})
+		.run();
+	await expect(retryErasures(db, now)).rejects.toBeInstanceOf(ErasuresFailing);
+	expect(forgetPerson.mock.calls).toEqual([["u-due"]]);
+});
+
+it("a young erasure that fails keeps the step fine, unless the time of it cannot be kept", async () => {
+	forgetPerson.mockRejectedValue(new Error("unreachable"));
+	const row = { userId: "u-young", organizationId: "org-1", createdAt: Date.now() };
+	await db.insert(schema.pendingErasure).values(row).run();
+	await retryErasures(db);
+	const [kept] = await db.select().from(schema.pendingErasure).all();
+	expect(kept?.lastTriedAt).toEqual(expect.any(Number));
+
+	await db.update(schema.pendingErasure).set({ lastTriedAt: null }).run();
+	const readOnly = Object.create(db, {
+		update: {
+			value: () => {
+				throw new Error("no writes");
+			},
+		},
+	}) as Database;
+	await expect(retryErasures(readOnly)).rejects.toBeInstanceOf(ErasuresFailing);
+	// Right after an account is deleted, nobody waits for the answer: it does not throw.
+	await forgetInWorkspaces(readOnly, "u-young");
+	expect(forgetPerson).toHaveBeenCalledTimes(3);
 });
 
 it("an erasure in its pause is not asked again; one past it is", async () => {

@@ -397,7 +397,8 @@ day anyway.
   the note goes with the account or the workspace. Workspaces someone left before v0.29 are not
   noted, so their name stays in those until someone asks whoever runs the server.
 
-Each step of the daily cron runs on its own: one that throws leaves the others to run. Its last run
+Each step of the daily cron runs on its own: one that throws leaves the others to run. A step that
+goes through several workspaces finishes the others when one fails, then counts as failed. Its last run
 is kept in `job_run`, and `GET /health/jobs` (public, no cookies, cached a minute) lists each step's
 name, age in minutes and state: `ok`, `failed` when its last run failed, or `late` when it is older
 than twice the cron's interval plus 15 minutes. It answers 200 when all are ok and 503 otherwise,

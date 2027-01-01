@@ -62,6 +62,45 @@ it("a step that failed waits for its pause and is not run again at once", async 
 	expect(started).toContain("reminders");
 });
 
+it.each<AlarmStep>(["requester-notices", "backfill"])(
+	"a failed %s runs again when its pause ends, not hours later",
+	async (failing) => {
+		const { ws, alarm } = await runWith(failing);
+		const pause = await runInDurableObject(ws, (_, state) =>
+			state.storage.kv.get<{ until: number }>(`alarm-step-pause:${failing}`),
+		);
+		expect(alarm).toBe(pause!.until);
+	},
+);
+
+it("a failed cleanup of snapshot captures waits for its pause too, and only its step cleans up", async () => {
+	const ws = freshWorkspace();
+	await runInDurableObject(ws, () => {});
+	const key = "snapshot.meta.expired";
+	await runInDurableObject(ws, (_, state) => {
+		state.storage.kv.put(key, { memberId: "m", until: Date.now() - 1, chunks: 0, bytes: 0 });
+	});
+	const probe = vi.spyOn(alarmStepProbe, "start").mockImplementation((name) => {
+		if (name === "snapshot-captures") throw new Error("a bad row");
+	});
+	vi.spyOn(console, "error").mockImplementation(() => {});
+	await runInDurableObject(ws, (_, state) => state.storage.setAlarm(Date.now()));
+	await runDurableObjectAlarm(ws);
+	await runInDurableObject(ws, async (_, state) => {
+		const pauseKey = "alarm-step-pause:snapshot-captures";
+		expect(state.storage.kv.get(key)).toBeDefined();
+		expect(await state.storage.getAlarm()).toBe(
+			state.storage.kv.get<{ until: number }>(pauseKey)!.until,
+		);
+		// Once the pause is over, the step cleans it up.
+		state.storage.kv.put(pauseKey, { until: Date.now() - 1, failures: 1 });
+		await state.storage.setAlarm(Date.now());
+	});
+	probe.mockImplementation(() => {});
+	await runDurableObjectAlarm(ws);
+	expect(await runInDurableObject(ws, (_, state) => state.storage.kv.get(key))).toBeUndefined();
+});
+
 it("the next alarm is set even when every step throws", async () => {
 	const ws = freshWorkspace();
 	await runInDurableObject(ws, () => {});
