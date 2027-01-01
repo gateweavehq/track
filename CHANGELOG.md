@@ -8,6 +8,26 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.66.5] - 2027-01-01
+
+The job health now also tells of emails, pushes and decisions that could not be sent from a workspace.
+
+### Fixed
+
+- **A workspace's timed work.** When a step fails three times in a row, `/health/jobs` shows it as `workspace-alarm` until it
+  works again. One refused address, one push subscription or one receiver that fails does not turn it red.
+- **Connections.** An agent whose key could not be taken back was dropped after three tries or 30 days. Its row now stays and is
+  tried again at a slower pace, and the daily run fails until it works.
+- **Moves.** A workspace whose move was cut off at its last step could stay out of reach for days. Such moves now go first.
+- **Late jobs.** A daily job that did not run is shown as late after 25 hours, not after two days.
+- **The demo.** The clean-up no longer stops when more than 100 visitors have expired.
+
+All in [#666](https://github.com/gateweavehq/track/pull/666) and [#667](https://github.com/gateweavehq/track/pull/667).
+
+### If you run your own
+
+- Migration `0026` adds two tables and runs with the deploy. No new setting.
+
 ## [0.66.4] - 2027-01-01
 
 A failing step no longer stops the rest of the timed work, and you can watch the jobs from outside.
