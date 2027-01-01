@@ -18,7 +18,7 @@ import { db } from "./auth";
 import { schema } from "./db";
 import { demoEnabled } from "./demo/mode";
 import { releaseFileStorage, reserveFileStorage } from "./file-quota";
-import { mediaType } from "./files";
+import { mediaType, removedWithWorkspace } from "./files";
 import { limitEmailedReplies, limitEmailedRequests } from "./rate-limit";
 import { findWorkspaceStub } from "./workspaces";
 
@@ -261,6 +261,8 @@ async function keepAttachments(
 				await releaseFileStorage(workspaceId, size);
 				throw cause;
 			}
+			// Deleted while this one arrived: no more of them are stored.
+			if (await removedWithWorkspace(bucket, workspaceId, key)) break;
 		}
 		kept.push({
 			key,
