@@ -69,17 +69,31 @@ export function teamZonePatch(
 }
 
 /**
- * The moment `months` calendar months before `at`, at the same time of day in UTC: the last day of
+ * The moment `months` calendar months after `at`, at the same time of day in UTC: the last day of
  * the month where it has no such day.
  */
-export function monthsBefore(at: number, months: number): number {
+export function monthsAfter(at: number, months: number): number {
 	const date = new Date(at);
 	const day = date.getUTCDate();
 	date.setUTCDate(1);
-	date.setUTCMonth(date.getUTCMonth() - months);
+	date.setUTCMonth(date.getUTCMonth() + months);
 	const last = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
 	date.setUTCDate(Math.min(day, last));
 	return date.getTime();
+}
+
+/** The moment `months` calendar months before `at`, as `monthsAfter` counts them. */
+export function monthsBefore(at: number, months: number): number {
+	return monthsAfter(at, -months);
+}
+
+/**
+ * Whether more than `months` calendar months have passed since `since`. Counted on from `since`,
+ * so once they have passed they stay passed. Counted back from `now` they would not: a month
+ * before both 28 and 29 March is 28 February, and the earlier hour of the 29th is before it.
+ */
+export function monthsPassed(since: number, months: number, now: number): boolean {
+	return monthsAfter(since, months) < now;
 }
 
 /** The calendar day it is at `at` (epoch ms) in `timeZone`, as `YYYY-MM-DD`. */

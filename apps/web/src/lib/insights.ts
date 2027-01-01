@@ -238,14 +238,17 @@ function insightsOf({
 
 /**
  * The one time zone the teams of these issues count days in, or null where they differ or a team
- * has none. A project has no zone of its own.
+ * has none. A project has no zone of its own. Requests still in intake do not count, as in the
+ * insights themselves; an archived issue's slim row has no `intake`, as none is a request.
  */
 export function sharedZone(
-	issues: Iterable<Pick<Issue, "teamId">>,
+	issues: Iterable<Pick<Issue, "teamId"> & Partial<Pick<Issue, "intake">>>,
 	teams: ReadonlyMap<string, Pick<Team, "cycles" | "timeZone">>,
 ): string | null {
 	const zones = new Set<string | null>();
-	for (const { teamId } of issues) zones.add(teamTimeZone(teams.get(teamId)));
+	for (const { teamId, intake } of issues) {
+		if (!intake) zones.add(teamTimeZone(teams.get(teamId)));
+	}
 	const [zone = null] = zones;
 	return zones.size === 1 ? zone : null;
 }

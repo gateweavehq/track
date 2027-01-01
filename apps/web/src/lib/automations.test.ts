@@ -72,6 +72,19 @@ describe("team automations", () => {
 		expect(dueToClose(issues, noCanceled, 3, NOW)).toEqual([]);
 	});
 
+	it("keep an issue due past the end of a shorter month", () => {
+		const touched = (at: string) => [issue("old", "done", 0, { updatedAt: Date.parse(at) })];
+		const due = (at: string, now: string) =>
+			dueToArchive(touched(at), statuses, 1, Date.parse(now)).length === 1;
+		// A month after noon on 28 February is noon on 28 March, and every moment from then on.
+		expect(due("2027-02-28T12:00:00Z", "2027-03-28T12:00:00Z")).toBe(false);
+		expect(due("2027-02-28T12:00:00Z", "2027-03-28T23:59:00Z")).toBe(true);
+		expect(due("2027-02-28T12:00:00Z", "2027-03-29T00:01:00Z")).toBe(true);
+		// A month after 31 January is the last day of February.
+		expect(due("2027-01-31T01:00:00Z", "2027-02-27T23:59:00Z")).toBe(false);
+		expect(due("2027-01-31T01:00:00Z", "2027-02-28T02:00:00Z")).toBe(true);
+	});
+
 	it("offer the usual waits, and keep one set some other way", () => {
 		expect(automationChoices(null)).toEqual([1, 3, 6, 12, 24]);
 		expect(automationChoices(6)).toEqual([1, 3, 6, 12, 24]);

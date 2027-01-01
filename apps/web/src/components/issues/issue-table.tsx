@@ -618,6 +618,7 @@ const TableRow = memo(function TableRow({
 								timeZone,
 							)}
 							timeZone={timeZone}
+							compact
 							onChange={(dueDate) => update(issue, { dueDate })}
 						/>
 					</div>

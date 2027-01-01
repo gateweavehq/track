@@ -1,4 +1,10 @@
-import { defaultStatuses, type Issue, monthsBefore, type Team } from "@gateweave/track-protocol";
+import {
+	defaultStatuses,
+	type Issue,
+	monthsBefore,
+	monthsPassed,
+	type Team,
+} from "@gateweave/track-protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatShortDate } from "./dates";
 import { matchesFilters } from "./filters";
@@ -43,6 +49,18 @@ describe.each(["America/Los_Angeles", "Pacific/Auckland"])("a reader in %s", (vi
 		expect(formatShortDate(Date.parse("2026-03-03T12:00:00Z"), now)).toMatch(/2026$/);
 		expect(formatShortDate(Date.parse("2027-03-03T12:00:00Z"), now)).not.toMatch(/2027/);
 	});
+
+	it("takes the year and the day from one zone, also after the device moved", async () => {
+		vi.stubEnv("TZ", viewer);
+		vi.resetModules();
+		const dates = await import("./dates");
+		const newYear = Date.parse("2027-01-01T11:30:00Z");
+		const summer = Date.parse("2027-07-01T12:00:00Z");
+		const text = dates.formatShortDate(newYear - 12 * 60 * 60 * 1000, summer);
+		vi.stubEnv("TZ", viewer === "Pacific/Auckland" ? "America/Los_Angeles" : "Pacific/Auckland");
+		expect(dates.formatShortDate(newYear - 12 * 60 * 60 * 1000, summer)).toBe(text);
+		expect(text).toBe(viewer === "Pacific/Auckland" ? "Jan 1" : "Dec 31, 2026");
+	});
 });
 
 describe("a project's weeks", () => {
@@ -63,6 +81,16 @@ describe("a project's weeks", () => {
 		expect(of("a", "d")).toBeNull();
 		expect(of()).toBeNull();
 	});
+
+	it("are not decided by requests still in intake, which insights leave out", () => {
+		const zones = new Map<string, Pick<Team, "cycles" | "timeZone">>([
+			["a", { cycles: null, timeZone: "Pacific/Auckland" }],
+			["c", { cycles: null, timeZone: "America/Los_Angeles" }],
+		]);
+		const accepted = { teamId: "a", intake: false };
+		expect(sharedZone([accepted, { teamId: "c", intake: true }], zones)).toBe("Pacific/Auckland");
+		expect(sharedZone([{ teamId: "c", intake: true }], zones)).toBeNull();
+	});
 });
 
 describe("calendar months", () => {
@@ -72,5 +100,19 @@ describe("calendar months", () => {
 		expect(monthsBefore(at("2027-03-31"), 1)).toBe(at("2027-02-28"));
 		expect(monthsBefore(at("2028-02-29"), 12)).toBe(at("2027-02-28"));
 		expect(monthsBefore(at("2027-01-15"), 1)).toBe(at("2026-12-15"));
+	});
+
+	it("stay passed once they have passed", () => {
+		const hour = 60 * 60 * 1000;
+		for (const since of ["2027-01-29T12:00:00Z", "2027-01-31T01:00:00Z", "2027-02-28T12:00:00Z"]) {
+			const touched = Date.parse(since);
+			let passed = false;
+			for (let now = touched; now < touched + 40 * 24 * hour; now += hour) {
+				const next = monthsPassed(touched, 1, now);
+				expect(passed && !next, `${since} at ${new Date(now).toISOString()}`).toBe(false);
+				passed = next;
+			}
+			expect(passed).toBe(true);
+		}
 	});
 });

@@ -7,6 +7,7 @@ import type { MemberProfile } from "../src";
 import {
 	AUTOMATION_BATCH,
 	AUTOMATION_INTERVAL_MS,
+	automationsDueNow,
 	nextAutomationsAt,
 	runAutomations,
 } from "../src/automations";
@@ -80,11 +81,26 @@ async function setup() {
 				db.update(schema.issues).set({ updatedAt }).where(inArray(schema.issues.id, chunk)).run();
 			}
 		});
+	/** Runs the automations at a time of the test's own, with these issues last touched at theirs. */
+	const runAt = (now: string, touched: [ids: string[], at: string][]) =>
+		runInDurableObject(workspace, (_, state) => {
+			const db = drizzle(state.storage, { schema });
+			for (const [ids, at] of touched) {
+				for (let i = 0; i < ids.length; i += 50) {
+					db.update(schema.issues)
+						.set({ updatedAt: Date.parse(at) })
+						.where(inArray(schema.issues.id, ids.slice(i, i + 50)))
+						.run();
+				}
+			}
+			automationsDueNow(db, 0);
+			return state.storage.transactionSync(() => runAutomations(db, Date.parse(now)));
+		});
 	const issues = async () => {
 		const snapshot = await workspace.snapshot(owner);
 		return new Map(snapshot.issues.map((each) => [each.id, each]));
 	};
-	return { workspace, as, issue, automate, run, age, issues, now: () => clock };
+	return { workspace, as, issue, automate, run, runAt, age, issues, now: () => clock };
 }
 
 async function nextAt(workspace: Workspace) {
@@ -227,6 +243,54 @@ describe("team automations", () => {
 		await run();
 		expect(await closed()).toBe(ids.length);
 		expect(await nextAt(workspace)).toBe(now() + AUTOMATION_INTERVAL_MS);
+	});
+
+	it("keep an issue due past the end of a shorter month", async () => {
+		const { issue, automate, runAt, issues } = await setup();
+		await issue("february", "backlog");
+		await issue("january", "backlog");
+		await automate({ closeAfterMonths: 1 });
+		const status = async (id: string) => (await issues()).get(id)?.status;
+
+		// A month after 31 January is the last day of February, and not before it.
+		const touched: [string[], string][] = [
+			[["january"], "2027-01-31T01:00:00Z"],
+			[["february"], "2027-02-28T12:00:00Z"],
+		];
+		await runAt("2027-02-27T23:59:00Z", touched);
+		expect(await status("january")).toBe("backlog");
+		await runAt("2027-02-28T02:00:00Z", touched);
+		expect(await status("january")).toBe("canceled");
+
+		// Due since noon on 28 March, so due in the first hours of the 29th as well.
+		await runAt("2027-03-28T11:59:00Z", touched);
+		expect(await status("february")).toBe("backlog");
+		await runAt("2027-03-29T00:01:00Z", touched);
+		expect(await status("february")).toBe("canceled");
+	});
+
+	it("reach a due issue behind a whole batch of older ones that are not due yet", async () => {
+		const { workspace, issue, automate, runAt, issues } = await setup();
+		const waiting = Array.from({ length: AUTOMATION_BATCH }, (_, i) => `waiting-${i}`);
+		await issue("due", "backlog");
+		await runInDurableObject(workspace, async (instance) => {
+			for (const id of waiting) {
+				const result = await instance.mutate(alice, `client-${alice.id}`, `m-${id}`, {
+					name: "issue.create",
+					args: { id, teamId: TEAM_ID, title: `Issue ${id}`, status: "backlog", sortOrder: "a0" },
+				});
+				if (!result.ok) throw new Error(`issue.create was refused: ${result.message}`);
+			}
+		});
+		await automate({ closeAfterMonths: 1 });
+		// Both months end on 28 February: the older issues' at noon, the newer one's at one.
+		await runAt("2027-02-28T02:00:00Z", [
+			[waiting, "2027-01-28T12:00:00Z"],
+			[["due"], "2027-01-31T01:00:00Z"],
+		]);
+		const after = await issues();
+		expect(after.get("due")?.status).toBe("canceled");
+		expect(waiting.filter((id) => after.get(id)?.status !== "backlog")).toEqual([]);
 	});
 
 	it("are set by admins, a month to two years at a time", async () => {

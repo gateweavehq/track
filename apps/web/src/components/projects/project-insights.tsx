@@ -10,7 +10,13 @@ import {
 	projectInsights,
 	sharedZone,
 } from "#/lib/insights";
-import { useActiveIssuesById, useActivitiesById, useStatuses, useTeamsById } from "#/lib/queries";
+import {
+	useActiveIssuesById,
+	useActivitiesById,
+	useIssuesById,
+	useStatuses,
+	useTeamsById,
+} from "#/lib/queries";
 
 /**
  * A project's insights, across the teams its issues are in. A project has no time zone of its
@@ -28,22 +34,23 @@ export function ProjectInsights({
 	const { slug } = useWorkspace();
 	// Archived issues' history and labels stay on the server, so insights read the others.
 	const issues = useActiveIssuesById();
+	// The zone goes by archived ones too, as in the MCP tool `get_insights`, so the weeks agree.
+	const everyIssue = useIssuesById();
 	const activities = useActivitiesById();
 	const statuses = useStatuses();
 	const teams = useTeamsById();
 	const insights = useMemo(() => {
-		const all = [...issues.values()];
-		const inProject = all.filter((issue) => issue.projectId === project.id);
+		const inProject = [...everyIssue.values()].filter((issue) => issue.projectId === project.id);
 		return projectInsights({
 			projectId: project.id,
-			issues: all.filter((issue) => matchesInsightSearch(issue, search)),
+			issues: [...issues.values()].filter((issue) => matchesInsightSearch(issue, search)),
 			activities: activities.values(),
 			statuses,
 			timeZone: sharedZone(inProject, teams) ?? localZone(),
 			now: Date.now(),
 			weeks: search.weeks ?? 12,
 		});
-	}, [project.id, issues, activities, statuses, teams, search]);
+	}, [project.id, issues, everyIssue, activities, statuses, teams, search]);
 
 	return (
 		<InsightsPage

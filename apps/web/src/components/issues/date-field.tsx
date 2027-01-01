@@ -1,7 +1,7 @@
 import { calendarDate } from "@gateweave/track-protocol/valibot";
 import { useHydrated } from "@tanstack/react-router";
 import { X } from "lucide-react";
-import type { Ref } from "react";
+import { type Ref, useId } from "react";
 import * as v from "valibot";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
@@ -20,6 +20,7 @@ export function DateField({
 	max,
 	overdue = false,
 	timeZone,
+	compact = false,
 	inputRef,
 }: {
 	label: string;
@@ -30,13 +31,20 @@ export function DateField({
 	overdue?: boolean;
 	/** The zone the day is counted in, named where it differs from the reader's. */
 	timeZone?: string | null;
+	/** One line whatever the zone, as table rows need: its name is a tooltip, not a line of text. */
+	compact?: boolean;
 	inputRef?: Ref<HTMLInputElement>;
 }) {
 	// The server does not know the reader's zone, so its first paint names none.
 	const hydrated = useHydrated();
 	const elsewhere = hydrated && timeZone && timeZone !== localZone() ? timeZone : null;
+	const zoneId = useId();
+	const zoneNote = elsewhere ? `${elsewhere.replaceAll("_", " ")} time` : undefined;
 	return (
-		<div className="flex flex-wrap items-center gap-x-1">
+		<div
+			title={compact ? zoneNote : undefined}
+			className="relative flex flex-wrap items-center gap-x-1"
+		>
 			<Input
 				ref={inputRef}
 				type="date"
@@ -50,6 +58,7 @@ export function DateField({
 					else if (v.safeParse(calendarDate, next).success && next !== value) onChange(next);
 				}}
 				aria-label={label}
+				aria-describedby={zoneNote && zoneId}
 				className={cn(
 					"h-8 min-w-0 flex-1 border-transparent px-2 shadow-none hover:bg-accent focus-visible:bg-transparent",
 					!value && "text-muted-foreground",
@@ -67,9 +76,12 @@ export function DateField({
 					<X />
 				</Button>
 			)}
-			{elsewhere && (
-				<p className="w-full px-2 text-xs text-muted-foreground">
-					{elsewhere.replaceAll("_", " ")} time
+			{zoneNote && (
+				<p
+					id={zoneId}
+					className={compact ? "sr-only" : "w-full px-2 text-xs text-muted-foreground"}
+				>
+					{zoneNote}
 				</p>
 			)}
 		</div>

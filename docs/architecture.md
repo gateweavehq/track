@@ -1535,7 +1535,7 @@ starts from a snapshot that holds them slim.
 
 A team can have Track archive its closed issues, and cancel the ones nobody started, once no one
 has touched them for a number of months (`Team.archiveAfterMonths`, `Team.closeAfterMonths`: 1 to
-24, or null for off; months are calendar months, counted back in UTC). Admins set them in the team settings, which say how many
+24, or null for off; months are calendar months, counted in UTC from the last change, so an issue that is due stays due). Admins set them in the team settings, which say how many
 issues each rule would change on its first run, from the local copy (`apps/web/src/lib/automations.ts`).
 The workspace's alarm applies them (`packages/sync-server/src/automations.ts`).
 
