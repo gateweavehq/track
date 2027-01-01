@@ -11,9 +11,9 @@ import {
 	authRateLimits,
 } from "../rate-limit";
 import { finishWorkspaceDeletion } from "../workspace-deletion";
+import { relinkWorkspace } from "../workspace-relink";
 import {
 	endSessionsEverywhere,
-	findWorkspaceStub,
 	placeNewWorkspace,
 	reportAudit,
 	syncUserEverywhere,
@@ -135,11 +135,9 @@ function buildAuth() {
 		// What this misses stays noted, and the daily cron asks again.
 		onAccountDeleted: (userId) =>
 			logFailure(forgetInWorkspaces(db, userId), "forgetting a deleted account"),
+		// One that fails is noted, and the daily run tells the workspace again.
 		onWorkspaceRenamed: (workspaceId, slug) =>
-			logFailure(
-				findWorkspaceStub(db, workspaceId).then((stub) => stub.relink(slug)),
-				"workspace rename",
-			),
+			logFailure(relinkWorkspace(db, workspaceId, slug), "workspace rename"),
 		// The change is made; an event that does not arrive is lost, and said so in the logs.
 		onAudit: (workspaceId, event) => logFailure(reportAudit(db, workspaceId, event), "audit log"),
 		demo: demoEnabled(),

@@ -35,6 +35,7 @@ import { handleSyncRequest, isSyncRequest } from "./server/sync";
 import { handleUnsubscribeRequest, isUnsubscribeRequest } from "./server/unsubscribe";
 import { handleWorkRunRequest, isWorkRunRequest } from "./server/work-runs";
 import { retryWorkspaceDeletions } from "./server/workspace-deletion";
+import { retryRelinks } from "./server/workspace-relink";
 
 export { Backup } from "./server/backup";
 export { RateLimiter } from "./server/rate-limit";
@@ -88,7 +89,8 @@ async function route(request: Request, nonce: string): Promise<Response> {
 	const externalMetadata = externalMcpMetadata(request);
 	if (externalMetadata) return externalMetadata;
 	// Uploads stream to R2 as they arrive, without TanStack Start reading the body first.
-	if (isFileRequest(url)) return handleFileRequest(request);
+	// Finished even when the visitor leaves, so a cut-off upload still gives its reservation back.
+	if (isFileRequest(url)) return finishAnswer(handleFileRequest(request));
 	// GitHub signs the raw body, so it reaches the workspace unread.
 	if (isGitHubAppRequest(url)) return handleGitHubAppRequest(request);
 	if (isGitHubRequest(url)) return handleGitHubRequest(request);
@@ -138,7 +140,11 @@ export default {
 		}
 		// What workspaces have yet to hear about people who left. Both run, and either fails the step.
 		await runDailyStep(db, "erasures", async () => {
-			const results = await Promise.allSettled([retryErasures(db), retryMemberships(db)]);
+			const results = await Promise.allSettled([
+				retryErasures(db),
+				retryMemberships(db),
+				retryRelinks(db),
+			]);
 			for (const result of results) if (result.status === "rejected") throw result.reason;
 		});
 		// Connection rows have their own cleanup, including changes in the workspace object.
