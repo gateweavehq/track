@@ -27,6 +27,7 @@ export {
 	MEMBER_HEADER,
 	type MutateResult,
 	RETENTION,
+	type RequesterOfRequest,
 	SESSION_HEADER,
 	type SendResult,
 	type SocketSession,

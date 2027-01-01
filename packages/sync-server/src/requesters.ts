@@ -1,4 +1,9 @@
-import { INTAKE_EMAIL_ACTOR_ID, type WebhookActor } from "@gateweave/track-protocol";
+import {
+	INTAKE_EMAIL_ACTOR_ID,
+	MENTION_SCHEME,
+	renameMentions,
+	type WebhookActor,
+} from "@gateweave/track-protocol";
 import { email, maxChars, minChars, userText } from "@gateweave/track-protocol/valibot";
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import * as v from "valibot";
@@ -7,7 +12,7 @@ import { emailDeliveryId } from "./email-deliveries";
 import { notifyOfReply } from "./inbox";
 import { ChangeSet, type WriteResult } from "./log";
 import { indexComment } from "./search";
-import { type Db, toComment } from "./state";
+import { type Db, isForgotten, toComment } from "./state";
 import { isSealedSecret, sealedKeyId, type WebhookSealer } from "./webhook-secrets";
 import { queueDeliveries } from "./webhooks";
 
@@ -18,6 +23,8 @@ const REPLY_KEY = /^[a-z2-7]{26}$/;
 
 /** A decision on a request, for the person who filed it through a form or by email. */
 export interface RequesterNotice {
+	/** The request the decision is on. */
+	issueId: string;
 	workspaceId: string;
 	email: string;
 	accepted: boolean;
@@ -68,9 +75,68 @@ export function noteDecision(
 	return row !== undefined;
 }
 
+/**
+ * Keeps that a decision's email did not go, with its reply, for a person to send it once more. A
+ * newer decision that waits for the sweep keeps its own reply. Somebody named in the reply may have
+ * deleted their account while the email was on its way, so their name is taken out again.
+ */
+export function keepUnsent(db: Db, issueId: string, unsent: UnsentNotice, reply: string | null) {
+	let text = reply;
+	if (text?.includes(MENTION_SCHEME)) {
+		for (const member of db.select().from(schema.members).all()) {
+			if (isForgotten(member))
+				text = renameMentions(text, { id: member.userId, name: member.name });
+		}
+	}
+	setReply(db, issueId, text);
+	const row = { key: unsentKey(issueId), value: JSON.stringify(unsent) };
+	db.insert(schema.meta)
+		.values(row)
+		.onConflictDoUpdate({ target: schema.meta.key, set: { value: row.value } })
+		.run();
+}
+
+/** The email went, so neither the note nor the reply is kept. */
+export function forgetUnsent(db: Db, issueId: string): void {
+	setReply(db, issueId, null);
+	db.delete(schema.meta)
+		.where(eq(schema.meta.key, unsentKey(issueId)))
+		.run();
+}
+
+/** The decision on a request whose email did not go. */
+export function readUnsent(db: Db, issueId: string): UnsentNotice | null {
+	const row = db
+		.select()
+		.from(schema.meta)
+		.where(eq(schema.meta.key, unsentKey(issueId)))
+		.get();
+	return row ? (JSON.parse(row.value) as UnsentNotice) : null;
+}
+
+/**
+ * A decision whose email did not go, by issue in `meta`, so that it moves with the workspace. Its
+ * reply stays in the requester's row, which goes with the request.
+ */
+export interface UnsentNotice {
+	accepted: boolean;
+	at: number;
+}
+const unsentKey = (issueId: string) => `requester-unsent:${issueId}`;
+
+function setReply(db: Db, issueId: string, reply: string | null): void {
+	db.update(schema.requesters)
+		.set({ reply })
+		.where(and(eq(schema.requesters.issueId, issueId), isNull(schema.requesters.notice)))
+		.run();
+}
+
 /** Forgets who filed a deleted request, so nobody is told of it. */
 export function forgetRequester(db: Db, issueId: string): void {
 	db.delete(schema.requesters).where(eq(schema.requesters.issueId, issueId)).run();
+	db.delete(schema.meta)
+		.where(eq(schema.meta.key, unsentKey(issueId)))
+		.run();
 }
 
 /** Whether a decision waits to be emailed. */
@@ -109,6 +175,21 @@ export function readRequesterNotices(db: Db): RequesterNoticeRow[] {
 		.innerJoin(schema.teams, eq(schema.teams.id, schema.issues.teamId))
 		.where(isNotNull(schema.requesters.notice))
 		.all();
+}
+
+/** Who filed one request, with its title and team, whatever the state of its notice. */
+export function readRequester(db: Db, issueId: string): RequesterNoticeRow | undefined {
+	return db
+		.select({
+			requester: schema.requesters,
+			title: schema.issues.title,
+			team: schema.teams.name,
+		})
+		.from(schema.requesters)
+		.innerJoin(schema.issues, eq(schema.issues.id, schema.requesters.issueId))
+		.innerJoin(schema.teams, eq(schema.teams.id, schema.issues.teamId))
+		.where(eq(schema.requesters.issueId, issueId))
+		.get();
 }
 
 /** The key a notice's reply address carries, with what the requester's row stores for it. */
@@ -197,6 +278,7 @@ export function writeRequesterNotices(
 			.get();
 		if (!updated) continue;
 		notices.push({
+			issueId: requester.issueId,
 			workspaceId: requester.workspaceId,
 			email: requester.email,
 			accepted: notice === "accepted",

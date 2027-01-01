@@ -81,6 +81,8 @@ export interface AuthConfig {
 	onAudit?: (workspaceId: string, event: GatewayAuditEvent) => Promise<void>;
 	/** Called in the background after someone deletes their account. */
 	onAccountDeleted?: (userId: string) => Promise<void>;
+	/** The deployment's privacy page, named where the only owner of a workspace is refused. */
+	privacyPolicy?: string;
 	/** Called after a user's profile changes. */
 	onUserUpdated?: (userId: string) => Promise<void>;
 	/**
@@ -847,6 +849,7 @@ export function createAuth(config: AuthConfig) {
 				db: config.db,
 				mailer: config.mailer,
 				onAccountDeleted: config.onAccountDeleted,
+				privacyPolicy: config.privacyPolicy,
 			}),
 			...(config.oidc ? oidcSignIn(config.db, config.oidc) : []),
 			...(config.mcpResource
