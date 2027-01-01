@@ -244,3 +244,13 @@ export const externalMcpAudit = sqliteTable(
 		index("externalMcpAudit_workspace_created_idx").on(table.workspaceSlug, table.createdAt),
 	],
 );
+
+/**
+ * The last run of each step of the daily cron: when it ran and whether it worked. `GET /health/jobs`
+ * reads it, names and ages only, so a status page can see a step that stopped.
+ */
+export const jobRun = sqliteTable("job_run", {
+	name: text("name").primaryKey(),
+	lastRunAt: integer("last_run_at").notNull(),
+	ok: integer("ok", { mode: "boolean" }).notNull(),
+});

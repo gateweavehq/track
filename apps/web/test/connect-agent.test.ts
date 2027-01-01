@@ -1117,6 +1117,33 @@ describe("taking back a connection whose code is not used", () => {
 		expect(event?.detail).toMatchObject({ origin: asker });
 	});
 
+	it("a sweep that fails fails the daily run's step, and no approval", async () => {
+		const { owner, workspaceId, slug } = await setUp("sweep-fails");
+		await allow(owner, slug, newVerifier());
+		await expireCodes();
+		const [stuck] = await codeRows();
+		const swept = () =>
+			track.db.prepare("SELECT ok FROM job_run WHERE name = 'connections'").first("ok");
+		// The row can't be claimed for now.
+		await track.db
+			.prepare(
+				`CREATE TRIGGER test_keep_code BEFORE UPDATE ON verification WHEN OLD.identifier = '${stuck?.identifier}' BEGIN SELECT RAISE(ABORT, 'broken for a test'); END`,
+			)
+			.run();
+		try {
+			await track.runScheduled();
+			expect(await swept()).toBe(0);
+			await allow(owner, slug, newVerifier());
+			expect(await agentCount(workspaceId)).toBe(2);
+		} finally {
+			await track.db.prepare("DROP TRIGGER test_keep_code").run();
+		}
+		await expireCodes();
+		await track.runScheduled();
+		expect(await swept()).toBe(1);
+		expect(await agentCount(workspaceId)).toBe(0);
+	});
+
 	it("still takes back after an older Worker cleared expired verifications", async () => {
 		const { owner, workspaceId, slug } = await setUp("kept-past-cleanup");
 		await allow(owner, slug, newVerifier());

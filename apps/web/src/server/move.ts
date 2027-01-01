@@ -24,20 +24,25 @@ const FORGETS_PER_RUN = 3;
 /**
  * Moves workspaces whose Durable Object is outside the deployment's jurisdiction into it, the
  * oldest first, a few each run. Each is paused for the seconds its copy takes. The old object is
- * sealed at once, and the daily run deletes its copy once the move is at least a week old.
+ * sealed at once, and the daily run deletes its copy once the move is at least a week old. One that
+ * fails leaves the others their turn, then fails the run's step.
  */
 export async function moveWorkspaces(db: Database): Promise<void> {
 	const target = configuredJurisdiction();
 	// Forgetting first: a large move can use up the run's subrequests, and a copy waiting to be
 	// deleted matters more than a move, which the next run makes as well.
-	await forgetMovedCopies(db);
-	if (target) await moveIntoJurisdiction(db, target);
+	const unforgotten = await forgetMovedCopies(db);
+	const unmoved = target ? await moveIntoJurisdiction(db, target) : 0;
+	if (unforgotten + unmoved > 0) {
+		throw new Error(`${unmoved} moves and ${unforgotten} old copies failed`);
+	}
 }
 
+/** Returns how many didn't move. */
 async function moveIntoJurisdiction(
 	db: Database,
 	target: DurableObjectJurisdiction,
-): Promise<void> {
+): Promise<number> {
 	const elsewhere = await db
 		.select({
 			workspaceId: schema.organization.id,
@@ -61,6 +66,7 @@ async function moveIntoJurisdiction(
 		.orderBy(asc(schema.organization.createdAt))
 		.limit(MOVES_PER_RUN)
 		.all();
+	let failed = 0;
 	for (const workspace of elsewhere) {
 		const started = Date.now();
 		try {
@@ -77,11 +83,14 @@ async function moveIntoJurisdiction(
 			);
 		} catch (error) {
 			console.error(`move: workspace ${workspace.workspaceId} didn't move to ${target}`, error);
+			failed++;
 		}
 	}
+	return failed;
 }
 
-async function forgetMovedCopies(db: Database): Promise<void> {
+/** Returns how many weren't forgotten. */
+async function forgetMovedCopies(db: Database): Promise<number> {
 	const location = schema.workspaceLocation;
 	const copies = await db
 		.select()
@@ -97,6 +106,7 @@ async function forgetMovedCopies(db: Database): Promise<void> {
 		.orderBy(sql`random()`)
 		.limit(FORGETS_PER_RUN)
 		.all();
+	let failed = 0;
 	for (const { workspaceId, jurisdiction, movedFrom, movedAt } of copies) {
 		if (movedFrom === null || movedAt === null) continue;
 		if (movedFrom === jurisdiction) {
@@ -119,8 +129,10 @@ async function forgetMovedCopies(db: Database): Promise<void> {
 				.run();
 		} catch (error) {
 			console.error(`move: workspace ${workspaceId}'s old copy wasn't forgotten`, error);
+			failed++;
 		}
 	}
+	return failed;
 }
 
 async function recordMove(db: Database, from: WorkspaceRef, to: string): Promise<void> {

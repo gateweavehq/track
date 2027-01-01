@@ -471,6 +471,34 @@ describe("on the demo deployment", () => {
 		expect((await openDemo(track, "2001:db8:77:2::1")).failed).toBe(false);
 	}, 60_000);
 
+	it("a sandbox that can't be deleted fails the cleanup's step, until it goes", async () => {
+		const visitor = await startVisitor(track, "192.0.2.20");
+		const org = await workspaceId(track, visitor.slug);
+		const user = (await session(track, visitor.cookie))?.user.id;
+		await track.db
+			.prepare('update "user" set created_at = ? where id = ?')
+			.bind(Date.now() - DAY_MS - 60_000, user)
+			.run();
+		const cleanedUp = () =>
+			track.db.prepare("select ok from job_run where name = 'demo-cleanup'").first("ok");
+		await track.db
+			.prepare(
+				"CREATE TRIGGER test_keep_org BEFORE DELETE ON organization BEGIN SELECT RAISE(ABORT, 'broken for a test'); END",
+			)
+			.run();
+		try {
+			await track.runScheduled();
+		} finally {
+			await track.db.prepare("DROP TRIGGER test_keep_org").run();
+		}
+		expect(await count(track, `"organization" where id = '${org}'`)).toBe(1);
+		expect(await cleanedUp()).toBe(0);
+
+		await track.runScheduled();
+		expect(await count(track, `"organization" where id = '${org}'`)).toBe(0);
+		expect(await cleanedUp()).toBe(1);
+	});
+
 	it("deletes sandboxes and visitors a day old, and nothing else", async () => {
 		const old = await startVisitor(track, "192.0.2.10");
 		const lagging = await startVisitor(track, "192.0.2.11");

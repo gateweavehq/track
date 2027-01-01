@@ -20,6 +20,7 @@ import {
 	refuseProductionTurnstileTestKeys,
 } from "./server/intake-form";
 import { handleIntakeKeysRequest, isIntakeKeysRequest } from "./server/intake-keys";
+import { handleJobsHealth, runDailyStep } from "./server/jobs";
 import { handleMcpRequest, isMcpRequest, mcpProtectedMetadata } from "./server/mcp";
 import {
 	externalMcpMetadata,
@@ -57,8 +58,17 @@ function notSetUp() {
 }
 
 async function route(request: Request, nonce: string): Promise<Response> {
-	if (!isSetUp()) return notSetUp();
 	const url = new URL(request.url);
+	// Before the set-up check: a status page asks even a deployment without a database, and gets 503.
+	if (url.pathname === "/health/jobs" && request.method === "GET") {
+		return env.DB
+			? handleJobsHealth(db, demoEnabled())
+			: Response.json(
+					{ ok: false, jobs: [] },
+					{ status: 503, headers: { "cache-control": "public, max-age=60" } },
+				);
+	}
+	if (!isSetUp()) return notSetUp();
 	if (url.pathname === approvalReceiptJwksPath) {
 		return handleApprovalReceiptJwks(request, env.TRACK_APPROVAL_RECEIPT_KEYS);
 	}
@@ -114,19 +124,24 @@ export default {
 	},
 	// Every deployment clears what is past its time once a day. The demo's Cron Trigger runs every 10
 	// minutes instead, and deletes its visitors first, the promise it has to keep.
+	// Each step has its own catch, so one that throws leaves the others to run, and keeps its last run
+	// for GET /health/jobs.
 	async scheduled() {
 		if (demoEnabled()) {
-			const { cleanUpDemo } = await import("./server/demo/cleanup");
-			await cleanUpDemo();
+			await runDailyStep(db, "demo-cleanup", async () => {
+				const { cleanUpDemo } = await import("./server/demo/cleanup");
+				const { failed } = await cleanUpDemo();
+				if (failed > 0) throw new Error(`${failed} workspaces could not be deleted`);
+			});
 		}
-		await retryErasures(db);
+		await runDailyStep(db, "erasures", () => retryErasures(db));
 		// Connection rows have their own cleanup, including changes in the workspace object.
-		await sweepAllConnections();
-		await pruneExpired(db);
+		await runDailyStep(db, "connections", () => sweepAllConnections());
+		await runDailyStep(db, "prune", () => pruneExpired(db));
 		// What a deleted workspace left, if its request couldn't finish it. Before the moves, which
 		// can use up the run's subrequests.
-		await retryWorkspaceDeletions(db);
+		await runDailyStep(db, "workspace-deletions", () => retryWorkspaceDeletions(db));
 		// Last, as a workspace it moves is paused for a few seconds.
-		await moveWorkspaces(db);
+		await runDailyStep(db, "moves", () => moveWorkspaces(db));
 	},
 } satisfies ExportedHandler<Cloudflare.Env>;

@@ -111,7 +111,7 @@ it("keeps the pointer on failure, continues with other copies and retries on the
 	});
 	const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 	try {
-		await moveWorkspaces(db);
+		await expect(moveWorkspaces(db)).rejects.toThrow("0 moves and 1 old copies failed");
 
 		expect(logged).toHaveBeenCalledWith(expect.stringContaining("failed"), expect.any(Error));
 		expect(await where("failed")).toMatchObject({ movedFrom: "us" });
@@ -189,12 +189,40 @@ it("doesn't let copies that keep failing hold up the others", async () => {
 	try {
 		// The chance that "fine" is left out of 30 random draws of three from four is 4^-30.
 		for (let run = 0; run < 30 && (await where("fine"))?.movedFrom !== null; run++) {
-			await moveWorkspaces(db);
+			// A run with a copy that failed throws at its end.
+			await moveWorkspaces(db).catch(() => {});
 		}
 		expect(await where("fine")).toMatchObject({ movedFrom: null });
 		expect(await where("stuck-1")).toMatchObject({ movedFrom: "us" });
 	} finally {
 		logged.mockRestore();
+	}
+});
+
+it("moves the others when one doesn't move, or an old copy isn't forgotten, then fails", async () => {
+	env.DURABLE_OBJECT_JURISDICTION = "eu";
+	for (const [index, id] of ["stuck", "fine"].entries()) {
+		await db
+			.insert(schema.organization)
+			.values({ id, name: id, slug: id, createdAt: new Date(index * DAY) })
+			.run();
+	}
+	await moved("old", 8, "us");
+	moveForget.mockRejectedValue(new Error("Unavailable"));
+	moveWorkspace.mockRejectedValueOnce(new Error("Unavailable"));
+	moveWorkspace.mockImplementation(async (_from, _to, { record }) => {
+		await record();
+		return { finished: false, rows: 1, tables: 1, version: 1 };
+	});
+	const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+	const said = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		await expect(moveWorkspaces(db)).rejects.toThrow("1 moves and 1 old copies failed");
+		expect(await where("stuck")).toBeUndefined();
+		expect(await where("fine")).toMatchObject({ jurisdiction: "eu" });
+	} finally {
+		logged.mockRestore();
+		said.mockRestore();
 	}
 });
 

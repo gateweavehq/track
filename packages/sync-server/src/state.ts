@@ -399,17 +399,19 @@ export function snapshotCaptureStats(storage: DurableObjectStorage): {
 }
 
 /** The alarm reclaims captures whose stream was lost with an object or gateway crash. */
-export function pruneSnapshotCaptures(storage: DurableObjectStorage, now: number): number | null {
-	let next: number | null = null;
+export function pruneSnapshotCaptures(storage: DurableObjectStorage, now: number): void {
 	for (const [key, meta] of captureMetadata(storage)) {
-		if (meta.until > now) {
-			next = Math.min(next ?? meta.until, meta.until);
-			continue;
-		}
+		if (meta.until > now) continue;
 		const id = key.slice(META_PREFIX.length);
 		for (let i = 0; i < meta.chunks; i++) storage.kv.delete(captureKey(id, i));
 		storage.kv.delete(key);
 	}
+}
+
+/** When the next spooled capture runs out, without reclaiming any. */
+export function nextSnapshotExpiry(storage: DurableObjectStorage): number | null {
+	let next: number | null = null;
+	for (const [, meta] of captureMetadata(storage)) next = Math.min(next ?? meta.until, meta.until);
 	return next;
 }
 
