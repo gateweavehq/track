@@ -18,6 +18,7 @@ import {
 	type GitHubConnection,
 	gatewayAuditEvent,
 	type HelloMessage,
+	type InsightIssue,
 	type Issue,
 	type IssueDetails,
 	type IssueRelation,
@@ -937,7 +938,7 @@ export class WorkspaceDO extends DurableObject {
 	}
 
 	/** A team's or a project's issues and their status changes, for insights. */
-	insightSource(scope: InsightScope): { issues: Issue[]; activities: Activity[] } {
+	insightSource(scope: InsightScope): { issues: InsightIssue[]; activities: Activity[] } {
 		return findInsightSource(this.#db, insightScope.parse(scope));
 	}
 

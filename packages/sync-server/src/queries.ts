@@ -4,6 +4,7 @@ import {
 	type CommentRouting,
 	type Cycle,
 	compareStatuses,
+	type InsightIssue,
 	type Issue,
 	type IssueRelation,
 	type IssueStatus,
@@ -356,17 +357,27 @@ export type InsightScope = { teamId: string } | { projectId: string };
 export function findInsightSource(
 	db: Db,
 	scope: InsightScope,
-): { issues: Issue[]; activities: Activity[] } {
+): { issues: InsightIssue[]; activities: Activity[] } {
 	const inScope =
 		"teamId" in scope
 			? eq(schema.issues.teamId, scope.teamId)
 			: eq(schema.issues.projectId, scope.projectId);
-	const issues = db
-		.select()
+	// Only the fields insights read, in one query: no description, no field stamps, and no
+	// protection lookup per issue (WEB-352).
+	const issues: InsightIssue[] = db
+		.select({
+			id: schema.issues.id,
+			teamId: schema.issues.teamId,
+			projectId: schema.issues.projectId,
+			status: schema.issues.status,
+			assigneeId: schema.issues.assigneeId,
+			labelIds: schema.issues.labelIds,
+			createdAt: schema.issues.createdAt,
+			intake: schema.issues.intake,
+		})
 		.from(schema.issues)
 		.where(and(inScope, isNull(schema.issues.deletedAt)))
-		.all()
-		.map((row) => toIssue(row, isOutboundExcluded(db, row.id)));
+		.all();
 	const activities = db
 		.select({ activity: schema.activities })
 		.from(schema.activities)

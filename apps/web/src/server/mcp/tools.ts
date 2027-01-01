@@ -7,6 +7,7 @@ import {
 	cycleState,
 	dayIn,
 	effectiveCommentRouting,
+	type InsightIssue,
 	type Issue,
 	type IssuePriority,
 	type IssueRelation,
@@ -107,7 +108,7 @@ export interface WorkspaceAccess {
 	/** A live project's updates, the latest first. */
 	projectUpdates(projectId: string): Promise<ProjectUpdate[]>;
 	/** A team's or a project's live issues, archived ones too, and their status changes. */
-	insightSource(scope: InsightScope): Promise<{ issues: Issue[]; activities: Activity[] }>;
+	insightSource(scope: InsightScope): Promise<{ issues: InsightIssue[]; activities: Activity[] }>;
 	/** A live issue's open proposals, oldest first. */
 	proposals(issueId: string): Promise<Proposal[]>;
 	/** A live issue's relations, from either side, oldest first. */
