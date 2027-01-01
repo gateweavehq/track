@@ -5,6 +5,7 @@ import { type FormEvent, useRef, useState } from "react";
 import { toast } from "sonner";
 import { MemberAvatar } from "#/components/members/member-avatar";
 import { InvitationNotice, resentNotice } from "#/components/settings/invitation-notice";
+import { StoppedRules } from "#/components/settings/stopped-rules";
 import { Button } from "#/components/ui/button";
 import {
 	DropdownMenu,
@@ -440,6 +441,7 @@ function MemberRow({ member, lastOwner }: { member: WorkspaceMember; lastOwner: 
 					They lose access to {workspaceName} right away. Issues they created or were assigned keep
 					their name.
 					{member.role !== "member" && " Invitations they sent that nobody has taken stop working."}
+					<StoppedRules use={{ kind: "member", id: member.userId }} />
 				</ConfirmDialog>
 			)}
 			{confirming === "leave" && (
@@ -452,6 +454,7 @@ function MemberRow({ member, lastOwner }: { member: WorkspaceMember; lastOwner: 
 					You lose access right away, and this browser forgets the workspace. To come back, ask an
 					admin for a new invitation.
 					{isAdmin(myRole) && " Invitations you sent that nobody has taken stop working."}
+					<StoppedRules use={{ kind: "member", id: member.userId }} />
 				</ConfirmDialog>
 			)}
 		</li>

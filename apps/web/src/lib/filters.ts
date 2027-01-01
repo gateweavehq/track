@@ -47,6 +47,14 @@ export function activeFilters(filters: IssueFilters, targets: FilterTargets): Is
 	});
 }
 
+/** Whether a filter names something that is gone, so that `active` leaves it out. */
+export function lostFilters(filters: IssueFilters, active: IssueFilters): boolean {
+	return Object.entries(filters).some(([key, value]) => {
+		const left = active[key as IssueFilterKey];
+		return Array.isArray(value) && new Set<unknown>(value).size > (left?.length ?? 0);
+	});
+}
+
 function kept<T>(values: readonly T[] | undefined, resolves: (value: T) => boolean = () => true) {
 	const left = [...new Set(values)].filter(resolves);
 	return left.length > 0 ? left : undefined;

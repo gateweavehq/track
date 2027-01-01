@@ -48,6 +48,7 @@ test("R17: an admin sets the assignee separately after seeing the source warning
 		.filter({ hasText: original.slice(0, 12) })
 		.getByRole("button", { name: "Revoke" })
 		.click();
+	await page.getByRole("dialog").getByRole("button", { name: "Revoke" }).click();
 	await expect(source.getByRole("button", { name: "Revoke" })).toHaveCount(1);
 	expect((await send(original)).status()).toBe(404);
 	expect((await send(replacement)).status()).toBe(200);

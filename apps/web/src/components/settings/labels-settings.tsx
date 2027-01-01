@@ -6,6 +6,7 @@ import { Check, Plus } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import * as v from "valibot";
 import { LabelDot } from "#/components/issues/labels";
+import { StoppedRules } from "#/components/settings/stopped-rules";
 import { Button } from "#/components/ui/button";
 import {
 	Dialog,
@@ -92,6 +93,7 @@ export function LabelsSettings() {
 					onClose={() => setDeleting(null)}
 				>
 					{removalNote(counts.get(deleting.id) ?? 0)}
+					<StoppedRules use={{ kind: "label", id: deleting.id }} />
 				</ConfirmDialog>
 			)}
 		</section>
