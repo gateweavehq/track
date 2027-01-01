@@ -8,6 +8,30 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.66.4] - 2027-01-01
+
+A failing step no longer stops the rest of the timed work, and you can watch the jobs from outside.
+
+### Added
+
+- **`GET /health/jobs`** says for each timed job when it last ran and whether it worked: names, ages and states, nothing else.
+  It answers 200 when all are well and 503 otherwise, so any monitor can watch it.
+
+### Fixed
+
+- **Workspaces.** When one step of a workspace's timed work failed, the later steps did not run. Each step now runs on its own,
+  and one that fails is tried again after a pause that grows from 5 minutes to 6 hours.
+- **The daily run.** One step that failed stopped the ones after it. Now every step has its turn, and one that did not do
+  its work is shown as failed instead of passing as done.
+- **Deleted accounts.** Deletions that wait for their next try can no longer hide one that is due.
+
+All in [#664](https://github.com/gateweavehq/track/pull/664).
+
+### If you run your own
+
+- Migration `0025` adds one table and runs with the deploy. No new setting.
+- `/health/jobs` answers 503 until each job has run once after the upgrade, at most a day.
+
 ## [0.66.3] - 2027-01-01
 
 One press makes one, for people and for agents.
