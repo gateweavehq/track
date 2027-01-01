@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { eq } from "drizzle-orm";
 import {
 	attachmentName,
 	attachmentPath,
@@ -10,6 +11,7 @@ import { db, getAuth } from "./auth";
 import { hasAgentKey } from "./auth/agents";
 import { MCP_SCOPE } from "./auth/config";
 import { hasConsent } from "./auth/grants";
+import { schema } from "./db";
 import { demoEnabled } from "./demo/mode";
 import { releaseFileStorage, reserveFileStorage } from "./file-quota";
 import { findMembershipById } from "./workspaces";
@@ -131,7 +133,34 @@ async function upload(
 		const winner = await bucket.head(key);
 		return winner ? taken(winner, userId) : error(503, "Try the upload again");
 	}
+	if (await removedWithWorkspace(bucket, workspaceId, key)) return error(404, "Not found");
 	return Response.json({ size: length }, { status: 201 });
+}
+
+/**
+ * Deletes a file just stored when its workspace was deleted while it arrived: that deletion may
+ * have listed the files before this one was there, and nothing else would delete it. Says whether
+ * it did. The space is not given back, as reaching the workspace's object would make it again.
+ */
+export async function removedWithWorkspace(
+	bucket: R2Bucket,
+	workspaceId: string,
+	key: string,
+): Promise<boolean> {
+	try {
+		const workspace = await db
+			.select({ id: schema.organization.id })
+			.from(schema.organization)
+			.where(eq(schema.organization.id, workspaceId))
+			.get();
+		if (workspace) return false;
+		await bucket.delete(key);
+		return true;
+	} catch {
+		// The file is stored either way, so a look that fails does not fail the upload.
+		console.error("files: a stored file's workspace could not be checked");
+		return false;
+	}
 }
 
 /**
