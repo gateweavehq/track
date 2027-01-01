@@ -8,12 +8,15 @@ type Load = () => Promise<Renderer>;
 
 const FIRST_WAIT_MS = 1_000;
 const LONGEST_WAIT_MS = 60_000;
+/** After this many refusals in a row with a connection, the chunk is gone: asking again is no use. */
+const ATTEMPTS = 5;
 
 // The Markdown renderer is most of a chunk on its own, and only issue pages need it, so it loads
 // with the first of them instead of with every page. Until it arrives the text shows as written.
 // It can fail to: with the connection gone before the service worker has the page, or in a tab
 // open since before a release that removed the chunk. Then the text stays as written rather than
-// ending in an error screen, and the renderer is asked for again until it comes.
+// ending in an error screen, and the renderer is asked for again until it comes, or until it is
+// clear that only loading the page again will bring it.
 export function loadMarkdownView(
 	load: Load = () => import("./markdown-view"),
 ): Promise<{ default: ComponentType<Parameters<View>[0]> }> {
@@ -29,6 +32,8 @@ const MarkdownView = lazy(() => loadMarkdownView());
 
 function askUntilLoaded(load: Load) {
 	let loaded: View | undefined;
+	let gone = false;
+	let refused = 0;
 	// One request at a time for all the texts of a page, and none while no page shows one.
 	const waiting = new Set<() => void>();
 	let wait = FIRST_WAIT_MS;
@@ -40,6 +45,13 @@ function askUntilLoaded(load: Load) {
 				loaded = (await load()).MarkdownView;
 				for (const show of waiting) show();
 			} catch {
+				// Without a connection there is nothing to learn: it may well come once there is one.
+				if (navigator.onLine !== false) refused++;
+				if (refused >= ATTEMPTS) {
+					gone = true;
+					for (const show of waiting) show();
+					return;
+				}
 				wait = Math.min(wait * 2, LONGEST_WAIT_MS);
 				timer = undefined;
 				if (waiting.size > 0) askLater();
@@ -48,13 +60,13 @@ function askUntilLoaded(load: Load) {
 	};
 	const subscribe = (show: () => void) => {
 		waiting.add(show);
-		if (!loaded && timer === undefined) askLater();
+		if (!loaded && !gone && timer === undefined) askLater();
 		return () => {
 			waiting.delete(show);
 		};
 	};
 
-	return { subscribe, view: () => loaded };
+	return { subscribe, view: () => loaded ?? (gone ? ("gone" as const) : undefined) };
 }
 
 function AsWrittenUntilLoaded({
@@ -62,6 +74,14 @@ function AsWrittenUntilLoaded({
 	...props
 }: Parameters<View>[0] & { later: ReturnType<typeof askUntilLoaded> }) {
 	const Loaded = useSyncExternalStore(later.subscribe, later.view, () => undefined);
+	if (Loaded === "gone") {
+		return (
+			<>
+				<AsWritten {...props} />
+				<p className="text-xs text-muted-foreground">Reload the page to see formatting.</p>
+			</>
+		);
+	}
 	return Loaded ? <Loaded {...props} /> : <AsWritten {...props} />;
 }
 

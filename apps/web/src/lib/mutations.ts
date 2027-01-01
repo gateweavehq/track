@@ -170,7 +170,10 @@ export function batchFailure(
 function notSent(error: unknown) {
 	if (error instanceof Error && (error.name === "ValiError" || error.name === "ZodError"))
 		toast.error("That change is not valid");
-	else toast.error("This tab has stopped syncing", { description: "Reload the page to go on." });
+	else
+		toast.error("This tab has stopped syncing", {
+			description: "Copy your text, then reload the page to go on.",
+		});
 }
 
 function reasonOf(error: unknown): string {

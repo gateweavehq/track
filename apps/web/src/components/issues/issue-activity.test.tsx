@@ -6,10 +6,12 @@ import {
 	MAX_BATCH_UNDO_ACTIVITIES,
 	type Member,
 } from "@gateweave/track-protocol";
+import { MutationError } from "@gateweave/track-sync-client";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceProvider } from "#/components/workspace/context";
+import { forgetDrafts, keepRefusedComment, writeDraft } from "#/lib/drafts";
 import { CommentEditDescription, IssueActivity } from "./issue-activity";
 
 let activities: Activity[] = [];
@@ -46,6 +48,7 @@ afterEach(() => {
 	members = new Map();
 	window.location.hash = "";
 	mutate.mockReset();
+	sessionStorage.clear();
 	vi.useRealTimers();
 });
 
@@ -485,5 +488,72 @@ describe("the agent log", () => {
 		cleanup();
 		comments = comments.filter((row) => row.id === "person");
 		expect(renderActivity(issue).queryByRole("button", { name: /Agent log/ })).toBeNull();
+	});
+});
+
+// A release can take the page away while someone types (a new protocol, a missing file).
+describe("comment text that has not been sent", () => {
+	const issue = {
+		id: "issue-1",
+		teamId: "team-1",
+		creatorId: "owner",
+		createdAt: 1,
+		undoFieldVersions: {},
+	} as unknown as Issue;
+	const box = (page: ReturnType<typeof render>, name: string) =>
+		page.getByRole("textbox", { name }) as HTMLTextAreaElement;
+
+	it("is there again when the page is loaded again, until it is sent", () => {
+		const first = renderActivity(issue);
+		fireEvent.change(box(first, "Comment"), { target: { value: "Half a thought" } });
+		cleanup();
+
+		const second = renderActivity(issue);
+		expect(box(second, "Comment").value).toBe("Half a thought");
+		fireEvent.click(second.getByRole("button", { name: "Comment" }));
+		expect(mutate).toHaveBeenCalledTimes(1);
+		cleanup();
+
+		expect(box(renderActivity(issue), "Comment").value).toBe("");
+		expect(sessionStorage.length).toBe(0);
+	});
+
+	it("opens an unsaved edit again, and forgets it when cancelled", () => {
+		comments = [
+			{
+				id: "c1",
+				issueId: issue.id,
+				authorId: "owner",
+				body: "Old words",
+				createdAt: 1,
+				updatedAt: 1,
+			} as unknown as Comment,
+		];
+		sessionStorage.setItem("track:draft:owner:edit:issue-1:c1", "New words");
+		const page = renderActivity(issue);
+		expect(box(page, "Edit comment").value).toBe("New words");
+		fireEvent.click(page.getByRole("button", { name: "Cancel" }));
+		expect(sessionStorage.length).toBe(0);
+	});
+
+	it("comes back to the box when a stored comment can no longer be sent", () => {
+		const page = renderActivity(issue);
+		fireEvent.change(box(page, "Comment"), { target: { value: "Typed since" } });
+		const stored = { name: "comment.create", args: { issueId: issue.id, body: "Typed before" } };
+		let refusal: MutationError | undefined;
+		act(() => {
+			refusal = keepRefusedComment(
+				"owner",
+				new MutationError("invalid", "cannot read", stored, true),
+			);
+		});
+		expect(box(page, "Comment").value).toBe("Typed since\n\nTyped before");
+		expect(refusal?.message).toContain("in the comment box");
+	});
+
+	it("goes away at sign-out", () => {
+		writeDraft("owner", "new:issue-1", "Mine");
+		forgetDrafts();
+		expect(box(renderActivity(issue), "Comment").value).toBe("");
 	});
 });

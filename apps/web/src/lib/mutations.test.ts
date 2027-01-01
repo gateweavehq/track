@@ -61,7 +61,7 @@ describe("sendBatch", () => {
 		} as unknown as SyncClient;
 		expect(send(closed, change("ENG-1").mutation)).toBe(false);
 		expect(toast.error).toHaveBeenLastCalledWith("This tab has stopped syncing", {
-			description: "Reload the page to go on.",
+			description: "Copy your text, then reload the page to go on.",
 		});
 	});
 });
