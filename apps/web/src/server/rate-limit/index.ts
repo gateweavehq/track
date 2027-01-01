@@ -309,6 +309,57 @@ export async function allowExternalMcpCall(
 }
 
 /**
+ * Emails one workspace sends in a day to people who filed a request, whatever their addresses. A
+ * busy team decides a few requests a day; this leaves room for a day of clearing a backlog.
+ */
+export const REQUESTER_EMAILS_PER_WORKSPACE: Rule[] = [{ window: 24 * 60 * 60, max: 100 }];
+
+/** Counts one email about a request's decision against its workspace. */
+export async function allowRequesterEmail(workspaceId: string): Promise<boolean> {
+	const key = `requester-email:${workspaceId}`;
+	return (await consumeDurably(key, REQUESTER_EMAILS_PER_WORKSPACE)).allowed;
+}
+
+/**
+ * Test deliveries one workspace's admins can ask for: setting a webhook up takes a handful, so 30
+ * at once, refilling over an hour, within 100 a day.
+ */
+export const WEBHOOK_TESTS_PER_WORKSPACE: Rule[] = [
+	{ window: 60 * 60, max: 30 },
+	{ window: 24 * 60 * 60, max: 100 },
+];
+
+/** Counts one test delivery against its workspace. */
+export function limitWebhookTests(workspaceId: string): Promise<Decision> {
+	return consumeDurably(`webhook-test:${workspaceId}`, WEBHOOK_TESTS_PER_WORKSPACE);
+}
+
+const MEGABYTE = 1024 * 1024;
+
+/**
+ * Megabytes one person, or one agent, can upload in a day, in every workspace together: 2 GB.
+ * Screenshots and documents come to tens of megabytes on a busy day, and one file is at most 25 MB.
+ */
+export const UPLOAD_MEGABYTES_PER_PERSON: Rule[] = [{ window: 24 * 60 * 60, max: 2048 }];
+
+/** Counts one upload of `bytes`, by whole megabytes, against the person who makes it. */
+export function limitUploads(userId: string, bytes: number): Promise<Decision> {
+	const megabytes = Math.max(1, Math.ceil(bytes / MEGABYTE));
+	return consumeDurably(`upload-mb:${userId}`, UPLOAD_MEGABYTES_PER_PERSON, megabytes);
+}
+
+/**
+ * Demo sandboxes all visitors together can open: 600 at once, refilling over an hour. The clean-up
+ * deletes up to 900 visitors an hour, so the demo never grows faster than it is cleared.
+ */
+export const DEMO_STARTS_IN_TOTAL: Rule[] = [{ window: 60 * 60, max: 600 }];
+
+/** Counts one demo sandbox against the demo as a whole. */
+export function limitAllDemoStarts(): Promise<Decision> {
+	return consumeDurably("demo-total", DEMO_STARTS_IN_TOTAL);
+}
+
+/**
  * Better Auth's rate limit storage. Better Auth counts per client address and path. Paths with
  * a rule of their own (sign-in, sign-up, password reset, invitations, OAuth) are counted in a
  * Durable Object, so their limits hold across every isolate and location; in memory, each
@@ -362,13 +413,13 @@ async function limiterFor(key: string) {
 	return objectsIn(env.RATE_LIMITER, configuredJurisdiction()).getByName(await sha256(key));
 }
 
-async function consumeDurably(key: string, rules: Rule[]): Promise<Decision> {
+async function consumeDurably(key: string, rules: Rule[], cost = 1): Promise<Decision> {
 	try {
-		return await (await limiterFor(key)).consume(rules);
+		return await (await limiterFor(key)).consume(rules, cost);
 	} catch (error) {
 		// Counting in this isolate alone is weaker, but better than refusing everyone or no one.
 		console.error("rate limit: Durable Object unavailable, counting in this isolate", error);
-		return local.consume(key, rules, Date.now());
+		return local.consume(key, rules, Date.now(), cost);
 	}
 }
 
