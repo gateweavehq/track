@@ -592,7 +592,11 @@ export function isForgotten(member: schema.MemberRow): boolean {
 	return member.email === "";
 }
 
-/** Inserts or refreshes a member. Emits an op only when something visible changed. */
+/**
+ * Inserts or refreshes a member, and makes someone who was removed a member again. Only a change of
+ * membership in D1 may ask for that; a request someone makes goes through `refreshMember`. Emits an
+ * op only when something visible changed.
+ */
 export function upsertMember(db: Db, profile: MemberProfile, now: number): WriteResult {
 	const changes = new ChangeSet(db, null, now);
 	const existing = db
@@ -620,6 +624,20 @@ export function upsertMember(db: Db, profile: MemberProfile, now: number): Write
 		.run();
 	changes.put("member", toMember(row));
 	return changes.result();
+}
+
+/**
+ * Inserts or refreshes the member a request came with, and leaves someone who was removed as they
+ * are: a request checked before the removal can arrive after it.
+ */
+export function refreshMember(db: Db, profile: MemberProfile, now: number): WriteResult {
+	const existing = db
+		.select({ removedAt: schema.members.removedAt })
+		.from(schema.members)
+		.where(eq(schema.members.userId, profile.id))
+		.get();
+	if (existing && existing.removedAt !== null) return new ChangeSet(db, null, now).result();
+	return upsertMember(db, profile, now);
 }
 
 /**

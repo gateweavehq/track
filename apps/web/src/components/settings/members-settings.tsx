@@ -278,7 +278,12 @@ function InvitationRow({
 	return (
 		<li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm">
 			<Mail className="size-4 shrink-0 text-muted-foreground" />
-			<span className="min-w-0 flex-1 truncate">{invitation.email}</span>
+			<span className="min-w-0 flex-1">
+				<span className="block truncate">{invitation.email}</span>
+				<span className="block truncate text-xs text-muted-foreground">
+					Invited by {invitation.invitedBy}
+				</span>
+			</span>
 			<span className="text-muted-foreground">{ROLE_LABELS[invitation.role]}</span>
 			<span className="text-xs text-muted-foreground">
 				Expires {formatRelative(invitation.expiresAt)}
@@ -434,6 +439,7 @@ function MemberRow({ member, lastOwner }: { member: WorkspaceMember; lastOwner: 
 				>
 					They lose access to {workspaceName} right away. Issues they created or were assigned keep
 					their name.
+					{member.role !== "member" && " Invitations they sent that nobody has taken stop working."}
 				</ConfirmDialog>
 			)}
 			{confirming === "leave" && (
@@ -445,6 +451,7 @@ function MemberRow({ member, lastOwner }: { member: WorkspaceMember; lastOwner: 
 				>
 					You lose access right away, and this browser forgets the workspace. To come back, ask an
 					admin for a new invitation.
+					{isAdmin(myRole) && " Invitations you sent that nobody has taken stop working."}
 				</ConfirmDialog>
 			)}
 		</li>

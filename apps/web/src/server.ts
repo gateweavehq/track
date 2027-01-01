@@ -27,6 +27,7 @@ import {
 	handleExternalMcpRequest,
 	isExternalMcpRequest,
 } from "./server/mcp/external";
+import { retryMemberships } from "./server/membership-sync";
 import { moveWorkspaces } from "./server/move";
 import { newNonce, withSecurityHeaders } from "./server/security-headers";
 import { handleSyncRequest, isSyncRequest } from "./server/sync";
@@ -134,7 +135,11 @@ export default {
 				if (failed > 0) throw new Error(`${failed} workspaces could not be deleted`);
 			});
 		}
-		await runDailyStep(db, "erasures", () => retryErasures(db));
+		// What workspaces have yet to hear about people who left. Both run, and either fails the step.
+		await runDailyStep(db, "erasures", async () => {
+			const results = await Promise.allSettled([retryErasures(db), retryMemberships(db)]);
+			for (const result of results) if (result.status === "rejected") throw result.reason;
+		});
 		// Connection rows have their own cleanup, including changes in the workspace object.
 		await runDailyStep(db, "connections", () => sweepAllConnections());
 		await runDailyStep(db, "prune", () => pruneExpired(db));

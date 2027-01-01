@@ -7,7 +7,7 @@ import {
 	type WorkspaceLink,
 } from "@gateweave/track-sync-server";
 import { appOrigin, db, getAuth } from "./auth";
-import { findMembership, workspaceStub } from "./workspaces";
+import { findMembership, refreshMembership, syncMembership, workspaceStub } from "./workspaces";
 
 const SYNC_ROUTE = /^\/api\/sync\/([^/]+)\/(snapshot|socket|archive|issues\/([^/]+))$/;
 
@@ -53,7 +53,13 @@ export async function handleSyncRequest(request: Request): Promise<Response> {
 	if (isProbe) return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
 
 	const stub = workspaceStub(membership);
-	if (endpoint === "snapshot") return stub.snapshotResponse(membership.profile);
+	if (endpoint === "snapshot") {
+		const snapshot = await stub.snapshotResponse(membership.profile);
+		if (snapshot.status !== 404) return snapshot;
+		// The object has them as removed. D1 is asked again, in case they came back.
+		if (!(await syncMembership(db, membership.workspaceId, membership.profile.id))) return snapshot;
+		return stub.snapshotResponse(membership.profile);
+	}
 	// Reads of what replicas leave out. The object checks the member again, and the input.
 	if (endpoint === "issue") {
 		let id: string;
@@ -100,7 +106,7 @@ export async function handleSyncRequest(request: Request): Promise<Response> {
 		slug: decodeURIComponent(slug),
 		origin: appOrigin(request),
 	};
-	await stub.syncMember(membership.profile);
+	if (!(await refreshMembership(db, membership))) return error(404, "Workspace not found");
 	return stub.fetch("https://workspace/socket", {
 		headers: {
 			Upgrade: "websocket",

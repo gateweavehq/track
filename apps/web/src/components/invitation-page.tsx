@@ -14,6 +14,8 @@ import type { InvitationPreview } from "#/server/workspaces";
 
 export interface InvitationPreviewResult {
 	invitation: InvitationPreview | null;
+	/** Whether it ended because its sender may not invite any more. */
+	inviterGone: boolean;
 	viewer: { email: string; emailVerified: boolean } | null;
 	verificationRequired: boolean;
 }
@@ -40,8 +42,9 @@ export function InvitationResult({
 		return (
 			<InvitationCard legal={legal} title="This invitation is no longer valid">
 				<p className="text-sm text-muted-foreground">
-					It may have expired, been revoked or already been used. Ask whoever invited you for a new
-					link.
+					{preview.inviterGone
+						? "The person who invited you can no longer invite people to this workspace. Ask someone there for a new invitation."
+						: "It may have expired, been revoked or already been used. Ask whoever invited you for a new link."}
 				</p>
 				<Button asChild variant="outline" className="w-full">
 					<Link to="/">Go to Gateweave Track</Link>

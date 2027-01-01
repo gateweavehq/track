@@ -31,6 +31,7 @@ import { databaseAdapter } from "./duplicates";
 import { EndedSessions } from "./ended-sessions";
 import { externalWorkspaceConsent } from "./external-consent";
 import { findConsentId } from "./grants";
+import { endInvitationsWithoutInviter, refuseWithoutInviter } from "./invitations";
 import { machineClients } from "./machine-clients";
 import { type ClientMetadataConfig, trackClientDiscovery } from "./mcp-client-metadata";
 import { type OidcProvider, oidcDatabaseHooks, oidcSignIn } from "./oidc-sign-in";
@@ -389,8 +390,13 @@ async function operatorDefaultScopes(db: Database, clientId: unknown): Promise<s
  * Workspaces are Better Auth organizations: the plugin owns members, roles and invitations.
  */
 export function createAuth(config: AuthConfig) {
-	const membershipChanged = async (workspaceId: string, userId: string) =>
-		config.onMembershipChange?.(workspaceId, userId);
+	// Whoever left or lost the role may have invitations out, which end with it.
+	const membershipChanged = async (workspaceId: string, userId: string) => {
+		await Promise.all([
+			config.onMembershipChange?.(workspaceId, userId),
+			endInvitationsWithoutInviter(config.db, workspaceId),
+		]);
+	};
 	// Between a request's before and after hooks: what the change it asks for replaces, for the
 	// audit log. A request made from the server, with no Request, goes without.
 	const replacedBy = new WeakMap<Request, Replaced>();
@@ -593,6 +599,18 @@ export function createAuth(config: AuthConfig) {
 				// Whoever knew the old password may be why it is changing, and may be the one asking.
 				if (ctx.path === "/change-password") {
 					return { context: { body: { revokeOtherSessions: true } } };
+				}
+				if (ctx.path === "/organization/accept-invitation") {
+					return refuseWithoutInviter(config.db, ctx.body);
+				}
+				if (ctx.path === "/organization/invite-member") {
+					// Asking again for a pending invitation only renews it, sender and all. One that no
+					// longer counts ends first, so that the address gets an invitation that does.
+					const workspaceId: unknown = ctx.body?.organizationId;
+					if (typeof workspaceId === "string" && (await sessionOf(ctx))) {
+						await endInvitationsWithoutInviter(config.db, workspaceId);
+					}
+					return;
 				}
 				if (ctx.path !== "/organization/list-invitations") return;
 				// Better Auth lets every member list invitations. Where accounts cannot verify their

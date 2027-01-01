@@ -93,9 +93,21 @@ admins manage teams) and clients need member names to render assignees. Better A
 every join, role change and removal to the DO. Two removals pass no organization hook, so they
 have hooks of their own: leaving (`/organization/leave`, an after-hook on the path) and deleting
 a user, whose memberships go by cascade (a database hook notes their workspaces before the
-delete and tells each one after). A removal closes the person's sockets. The replica also heals
-itself, because each time a member connects their current profile is upserted. Someone who deletes
+delete and tells each one after). A removal closes the person's sockets. Someone who deletes
 their own account takes another path, which does more ([below](#deleting-an-account)).
+
+- **Only a change in D1 makes someone a member.** `syncMember` and `removeMember` carry what D1 says,
+  and `syncMembership` reads D1 again after each push, so the object ends with what D1 says whatever
+  order two pushes land in. A request (a connection, a snapshot, a mutation) only refreshes the profile
+  of a member (`refreshMember`): one checked before a removal can arrive after it, and leaves the
+  person removed. When the object has someone as removed whom the gateway found in D1, D1 is asked
+  again and decides, so a return the object never heard of does not lock anyone out.
+- **A push that fails is repeated until it arrives.** A workspace that is moving takes no writes, for
+  example. The push is noted in `job_run` as `membership:<workspace>:<user>`, ids only, and the daily
+  run's `erasures` step sends what D1 says by then (`apps/web/src/server/membership-sync.ts`), ten
+  notes a run, those tried longest ago first. The run also tells the workspace again about five people
+  who left, picked at random from `former_member`, for a push that ended before it could be noted.
+  The numbers stay the same however many workspaces there are.
 
 Sessions end the same way. The gateway checks the session only when a socket opens, so it hands
 the object the session's id and expiry with the member, and the socket keeps them. When a session
@@ -251,6 +263,13 @@ them to any member through two endpoints, which would let a member pick up an ad
 
 The public invite page only describes pending invitations that have not expired.
 
+An invitation counts only while the person who sent it may still send it: an owner or admin of the
+workspace, and an owner if it makes one (`inviterMayInvite`, `apps/web/src/server/auth/invitations.ts`).
+Every change of membership or role ends the pending ones that no longer count, and so does inviting
+someone, since asking again for a pending invitation would only renew it. The invite page, accepting
+and the sign-up list ask the same question themselves, so one that was not ended admits nobody
+either. Its recipient is told to ask for a new one, and the members page shows who sent each.
+
 ### Audit log
 
 Admins read who changed the workspace, and when, in Settings → Audit log. It lives in the
@@ -391,7 +410,8 @@ day anyway.
   does not keep the rest waiting. Asking twice writes nothing and sends no ops.
   One that keeps failing waits as long as it has been failing, at least a day and at most a week. The
   server has no way to tell its owner, so an erasure still failing a day after it began marks the
-  cron's `erasures` step as failed in `GET /health/jobs`, and its `pending_erasure` row stays.
+  cron's `erasures` step as failed in `GET /health/jobs`, and its `pending_erasure` row stays. The step also
+  repeats membership pushes that failed, and a failed one counts in the same way.
 - **Workspaces they left count too.** Each keeps their name on what they did there. A trigger notes
   whoever leaves in `former_member` (ids only, agents left out), however they came to leave, and
   the note goes with the account or the workspace. Workspaces someone left before v0.29 are not

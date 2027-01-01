@@ -227,6 +227,7 @@ import {
 	pruneSnapshotCaptures,
 	readSnapshot,
 	readSnapshotResponse,
+	refreshMember,
 	removeMember,
 	SNAPSHOT_IDLE_MS,
 	SnapshotCapacityError,
@@ -285,7 +286,7 @@ import {
  * through the app worker's binding, which sets this after checking the session and membership.
  *
  * Only the id, because Workers Logs records this request's headers for seven days, and a person's name
- * and address have no business there. The gateway hands those over first with `syncMember`, whose
+ * and address have no business there. The gateway hands those over first with `refreshMember`, whose
  * arguments are not logged. A socket can only be opened by `fetch`, so this one request has to stay.
  */
 export const MEMBER_HEADER = "x-track-member";
@@ -579,7 +580,7 @@ export class WorkspaceDO extends DurableObject {
 	/** Full workspace state. Also refreshes the requesting member's profile. */
 	snapshot(member: MemberProfile): Snapshot {
 		const profile = memberProfile.parse(member);
-		this.#write(() => upsertMember(this.#db, profile, Date.now()));
+		this.#write(() => refreshMember(this.#db, profile, Date.now()));
 		this.#write(() => expireConnectSeals(this.#db, Date.now()));
 		return readSnapshot(this.ctx.storage, this.#db, profile.id);
 	}
@@ -597,7 +598,7 @@ export class WorkspaceDO extends DurableObject {
 				headers: { "Cache-Control": "no-store" },
 			});
 		if (this.#away()) return moving();
-		this.#write(() => upsertMember(this.#db, profile, Date.now()));
+		this.#write(() => refreshMember(this.#db, profile, Date.now()));
 		this.#write(() => expireConnectSeals(this.#db, Date.now()));
 		// Schedule cleanup before storing any chunks, so a crash after capture cannot strand them.
 		const expiry = Date.now() + SNAPSHOT_IDLE_MS;
@@ -789,8 +790,19 @@ export class WorkspaceDO extends DurableObject {
 		});
 	}
 
+	/** Takes a membership as D1 has it now: a join, a new role, or someone who came back. */
 	syncMember(member: MemberProfile): void {
 		this.#write(() => upsertMember(this.#db, memberProfile.parse(member), Date.now()));
+	}
+
+	/**
+	 * Takes the profile a request came with, and says whether they are a member here. Someone who was
+	 * removed stays so: only `syncMember` brings them back.
+	 */
+	refreshMember(member: MemberProfile): boolean {
+		const profile = memberProfile.parse(member);
+		this.#write(() => refreshMember(this.#db, profile, Date.now()));
+		return activeMember(this.#db, profile.id) !== undefined;
 	}
 
 	removeMember(userId: string): void {
@@ -990,7 +1002,7 @@ export class WorkspaceDO extends DurableObject {
 		const profile = memberProfile.parse(member);
 		shortId.parse(clientId);
 		shortId.parse(mutationId);
-		this.#write(() => upsertMember(this.#db, profile, Date.now()));
+		this.#write(() => refreshMember(this.#db, profile, Date.now()));
 		const row = activeMember(this.#db, profile.id);
 		if (!row) return { ok: false, reason: "forbidden", message: "Not a workspace member" };
 
@@ -1069,7 +1081,7 @@ export class WorkspaceDO extends DurableObject {
 				message: "Only a new request in intake is filed once",
 			};
 		}
-		this.#write(() => upsertMember(this.#db, profile, Date.now()));
+		this.#write(() => refreshMember(this.#db, profile, Date.now()));
 		const row = activeMember(this.#db, profile.id);
 		if (!row) return { ok: false, reason: "forbidden", message: "Not a workspace member" };
 		const { teamId, title } = create.args;
@@ -1574,14 +1586,7 @@ export class WorkspaceDO extends DurableObject {
 				reason: "invalid",
 				message: parsed.issues ? formatIssues(parsed.issues) : "Invalid member profile",
 			};
-		// A delayed panel request cannot re-admit a member removed since the gateway lookup.
-		const existing = this.#db
-			.select({ removedAt: schema.members.removedAt })
-			.from(schema.members)
-			.where(eq(schema.members.userId, profile.data.id))
-			.get();
-		if (existing?.removedAt == null)
-			this.#write(() => upsertMember(this.#db, profile.data, Date.now()));
+		this.#write(() => refreshMember(this.#db, profile.data, Date.now()));
 		const row = activeMember(this.#db, profile.data.id);
 		if (!row) return { ok: false, reason: "forbidden", message: "Not a workspace member" };
 		try {
@@ -2500,7 +2505,7 @@ export class WorkspaceDO extends DurableObject {
 		what: string,
 	): { ok: false; reason: "forbidden"; message: string } | null {
 		const profile = memberProfile.parse(member);
-		this.#write(() => upsertMember(this.#db, profile, Date.now()));
+		this.#write(() => refreshMember(this.#db, profile, Date.now()));
 		const row = activeMember(this.#db, profile.id);
 		if (!row || !isAdminRole(row.role)) {
 			return {
@@ -2539,7 +2544,7 @@ export class WorkspaceDO extends DurableObject {
 	/** Runs a person's change to their own settings in a transaction. Agents are refused. */
 	#own<T>(member: MemberProfile, fn: (id: string) => T): WebhookResult<T> {
 		const profile = memberProfile.parse(member);
-		this.#write(() => upsertMember(this.#db, profile, Date.now()));
+		this.#write(() => refreshMember(this.#db, profile, Date.now()));
 		const row = activeMember(this.#db, profile.id);
 		if (!row || row.role === "agent") {
 			return { ok: false, reason: "forbidden", message: "Agents have no notifications" };
