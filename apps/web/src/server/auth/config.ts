@@ -17,6 +17,7 @@ import { invitationEmail, passwordResetEmail, verificationEmail } from "../email
 import { refuseWebAddress, tellOfChangedPassword, validName, validRename } from "./account-changes";
 import { agentMembers } from "./agents";
 import { auditEventOf, isAuditedPath, type Replaced } from "./audit";
+import { CONFIRM_ADDRESS, confirmAddress, confirmationLink, READ_LINK } from "./confirm-address";
 import { DELETE_ACCOUNT, deleteAccount } from "./delete-account";
 import {
 	deploymentPlugin,
@@ -36,6 +37,7 @@ import { type ClientMetadataConfig, trackClientDiscovery } from "./mcp-client-me
 import { type OidcProvider, oidcDatabaseHooks, oidcSignIn } from "./oidc-sign-in";
 import { passwordTries, tellOfSpentTries } from "./password-tries";
 import { passwordResetLink } from "./reset-link";
+import { endOtherWaysIn } from "./reset-unconfirmed";
 import { EXTERNAL_MCP_SCOPE, MCP_SCOPE } from "./scopes";
 import { sessionOf } from "./session-of";
 
@@ -484,6 +486,10 @@ export function createAuth(config: AuthConfig) {
 						...passwordResetEmail({ url: passwordResetLink(url) }),
 					});
 				},
+				// Without email no address is ever confirmed, so there this would say nothing.
+				onPasswordReset: async ({ user }) => {
+					if (!user.emailVerified) await endOtherWaysIn(config.db, user.id);
+				},
 			}),
 		},
 		socialProviders: config.github ? { github: config.github } : {},
@@ -530,10 +536,12 @@ export function createAuth(config: AuthConfig) {
 		],
 		emailVerification: mailer && {
 			sendVerificationEmail: async ({ user, url }) => {
-				await mailer.send({ to: user.email, ...verificationEmail({ url }) });
+				await mailer.send({
+					to: user.email,
+					...verificationEmail({ url: confirmationLink(url) }),
+				});
 			},
 			sendOnSignUp: true,
-			autoSignInAfterVerification: true,
 			expiresIn: VERIFICATION_LIFETIME_SECONDS,
 		},
 		hooks: {
@@ -824,6 +832,7 @@ export function createAuth(config: AuthConfig) {
 				? [externalWorkspaceConsent({ db: config.db, secret: config.secret })]
 				: []),
 			deploymentPlugin({ db: config.db, providerName: config.oidc?.name }),
+			confirmAddress(),
 			deleteAccount({
 				db: config.db,
 				mailer: config.mailer,
@@ -978,6 +987,8 @@ export const DEMO_BLOCKED_PATHS: ReadonlySet<string> = new Set([
 	"/update-user",
 	"/delete-user",
 	DELETE_ACCOUNT,
+	CONFIRM_ADDRESS,
+	READ_LINK,
 	// Visitors own what they make, and the first of them may own the server. Closing sign-up would
 	// leave the demo unable to make the next visitor's account.
 	"/deployment/sign-up",

@@ -21,12 +21,11 @@ export const forgotPasswordSearch = plain(v.object({ email: lenient(v.string()) 
 // A confirmation link that failed, sent back to the home page with an error code.
 export const homeSearch = plain(v.object({ error: lenient(v.string()) }));
 
-// A verification link that failed sends the browser back here with an error code.
-export const invitationSearch = plain(v.object({ error: lenient(v.string()) }));
+// Where to go once the address is confirmed, such as the invitation that asked for it.
+export const verifyEmailSearch = plain(v.object({ callbackURL: lenient(v.string()) }));
 
 export const inviteSearch = plain(
 	v.object({
-		error: lenient(v.string()),
 		flow: lenient(v.pipe(v.string(), v.maxCodePoints(128))),
 	}),
 );

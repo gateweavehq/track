@@ -43,7 +43,7 @@ type State =
  */
 function FragmentInvitePage() {
 	const legal = Route.useLoaderData();
-	const { error, flow: returnedFlow } = Route.useSearch();
+	const { flow: returnedFlow } = Route.useSearch();
 	const [state, setState] = useState<State>({ status: "loading" });
 	const [retryCount, setRetryCount] = useState(0);
 	const retryInvitation = useRef<{
@@ -176,7 +176,6 @@ function FragmentInvitePage() {
 			invitationId={state.invitationId}
 			preview={state.preview}
 			legal={legal}
-			linkError={error}
 			returnTo={state.flow ? `/invite?flow=${encodeURIComponent(state.flow)}` : "/invite"}
 			handoffFailed={state.handoffFailed}
 			onFinished={() => clearPendingInvitation(state.invitationId)}
