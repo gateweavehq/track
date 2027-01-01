@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	DIGEST_SECTIONS,
 	type DigestEntry,
 	inboxDigestEmail,
 	invitationEmail,
@@ -270,5 +271,18 @@ describe("inboxDigestEmail", () => {
 		const quote = email.text.split("\n").find((line) => line.startsWith("> "));
 		expect(quote?.length).toBeLessThanOrEqual(282);
 		expect(quote?.endsWith("…")).toBe(true);
+	});
+
+	it("lists at most a set number of items, and counts the rest as waiting in the inbox", () => {
+		const items = Array.from({ length: DIGEST_SECTIONS + 5 }, (_, n) => ({
+			...entry,
+			key: `ENG-${n + 1}`,
+			url: `https://track.example.com/acme/issue/ENG-${n + 1}`,
+		}));
+		const email = inboxDigestEmail({ ...base, items });
+		expect(email.subject).toBe(`${DIGEST_SECTIONS + 5} updates in Acme`);
+		expect(email.text).toContain(`ENG-${DIGEST_SECTIONS} Export`);
+		expect(email.text).not.toContain(`ENG-${DIGEST_SECTIONS + 1} Export`);
+		expect(email.text).toContain("5 more updates are in your inbox.");
 	});
 });

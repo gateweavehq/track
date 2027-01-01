@@ -120,6 +120,9 @@ export interface DigestEntry {
 	statusName: string | null;
 }
 
+/** The most items one digest lists; the rest are counted and wait in the inbox. */
+export const DIGEST_SECTIONS = 20;
+
 /** News a person left unread in a workspace's inbox. */
 export function inboxDigestEmail({
 	workspace,
@@ -140,7 +143,10 @@ export function inboxDigestEmail({
 		items.length === 1 && only
 			? newsLine(only, `${only.key}: ${clip(only.title, 80)}`)
 			: `${items.length} updates in ${space}`;
-	const sections = items.map((item) => {
+	// One change to many issues can leave many items; the inbox holds them all.
+	const shown = items.slice(0, DIGEST_SECTIONS);
+	const more = items.length - shown.length;
+	const sections = shown.map((item) => {
 		const title = `${item.key} ${clip(item.title, 120)}`;
 		const line = newsLine(item, item.key) + (item.unread > 1 ? ` · ${item.unread} updates` : "");
 		const quote = item.comment === null ? null : clip(item.comment, 280);
@@ -159,7 +165,16 @@ export function inboxDigestEmail({
 		subject,
 		heading: `Unread in ${space}`,
 		body: [],
-		sections,
+		sections:
+			more > 0
+				? [
+						...sections,
+						{
+							text: `${more} more ${more === 1 ? "update is" : "updates are"} in your inbox.`,
+							html: `<p style="margin:0 0 16px;color:#525252">${more} more ${more === 1 ? "update is" : "updates are"} in your inbox.</p>`,
+						},
+					]
+				: sections,
 		action: { label: "Open your inbox", url: inboxUrl },
 		footer:
 			"You get this because news waited unread in your inbox for 10 minutes. Choose what reaches your email in your",

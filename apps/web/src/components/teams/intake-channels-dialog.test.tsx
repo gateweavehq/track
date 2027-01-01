@@ -42,6 +42,7 @@ const team = {
 	name: "Engineering",
 	intakeForm: false,
 	intakeEmail: false,
+	intakeFollowers: ["user-1"],
 } as Team;
 
 const on = {

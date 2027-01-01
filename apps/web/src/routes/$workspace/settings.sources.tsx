@@ -73,6 +73,12 @@ function SourceSettings() {
 					Add source
 				</Button>
 			</header>
+			<p className="text-sm text-muted-foreground">
+				No person is told when a source reports an alert: its issue reaches no inbox, email or
+				phone. Only webhooks and the agent set as its assignee hear of it, so look at the team's
+				issues to see what came in. Feedback goes to the team's intake, and whoever follows that is
+				told.
+			</p>
 			{secret && (
 				<section className="space-y-2 rounded-md border p-4">
 					<label htmlFor="source-secret">
