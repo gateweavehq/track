@@ -627,6 +627,31 @@ describe("pull requests", () => {
 		expect((await statuses(workspace))["issue-1"]).toBe("in_progress");
 	});
 
+	it("stay merged when a delivery from before the merge comes late", async () => {
+		const { workspace, deliver } = await setup();
+		const merged = {
+			state: "closed",
+			merged_at: "2026-10-31T09:00:00Z",
+			sha: "b".repeat(40),
+		} as const;
+		await deliver("pull_request", pullRequest("opened"));
+		await deliver("pull_request", pullRequest("closed", merged));
+		const before = await pullRequests(workspace);
+		expect(before[0]?.state).toBe("merged");
+
+		const late = { title: "An older title", sha: "a".repeat(40) };
+		for (const action of ["edited", "synchronize", "opened"])
+			await deliver("pull_request", pullRequest(action, late));
+		expect(await pullRequests(workspace)).toEqual(before);
+
+		// An edit made after the merge still counts: GitHub says merged in it.
+		await deliver("pull_request", pullRequest("edited", { ...merged, title: "A later title" }));
+		expect((await pullRequests(workspace))[0]).toMatchObject({
+			state: "merged",
+			title: "A later title",
+		});
+	});
+
 	it("are not kept when they mention no issue of the workspace", async () => {
 		const { workspace, as, deliver } = await setup();
 		await as(owner, { name: "issue.delete", args: { id: "issue-3" } });

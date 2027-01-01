@@ -438,6 +438,9 @@ class GitHubEvents {
 		if (!existing && references.size === 0) return;
 
 		const state = pullRequestState(pr);
+		// A merged pull request never opens again, so this delivery left GitHub before the merge and
+		// came after it: what it says is old, and it changes nothing (WEB-363).
+		if (existing?.state === "merged" && state !== "merged") return;
 		const row: schema.PullRequestRow = {
 			id,
 			repository: repository.full_name,
