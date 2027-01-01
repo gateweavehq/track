@@ -414,6 +414,9 @@ tried to send failed counts too, without a pause; an address the email service r
 a subscription a push service will not take, does not. Nor does a webhook receiver that fails, while
 a signing secret that cannot be read does. `/health/jobs` answers all workspaces' notes as one entry,
 `workspace-alarm`, with no workspace in it. A note nobody writes again stops counting after 13 hours.
+While Turnstile refuses the request form's secret key, `/health/jobs` also lists
+`request-form-check` as `failed`, until a token is checked again or for 24 hours after the last
+refusal.
 
 What stays, and the page says so before anyone confirms:
 
@@ -1663,7 +1666,9 @@ TanStack Start and serves the form as a small page of its own:
   `TURNSTILE_SECRET_KEY`, and on the public demo, every form answers 404, and the form's dialog
   in the app says why.
 - **Each client network files at most 10 requests an hour and 30 a day**, across all forms,
-  counted in the `RateLimiter` Durable Object (per IPv6 /64), before Turnstile is asked.
+  counted in the `RateLimiter` Durable Object (per IPv6 /64). An address with none left is refused
+  before Turnstile is asked. When Turnstile cannot check a token (no answer in 10 seconds, an
+  error, or a wrong secret key), the form says it cannot be sent and no request is counted.
 - **The workspace must exist in D1** before its Durable Object is reached, and a key no team has
   gets the same 404 as a missing workspace.
 - **The form is the creator.** A request is filed as `INTAKE_FORM_ACTOR_ID` (`form`), shown as

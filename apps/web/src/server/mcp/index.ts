@@ -16,6 +16,7 @@ import { findMembership, listWorkspaces, workspaceStub } from "../workspaces";
 import { figuresFor } from "./figures";
 import {
 	MACHINE_READ_SCOPE,
+	MachineKeysUnavailable,
 	type MachineWorkspace,
 	MissingReadScope,
 	machineRowsSchema,
@@ -261,6 +262,16 @@ function protect(resource: string) {
 							id: null,
 						},
 						{ status: 403 },
+					);
+				}
+				// Not a 401: that would tell the client its token is bad.
+				if (error instanceof MachineKeysUnavailable) {
+					console.error("mcp: machine token keys could not be reached", {
+						cause: error.cause instanceof Error ? error.cause.name : typeof error.cause,
+					});
+					return Response.json(
+						{ jsonrpc: "2.0", error: { code: -32000, message: error.message }, id: null },
+						{ status: 503, headers: { "Retry-After": "60" } },
 					);
 				}
 				throw error;

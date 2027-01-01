@@ -56,9 +56,25 @@ export const REQUESTS_PER_ADDRESS: Rule[] = [
 	{ window: 24 * 60 * 60, max: 30 },
 ];
 
+const requestKey = (address: string) => `intake:${normalizeIP(address, { ipv6Subnet: 64 })}`;
+
 /** Counts one request filed through a form against a client address, per /64 for IPv6. */
 export function limitRequests(address: string): Promise<Decision> {
-	return consumeDurably(`intake:${normalizeIP(address, { ipv6Subnet: 64 })}`, REQUESTS_PER_ADDRESS);
+	return consumeDurably(requestKey(address), REQUESTS_PER_ADDRESS);
+}
+
+/**
+ * Whether the address has a request left, using none. When that can't be asked, it says yes:
+ * `limitRequests` still decides before anything is filed.
+ */
+export async function mayFileRequest(address: string): Promise<boolean> {
+	try {
+		const limiter = await limiterFor(requestKey(address));
+		return (await limiter.peek(REQUESTS_PER_ADDRESS)).allowed;
+	} catch (error) {
+		console.error("rate limit: couldn't say what requests are left", error);
+		return true;
+	}
 }
 
 /**

@@ -109,6 +109,29 @@ async function writeCall(token: string, target = track) {
 }
 
 describe("ID machine clients on MCP", () => {
+	it("answers 503, not 401, while ID's keys cannot be reached", async () => {
+		const faults = [
+			async () => new Response("down", { status: 503 }),
+			async () => new Response("not JSON"),
+			async () => Response.json({}),
+		];
+		for (const fault of faults) {
+			const cut = await startTrack(origin, {
+				vars: { ID_ISSUER: issuer },
+				outbound: async (_request, url) => (url.origin === issuer ? fault() : undefined),
+			});
+			try {
+				const response = await writeCall(await machineToken("machine-client-cut"), cut);
+				expect(response.status).toBe(503);
+				expect(response.headers.get("retry-after")).toBe("60");
+				expect(response.headers.get("www-authenticate")).toBeNull();
+				await response.text();
+			} finally {
+				await cut.dispose();
+			}
+		}
+	});
+
 	it("lets an admin add one, opens read tools only, and refuses writes with the scope", async () => {
 		const cookie = await signUp("machine-owner@example.com");
 		const created = await authApi("/organization/create", cookie, { name: "Acme", slug: "acme" });
