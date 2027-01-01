@@ -6,7 +6,12 @@
  */
 
 import type { StatusBoard } from "@gateweave/track-protocol";
-import { BOARDS_PER_WORKSPACE, type BoardSection, boardPost } from "@gateweave/track-protocol";
+import {
+	BOARDS_PER_WORKSPACE,
+	type BoardSection,
+	boardKey,
+	boardPost,
+} from "@gateweave/track-protocol";
 import { asc, sql } from "drizzle-orm";
 import * as v from "valibot";
 import { statusBoards } from "./db/schema";
@@ -21,6 +26,8 @@ export type PutBoardResult = { status: 200 } | { status: 400 } | { status: 409 }
  * loser's select yields no row, nothing is written, and its changes count is zero.
  */
 export function putStatusBoard(db: Db, key: string, input: unknown, now: number): PutBoardResult {
+	// The route checks the key as well; a restored export comes past the route.
+	if (!boardKey.test(key)) return { status: 400 };
 	const parsed = v.safeParse(boardPost, input);
 	if (!parsed.success) return { status: 400 };
 	const post = parsed.output;

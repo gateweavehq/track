@@ -21,12 +21,15 @@ const httpsHref = v.pipe(
 	v.regex(/^https:\/\/[^\s/?#][^\s]*$/, "A link must be an https address."),
 );
 
+/** A moment in milliseconds that a date can hold; a larger number has no day to show. */
+const moment = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(8_640_000_000_000_000));
+
 export const boardRow = v.object({
 	state: v.picklist(BOARD_STATES),
 	title: v.pipe(v.string(), v.minLength(1), v.maxLength(BOARD_TITLE_LENGTH)),
 	detail: v.optional(v.pipe(v.string(), v.maxLength(BOARD_DETAIL_LENGTH))),
 	href: v.optional(httpsHref),
-	since: v.optional(v.number()),
+	since: v.optional(moment),
 });
 export type BoardRow = v.InferOutput<typeof boardRow>;
 
@@ -38,7 +41,7 @@ export type BoardSection = v.InferOutput<typeof boardSection>;
 
 export const boardPost = v.object({
 	title: v.pipe(v.string(), v.minLength(1), v.maxLength(BOARD_TITLE_LENGTH)),
-	asOf: v.number(),
+	asOf: moment,
 	sections: v.pipe(v.array(boardSection), v.maxLength(SECTIONS_PER_BOARD)),
 });
 export type BoardPost = v.InferOutput<typeof boardPost>;

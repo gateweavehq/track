@@ -164,13 +164,23 @@ describe("removeStatusBoard", () => {
 	});
 });
 
+describe("the moments of a board", () => {
+	it.each([1e300, -1, 1.5])("refuses %s, which is no moment a date can hold", async (time) => {
+		const workspace = await setup();
+		expect(await workspace.putStatusBoard("nightly", { ...board(), asOf: time })).toEqual({
+			status: 400,
+		});
+	});
+});
+
 describe("restoreStatusBoards", () => {
 	it("restores what an export carried, dropping what fails the shape, admins only", async () => {
 		const workspace = await setup();
 		const good = { key: "nightly", ...board() };
 		const bad = { key: "bad", title: "x" };
-		const answer = await workspace.restoreStatusBoards(owner, [good, bad]);
-		expect(answer).toEqual({ restored: 1, dropped: 1 });
+		const named = { key: "not a key/../x", ...board() };
+		const answer = await workspace.restoreStatusBoards(owner, [good, bad, named]);
+		expect(answer).toEqual({ restored: 1, dropped: 2 });
 		expect((await workspace.readStatusBoards(owner))?.map((b) => b.key)).toEqual(["nightly"]);
 		// A plain member restores nothing.
 		const refuse = await workspace.restoreStatusBoards(member, [good]);

@@ -209,7 +209,7 @@ export function StatusBoardsSection({
 	now: number;
 	onChanged: () => void;
 }) {
-	if (boards === null && !failed) return null;
+	if (!boards?.length && !failed) return null;
 	return (
 		<section aria-label="Status boards" className="space-y-2">
 			<h2 className="flex items-baseline gap-2 font-medium text-sm">
