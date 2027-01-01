@@ -91,7 +91,7 @@ function Section({ section }: { section: BoardSection }) {
 			<h4 className="px-3 pt-2 font-medium text-muted-foreground text-xs">{section.title}</h4>
 			<ul className="divide-y divide-border/50">
 				{shown.map((row, n) => (
-					<Row key={n} row={row} />
+					<Row key={`${row.title}-${row.since ?? n}`} row={row} />
 				))}
 			</ul>
 			{rows.length > BOARD_FIRST_ROWS && (
@@ -152,8 +152,11 @@ function Board({
 				</p>
 			)}
 			<div>
-				{board.sections.map((section, n) => (
-					<Section key={n} section={section} />
+				{board.sections.map((section) => (
+					<Section
+						key={`${section.title}-${section.rows.length}-${section.rows[0]?.title ?? "empty"}`}
+						section={section}
+					/>
 				))}
 			</div>
 		</div>
