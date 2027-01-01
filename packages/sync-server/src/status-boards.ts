@@ -8,7 +8,7 @@
 import type { StatusBoard } from "@gateweave/track-protocol";
 import {
 	BOARDS_PER_WORKSPACE,
-	type BoardSection,
+	type BoardPost,
 	boardKey,
 	boardPost,
 } from "@gateweave/track-protocol";
@@ -31,7 +31,10 @@ export function putStatusBoard(db: Db, key: string, input: unknown, now: number)
 	const parsed = v.safeParse(boardPost, input);
 	if (!parsed.success) return { status: 400 };
 	const post = parsed.output;
-	const sections = JSON.stringify(post.sections);
+	// Untagged posts keep the original array layout. The object also works for an empty board.
+	const sections = JSON.stringify(
+		post.lang ? { lang: post.lang, sections: post.sections } : post.sections,
+	);
 	const written = db.all(
 		sql`insert into status_boards (key, title, as_of, sections, updated_at)
 		select ${key}, ${post.title}, ${post.asOf}, ${sections}, ${now}
@@ -54,13 +57,16 @@ export function listStatusBoards(db: Db): StoredBoard[] {
 		.from(statusBoards)
 		.orderBy(asc(statusBoards.key))
 		.all()
-		.map((row) => ({
-			key: row.key,
-			title: row.title,
-			asOf: row.asOf,
-			sections: row.sections as BoardSection[],
-			updatedAt: row.updatedAt,
-		}));
+		.map((row) => {
+			const content = row.sections as Pick<BoardPost, "sections" | "lang"> | BoardPost["sections"];
+			return {
+				key: row.key,
+				title: row.title,
+				asOf: row.asOf,
+				...(Array.isArray(content) ? { sections: content } : content),
+				updatedAt: row.updatedAt,
+			};
+		});
 }
 
 /** Removes a board, by a member with the workspace's admin rights. Answers whether it was there. */

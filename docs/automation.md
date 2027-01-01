@@ -111,6 +111,10 @@ words, saying plainly when nothing has posted it for over half an hour.
 }
 ```
 
+The optional top-level `lang` field accepts `"en"` (default) or `"tr"`. It sets the language of
+the state labels, times, buttons and stale warning on this board only. Posted text stays as written.
+Other values return HTTP 400 (`invalid_board`). Workspace exports and imports preserve the setting.
+
 `asOf` and `since` are milliseconds since the epoch. `state` is one of `ok`, `working`,
 `waiting`, `attention`; rows needing attention show first, and state is a word, never a colour
 alone. A row's `href` must be an https address. A board holds at most 6 sections of at most 40

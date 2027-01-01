@@ -16,13 +16,16 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
 
 const relative = new Intl.RelativeTimeFormat(UI_LOCALE, { numeric: "auto" });
 
+const turkish = new Intl.RelativeTimeFormat("tr", { numeric: "auto" });
+
 /** "3 days ago", "yesterday", "just now". */
-export function formatRelative(time: number, now = Date.now()): string {
+export function formatRelative(time: number, now = Date.now(), lang: "en" | "tr" = "en"): string {
 	const elapsed = time - now;
 	for (const [unit, size] of UNITS) {
-		if (Math.abs(elapsed) >= size) return relative.format(Math.round(elapsed / size), unit);
+		if (Math.abs(elapsed) >= size)
+			return (lang === "tr" ? turkish : relative).format(Math.round(elapsed / size), unit);
 	}
-	return "just now";
+	return lang === "tr" ? "az önce" : "just now";
 }
 
 const short = new Intl.DateTimeFormat(UI_LOCALE, { month: "short", day: "numeric" });

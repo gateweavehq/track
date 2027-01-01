@@ -8,6 +8,12 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [Unreleased]
+
+### Added
+
+- Status boards can request Turkish labels, times and controls with `"lang": "tr"`. Boards without a language still use English.
+
 ## [0.67.10] - 2027-01-01
 
 - Outside programs post what they do as status boards on the overview
