@@ -2062,7 +2062,7 @@ export class WorkspaceDO extends DurableObject {
 		if (!webhookDeliveryUnavailable) {
 			await step("webhooks", async () => {
 				const tally = { claimed: 0, unreadable: 0 };
-				more = await deliverDue(this.#db, transact, sealer, tally);
+				more = await deliverDue(this.#db, transact, sealer, tally, this.ctx.storage.kv);
 				// A receiver that does not answer is its owner's to fix. A secret that cannot be
 				// read is this deployment's.
 				if (tally.unreadable > 0) return "failed";

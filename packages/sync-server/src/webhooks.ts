@@ -101,6 +101,27 @@ export const DELIVERY_RETENTION_MS = 7 * 24 * HOUR;
  */
 const NO_BODY = "";
 
+/**
+ * Requests one workspace's webhooks make in an hour, tests and retries among them. A large import
+ * or a bulk change stays under it; past it, deliveries wait for the next hour and none is dropped.
+ */
+export const MAX_WEBHOOK_SENDS_PER_HOUR = 2000;
+const SENDS_KEY = "webhook_sends";
+const WAITING_ITS_TURN =
+	"Waiting: this workspace has sent many webhooks. It goes out within an hour";
+
+/** The hour being counted and what has been sent in it. */
+export interface SendCount {
+	since: number;
+	sent: number;
+}
+
+/** Where the count is kept, as the Durable Object's key-value storage keeps it. */
+export interface SendCounter {
+	get<T>(key: string): T | undefined;
+	put<T>(key: string, value: T): void;
+}
+
 const RECENT_DELIVERIES = 10;
 const BATCH_SIZE = 50;
 const CONCURRENCY = 10;
@@ -770,8 +791,9 @@ export async function deliverDue(
 	transact: Transact,
 	sealer: WebhookSealer | null = null,
 	tally?: { claimed: number; unreadable: number },
+	counter?: SendCounter,
 ): Promise<boolean> {
-	const claims = transact(() => claimDue(db, Date.now()));
+	const claims = transact(() => claimDue(db, Date.now(), counter));
 	if (tally) tally.claimed = claims.length;
 	let next = 0;
 	const worker = async () => {
@@ -826,7 +848,23 @@ export function pruneDeliveries(db: Db, now: number): void {
 }
 
 /** Takes the due deliveries and moves their next attempt out of the way while they are sent. */
-export function claimDue(db: Db, now: number): Claim[] {
+export function claimDue(db: Db, now: number, counter?: SendCounter): Claim[] {
+	let count = counter?.get<SendCount>(SENDS_KEY) ?? { since: now, sent: 0 };
+	if (now - count.since >= HOUR) count = { since: now, sent: 0 };
+	const room = counter ? MAX_WEBHOOK_SENDS_PER_HOUR - count.sent : BATCH_SIZE;
+	if (room <= 0) {
+		// Put off, not dropped, and no attempt counted. The alarm wakes when the hour is over.
+		db.update(schema.webhookDeliveries)
+			.set({ nextAttemptAt: count.since + HOUR, error: WAITING_ITS_TURN, updatedAt: now })
+			.where(
+				and(
+					eq(schema.webhookDeliveries.status, "pending"),
+					lte(schema.webhookDeliveries.nextAttemptAt, now),
+				),
+			)
+			.run();
+		return [];
+	}
 	const due = db
 		.select({
 			id: schema.webhookDeliveries.id,
@@ -845,9 +883,10 @@ export function claimDue(db: Db, now: number): Claim[] {
 			),
 		)
 		.orderBy(asc(schema.webhookDeliveries.nextAttemptAt))
-		.limit(BATCH_SIZE)
+		.limit(Math.min(BATCH_SIZE, room))
 		.all();
 	if (due.length > 0) {
+		counter?.put(SENDS_KEY, { since: count.since, sent: count.sent + due.length });
 		// The attempt is counted as it is claimed: one that never comes back, as when the object is
 		// reset mid-send, still counts, so a send that keeps dying reaches "failed".
 		db.update(schema.webhookDeliveries)

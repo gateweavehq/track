@@ -64,7 +64,8 @@ export const createWebhook = createServerFn({ method: "POST" })
 		const { access: found, enabled } = await access(data.workspace);
 		if (!found) return notMember;
 		if (!enabled) return disabled;
-		return found.stub.createWebhook(found.member, found.link, data.input);
+		const { addWebhook } = await import("#/server/webhooks");
+		return addWebhook(found, data.input);
 	});
 
 export const updateWebhook = createServerFn({ method: "POST" })
@@ -99,5 +100,6 @@ export const testWebhook = createServerFn({ method: "POST" })
 		const { access: found, enabled } = await access(data.workspace);
 		if (!found) return notMember;
 		if (!enabled) return disabled;
-		return found.stub.testWebhook(found.member, found.link, data.id);
+		const { sendTestDelivery } = await import("#/server/webhooks");
+		return sendTestDelivery(found, data.id);
 	});
