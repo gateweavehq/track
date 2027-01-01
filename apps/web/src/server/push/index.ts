@@ -1,11 +1,12 @@
 import { env } from "cloudflare:workers";
-import type { DigestItem, PushNotice } from "@gateweave/track-sync-server";
-import { and, desc, eq, gt, inArray, notInArray } from "drizzle-orm";
+import type { DigestItem, PushNotice, SendResult } from "@gateweave/track-sync-server";
+import { and, desc, eq, gt, inArray, notInArray, or } from "drizzle-orm";
 import { toBase64Url } from "#/lib/push-services";
 import { db, getAuth } from "../auth";
 import { schema } from "../db";
 import { demoEnabled } from "../demo/mode";
 import { clip, newsLine } from "../email/templates";
+import { notePushKey } from "../jobs";
 import { type PushTarget, readVapidKey, sendWebPush, type VapidKey } from "./webpush";
 
 /**
@@ -23,23 +24,28 @@ const TTL_SECONDS = 24 * 60 * 60;
 
 const encoder = new TextEncoder();
 
-let cached: { setting: string; key: Promise<VapidKey | null> } | undefined;
+/**
+ * The key read from the setting, or null for one that can't be used. Only a finished key is kept, never its promise: the
+ * runtime settles a promise only in the request that made it, so one from a cancelled request would
+ * leave every later request waiting. Requests at the same moment each make their own.
+ */
+let cached: { setting: string; key: VapidKey | null; until: number } | undefined;
+/** A setting that can't be used is read and noted again after this, before the note runs out. */
+const BAD_KEY_MS = 12 * 60 * 60 * 1000;
 
 /** The server's push key, or null where push is off: no `PUSH_VAPID_KEY`, or the public demo. */
-export function pushKey(): Promise<VapidKey | null> {
+export async function pushKey(): Promise<VapidKey | null> {
 	const setting = env.PUSH_VAPID_KEY;
-	if (!setting || demoEnabled()) return Promise.resolve(null);
-	if (cached?.setting !== setting) {
-		cached = {
-			setting,
-			key: readVapidKey(setting).catch((error: unknown) => {
-				// The message says what is wrong with the setting, never the key.
-				console.error("push: off,", error instanceof Error ? error.message : "unreadable key");
-				return null;
-			}),
-		};
-	}
-	return cached.key;
+	if (!setting || demoEnabled()) return null;
+	if (cached?.setting === setting && Date.now() < cached.until) return cached.key;
+	const key = await readVapidKey(setting).catch((error: unknown) => {
+		// The message says what is wrong with the setting, never the key.
+		console.error("push: off,", error instanceof Error ? error.message : "unreadable key");
+		return null;
+	});
+	cached = { setting, key, until: key ? Number.POSITIVE_INFINITY : Date.now() + BAD_KEY_MS };
+	await notePushKey(db, key !== null);
+	return key;
 }
 
 /** The public key browsers subscribe with, or null where push is off. */
@@ -49,8 +55,8 @@ export async function pushPublicKey(): Promise<string | null> {
 
 /**
  * Saves a browser's subscription for whoever is signed in, tied to this session. A browser that
- * saves again, or for someone else who signed in there, replaces its row. False without a session
- * or where push is off.
+ * saves again replaces its row, and so does someone else who signed in there and holds its keys.
+ * False without a session, where push is off, or for another person's address without its keys.
  */
 export async function savePushDevice(request: Request, device: PushTarget): Promise<boolean> {
 	if (!(await pushKey())) return false;
@@ -65,7 +71,20 @@ export async function savePushDevice(request: Request, device: PushTarget): Prom
 		auth: device.auth,
 		savedAt: Date.now(),
 	};
-	await db.insert(table).values(row).onConflictDoUpdate({ target: table.endpoint, set: row }).run();
+	const saved = await db
+		.insert(table)
+		.values(row)
+		.onConflictDoUpdate({
+			target: table.endpoint,
+			set: row,
+			setWhere: or(
+				eq(table.userId, session.user.id),
+				and(eq(table.p256dh, device.p256dh), eq(table.auth, device.auth)),
+			),
+		})
+		.returning({ endpoint: table.endpoint })
+		.all();
+	if (saved.length === 0) return false;
 	const newest = db
 		.select({ endpoint: table.endpoint })
 		.from(table)
@@ -115,9 +134,9 @@ export async function pushMessage(
  * goes: only to devices whose session is still live, of someone still in the workspace. A device
  * the push service no longer knows is forgotten.
  */
-export async function pushInboxNews(notice: PushNotice): Promise<void> {
+export async function pushInboxNews(notice: PushNotice): Promise<SendResult> {
 	const key = await pushKey();
-	if (!key) return;
+	if (!key) return "skipped";
 	const now = Date.now();
 	const table = schema.pushSubscription;
 	const devices = await db
@@ -140,7 +159,7 @@ export async function pushInboxNews(notice: PushNotice): Promise<void> {
 		.where(and(eq(table.userId, notice.member.id), gt(schema.session.expiresAt, new Date(now))))
 		.all();
 	const [first] = devices;
-	if (!first) return;
+	if (!first) return "skipped";
 
 	const messages = await Promise.all(
 		notice.items
@@ -150,6 +169,8 @@ export async function pushInboxNews(notice: PushNotice): Promise<void> {
 	// Push services want a way to reach whoever sends: the deployment's address.
 	const subject = notice.workspace.origin;
 	const gone: string[] = [];
+	let sent = 0;
+	let failed = 0;
 	await Promise.all(
 		devices.map(async (device) => {
 			for (const message of messages) {
@@ -164,6 +185,8 @@ export async function pushInboxNews(notice: PushNotice): Promise<void> {
 					console.error("push: not sent,", error instanceof Error ? error.message : "failed");
 					return "failed" as const;
 				});
+				if (outcome === "sent") sent++;
+				if (outcome === "failed") failed++;
 				if (outcome === "gone") {
 					gone.push(device.endpoint);
 					return;
@@ -172,4 +195,8 @@ export async function pushInboxNews(notice: PushNotice): Promise<void> {
 		}),
 	);
 	if (gone.length > 0) await db.delete(table).where(inArray(table.endpoint, gone)).run();
+	// No device took any of it, for a reason of ours or the service's: the alarm counts that.
+	if (sent > 0) return undefined;
+	if (failed > 0) throw new Error("push: no device took the news");
+	return "skipped";
 }

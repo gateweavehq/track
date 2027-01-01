@@ -93,9 +93,21 @@ admins manage teams) and clients need member names to render assignees. Better A
 every join, role change and removal to the DO. Two removals pass no organization hook, so they
 have hooks of their own: leaving (`/organization/leave`, an after-hook on the path) and deleting
 a user, whose memberships go by cascade (a database hook notes their workspaces before the
-delete and tells each one after). A removal closes the person's sockets. The replica also heals
-itself, because each time a member connects their current profile is upserted. Someone who deletes
+delete and tells each one after). A removal closes the person's sockets. Someone who deletes
 their own account takes another path, which does more ([below](#deleting-an-account)).
+
+- **Only a change in D1 makes someone a member.** `syncMember` and `removeMember` carry what D1 says,
+  and `syncMembership` reads D1 again after each push, so the object ends with what D1 says whatever
+  order two pushes land in. A request (a connection, a snapshot, a mutation) only refreshes the profile
+  of a member (`refreshMember`): one checked before a removal can arrive after it, and leaves the
+  person removed. When the object has someone as removed whom the gateway found in D1, D1 is asked
+  again and decides, so a return the object never heard of does not lock anyone out.
+- **A push that fails is repeated until it arrives.** A workspace that is moving takes no writes, for
+  example. The push is noted in `job_run` as `membership:<workspace>:<user>`, ids only, and the daily
+  run's `erasures` step sends what D1 says by then (`apps/web/src/server/membership-sync.ts`), ten
+  notes a run, those tried longest ago first. The run also tells the workspace again about five people
+  who left, picked at random from `former_member`, for a push that ended before it could be noted.
+  The numbers stay the same however many workspaces there are.
 
 Sessions end the same way. The gateway checks the session only when a socket opens, so it hands
 the object the session's id and expiry with the member, and the socket keeps them. When a session
@@ -251,6 +263,13 @@ them to any member through two endpoints, which would let a member pick up an ad
 
 The public invite page only describes pending invitations that have not expired.
 
+An invitation counts only while the person who sent it may still send it: an owner or admin of the
+workspace, and an owner if it makes one (`inviterMayInvite`, `apps/web/src/server/auth/invitations.ts`).
+Every change of membership or role ends the pending ones that no longer count, and so does inviting
+someone, since asking again for a pending invitation would only renew it. The invite page, accepting
+and the sign-up list ask the same question themselves, so one that was not ended admits nobody
+either. Its recipient is told to ask for a new one, and the members page shows who sent each.
+
 ### Audit log
 
 Admins read who changed the workspace, and when, in Settings → Audit log. It lives in the
@@ -379,9 +398,9 @@ day anyway.
     up: their `member` ops take the new row, ops holding a mention of them are renamed, and ops
     private to them go. Other members never saw those, so they open no gap anyone can notice. The
     newest op always stays, because the next version counts from it.
-  - Webhook deliveries, kept 7 days for settings to show, are rewritten too. A delivery still
-    waiting goes out renamed, and its signature is right, because it is made when sending. Each
-    is read again just before it goes, since a batch can wait behind slow receivers. One already
+  - Webhook deliveries still waiting are rewritten too; a finished one keeps no body. They go out
+    renamed, and the signature is right, because it is made when sending. Each is read again
+    just before it goes, since a batch can wait behind slow receivers. One already
     on its way goes as it was, like one that reached its receiver a moment earlier.
   - The search index is merged, because FTS5 leaves deleted words readable in its pages until then.
   - Their sockets close.
@@ -389,10 +408,37 @@ day anyway.
   answered. The daily cron asks again for 20 of them, a number a Worker on the Free plan can reach,
   those never tried again and the ones tried longest ago first, so a run of them that keep failing
   does not keep the rest waiting. Asking twice writes nothing and sends no ops.
+  One that keeps failing waits as long as it has been failing, at least a day and at most a week. The
+  server has no way to tell its owner, so an erasure still failing a day after it began marks the
+  cron's `erasures` step as failed in `GET /health/jobs`, and its `pending_erasure` row stays. The step also
+  repeats membership pushes that failed, and a failed one counts in the same way.
 - **Workspaces they left count too.** Each keeps their name on what they did there. A trigger notes
   whoever leaves in `former_member` (ids only, agents left out), however they came to leave, and
   the note goes with the account or the workspace. Workspaces someone left before v0.29 are not
   noted, so their name stays in those until someone asks whoever runs the server.
+
+Each step of the daily cron runs on its own: one that throws leaves the others to run. A step that
+goes through several workspaces finishes the others when one fails, then counts as failed. Its last run
+is kept in `job_run`, and `GET /health/jobs` (public, no cookies, cached a minute) lists each step's
+name, age in minutes and state: `ok`, `failed` when its last run failed, or `late` when it is older
+than the cron's interval plus an hour (the demo's, which runs every ten minutes, twice that plus 15
+minutes). So a failed run that could not be recorded does not read ok for two days. It answers 200
+when all are ok and 503 otherwise, also when the database cannot be read. A migration counts each
+step as run, so a new install is not late before its first run; a new step needs its own row.
+
+The workspace object's alarm runs its steps the same way: a step that throws is logged by name and
+waits, 5 minutes after the first failure and doubling up to 6 hours, while the other steps run and the
+next alarm is always set. After three failures in a row the object notes the step in `alarm_failure`,
+and takes the note away when the step works again. A run in which every push or decision it tried to
+send failed counts too, and one in which any inbox digest failed, without a pause; an address the email service refuses by itself, or
+a subscription a push service will not take, does not. Nor does a webhook receiver that fails, while
+a signing secret that cannot be read does. `/health/jobs` answers all workspaces' notes as one entry,
+`workspace-alarm`, with no workspace in it. A note nobody writes again stops counting after 13 hours.
+While Turnstile refuses the request form's secret key, `/health/jobs` also lists
+`request-form-check` as `failed`, until a token is checked again or for 24 hours after the last
+refusal. It lists `push-key` the same way while `PUSH_VAPID_KEY` is set and cannot be read, and
+`email` for 24 hours after an email that could not be sent for a reason other than its address, or
+for 15 minutes once another went out.
 
 What stays, and the page says so before anyone confirms:
 
@@ -424,12 +470,33 @@ until all of it has.
   that records another place meanwhile has made a copy there: the row it changed stays, and so
   does the note, so the next try destroys that copy too.
 - **The daily run finishes what failed** (`apps/web/src/server/workspace-deletion.ts`), two a
-  run, those never tried first, after the general prune and before the moves. One that fails again goes to the back. Before that, it notes any
+  run, those never tried first, after the general prune and before the moves. One that fails again goes to the back. The run's step fails
+  also while any note older than a day has been tried without success. Before that, it notes any
   location row whose workspace is gone. That can be a deletion from before the notes existed, a row
   deleted by hand, or a move that recorded a workspace deleted in the meantime. Location rows are
   only written for workspaces that exist.
 - **A workspace that still exists is never destroyed**, whatever a note says. Its organization row
   is what says it exists, so such a note is wrong: it is logged and dropped.
+
+### Confirming an address
+
+With email on, a new account is sent a link that confirms its address
+(`apps/web/src/server/auth/confirm-address.ts`). Accepting an invitation asks for a confirmed
+address, so what confirms one is kept narrow.
+
+- **Opening the link changes nothing.** It leads to `/verify-email`, with the token after the `#`,
+  which no request carries. Mail scanners open links too, so only a press counts. Better Auth's own
+  `GET /api/auth/verify-email` would confirm and sign in, so a hook sends it to the same page, which
+  is also where links sent before the page existed end up.
+- **The button confirms, with a second proof.** `POST /api/auth/confirm-address` takes the token
+  from someone signed in to that very account, or with its password, at the sign-in form's three
+  tries per 10 seconds. It makes no session: someone who was signed out goes on to sign in.
+- **Changing addresses is off** (`user.changeEmail`). Better Auth uses the same endpoint for it, and
+  the page takes no such link. Turning it on needs a page for it first.
+- **A reset by mail takes the account over.** It replaces the password and ends every session. When
+  the address was never confirmed, it also removes sign-ins through a provider and what apps were
+  granted (`reset-unconfirmed.ts`). Workspaces stay as they are, with their members and agents. On a
+  confirmed account a reset leaves the provider and the apps in place.
 
 ### Changing a name or password
 
@@ -441,6 +508,9 @@ People change both on `/settings/account`, through Better Auth's `/update-user` 
   to as well. The route would otherwise set a picture too, whose address everyone in someone's
   workspaces fetches. It allows ten a minute, because each rename is a write to every workspace
   they are in, and every client there shows the new name at once, in mentions already written too.
+- **A new name holds no web address,** a workspace's too: invitation emails print both, and mail
+  programs would link it. A name stored earlier, or given by a provider, stays and is printed
+  there without a link (`apps/web/src/lib/web-address.ts`).
 - **A provider's name is taken once.** GitHub's or an OpenID Connect provider's name fills in a new
   account and is not read again, so a name changed here stays.
 - **A new password needs the current one,** at five tries a minute from one client address, and
@@ -479,10 +549,13 @@ HTML-escaped and squeezed onto one short line.
 Better Auth sends email after the response, through `waitUntil`. Reset requests therefore take
 the same time whether or not the account exists. Invitations put text chosen by a stranger,
 such as their name and their workspace name, in front of any address, sent from our domain. So
-only inviters who verified their own address trigger an email. Each person can send at most 100
-invitation emails a day, and invite-member requests are rate limited to 20 a minute. Whatever
-the kind, one address gets at most 5 emails at once and 10 a day; past that, email to it is
-dropped without telling the requester.
+only inviters who verified their own address trigger an email. Each person can send 100
+invitation emails, counted as each is handed to the mailer and refilling over a day, and invite-member requests
+are rate limited to 20 a minute. Of the emails somebody else can ask for (a reset, a confirmation, an invitation, a request's
+answer), one address gets at most 5 at once and 10 a day; past that, such email to it is dropped
+without telling the requester. Emails about the person's own account or workspace (password
+changed, password tries spent, account deleted, inbox digests) neither count nor wait for it
+(`Email.own`).
 
 Inbox digests go only to a verified address of someone who is still a member, checked in D1 when
 the digest is sent, and never from the public demo. Each carries `List-Unsubscribe` and
@@ -490,7 +563,12 @@ the digest is sent, and never from the public demo. Each carries `List-Unsubscri
 which Email Service requires. The link (`/api/unsubscribe/:token`, in
 `apps/web/src/server/unsubscribe.ts`) needs no session: its token names the workspace and the
 member and is an HMAC of both under `BETTER_AUTH_SECRET`. A POST, as mail clients send, turns that person's email off in that
-workspace; opening the link shows a page with a button, so link scanners change nothing.
+workspace; opening the link shows a page with a button, so link scanners change nothing. Push follows the
+same levels, so it stops too, and both pages say so.
+
+A kind of news turned away from email takes the email waiting for it. When the digest goes out, a
+due reminder or an assignment the member has since ended (completed, or no longer assigned to
+them) is left out.
 
 ### Rate limits
 
@@ -519,11 +597,11 @@ isolate counts on its own rather than refuse or allow everyone.
 
 Gateweave runs a public demo at https://track-demo.gateweave.com, as its own deployment: the
 `demo` environment in `wrangler.jsonc`
-(`pnpm --filter @gateweave/track-web deploy:demo`, with `db:migrate:demo` for its database).
+(`bun run --cwd apps/web deploy:demo`, with `db:migrate:demo` for its database).
 Publishing a release deploys it, after production. It is a separate Worker with its own D1
 database and Durable Objects, and it shares nothing with production. Self-hosters do not need
 it, and the code stays inert on any deployment where the `TRACK_DEMO` variable is not `"1"`: the
-server function, the cleanup and the sign-in changes all check it first. To try it locally, add `TRACK_DEMO=1` to `.dev.vars` and restart `pnpm dev`.
+server function, the cleanup and the sign-in changes all check it first. To try it locally, add `TRACK_DEMO=1` to `.dev.vars` and restart `bun run dev`.
 
 A shared demo account would be vandalized within minutes, so each visitor gets a sandbox:
 
@@ -543,7 +621,7 @@ A shared demo account would be vandalized within minutes, so each visitor gets a
   sync membership as usual. The visitor owns it. Four sample people (Maya, Sam, Lena, Diego) are
   members; they are users with no credentials, shared by every sandbox. The sample teams, labels,
   issues and comments are written through the Durable Object's `mutate` RPC, each as the right
-  person, from the same steps `pnpm dev:seed` uses (`src/server/demo/sample.ts`).
+  person, from the same steps `bun run dev:seed` uses (`src/server/demo/sample.ts`).
 - The sample also has an [agent member](#agent-members), Coder, and one issue that shows an
   agent's work from start to finish (`AGENT` and `AGENT_EXAMPLE` in `sample-data.ts`). No agent
   can run in the demo, which has no model, sends no webhooks and has nothing for an agent to work
@@ -560,7 +638,7 @@ A shared demo account would be vandalized within minutes, so each visitor gets a
   into one entry. And the example is written in two halves, either side of the steps that wait
   for a cycle, which the demo sends in separate calls: steps of one call can share a time, and
   an issue's timeline lists changes before comments of the same moment. The welcome card points
-  to the issue by its key (`AGENT_EXAMPLE_ISSUE_KEY` in `src/lib/demo-links.ts`). `pnpm dev:seed`
+  to the issue by its key (`AGENT_EXAMPLE_ISSUE_KEY` in `src/lib/demo-links.ts`). `bun run dev:seed`
   seeds the same agent and issue where `/mcp` is on: it makes the agent as an admin does, sends
   the agent's steps as tool calls with its key, and revokes the key when it is done. Where
   `/mcp` is off, an agent has no way in, and the seed leaves both out.
@@ -607,7 +685,7 @@ A flag is meant to go. Once its feature is on for everyone, delete the key from 
 checks around it, and keep the feature. To try one locally, add the `flagship` binding to the top
 level of `wrangler.jsonc` for the moment (not in a commit) and turn the flag on in the local
 store, which starts empty:
-`pnpm wrangler flagship flags create <app id> <key> --default on --local`.
+`bun run wrangler flagship flags create <app id> <key> --default on --local`.
 
 ## Request flow and security
 
@@ -690,6 +768,7 @@ uses their own provider: one path, differing only by configuration.
 - **Linking is never assumed.** The provider is not in `trustedProviders`, so an existing account
   links only when the provider says the address is verified and Track's account has verified it too.
   Anything but a JSON `true` in `email_verified` counts as unverified, since some providers send text.
+  A user who already has an account at the provider is given no second one, whatever the address says.
 - **Track keeps no tokens.** It signs people in and never acts for them at the provider, so the
   account hook clears them all, and the ID token too, as soon as it has served its purpose. The same
   goes for signing in with GitHub: the GitHub integration makes an exchange of its own. The client
@@ -832,6 +911,7 @@ Settings, Agents ("Machine readers"); no row is the same invalid-token answer as
 and removing the row ends access even before the token expires. One client id can be added to more
 than one workspace. The caller has no member row: it gets only the read tools that do not need one,
 and direct calls to write tools are refused with `403` naming `track:read` before dispatch.
+Members' email addresses are redacted in what it reads, as for an outside read-only assistant.
 `get_panel` is left out because reading a panel upserts the caller as a member. OAuth tokens and
 agent keys are unchanged.
 
@@ -979,8 +1059,9 @@ only configuration. The manual way, under Settings, stays.
    `expiresAt`. It runs on every Allow, for up to 5 rows so that Allow stays fast, and on the
    Worker's daily run, before the general prune of expired `verification` rows. When taking back
    fails, which a workspace's object being restarted is enough for, the claimed row is updated with
-   only the ids, `goodUntil: 0` so that no code opens it, and a `sweepAt` an hour on; it is tried
-   three times in all, then left to the log. That row's identifier is `track-connect:retry.` and
+   only the ids, `goodUntil: 0` so that no code opens it, and a `sweepAt` an hour on. After three
+   tries the row stays and is tried twelve hours apart at the soonest, however old it gets, and the
+   daily run's `connections` step fails until the agent is taken back. That row's identifier is `track-connect:retry.` and
    a random id, which no code hashes to, so an asking server that exchanges again cannot spend
    the tries in seconds. The table is Better Auth's as well, and not every value in it is JSON:
    the sweep reads `sweepAt` only from a value that is (`json_valid`), and compares the prefix
@@ -1098,7 +1179,8 @@ address says nothing about who makes the named product. The public demo refuses 
    Each claim has a fresh random nonce and renews D1 retention. Every subsequent D1 write,
    including deletion of a key whose source has gone, compares the exact approval or claim
    value in the same statement. The connect sweep handles its verification rows oldest due first.
-   The general daily prune skips them. After 30 days the connect sweep discards a row and logs its ids.
+   The general daily prune skips them. After 30 days the daily run's sweep discards a source's row,
+   logs its ids and fails its step; the sweep beside an Allow leaves such a row to it.
 5. Failed Allow, take-back and undo seal the source in the object before reading its D1 keys.
    In the seal transaction the object checks last-heard time, signals, usage and last-refused
    time. Both seal and finish check whether the approval key has been revoked. A refusal may
@@ -1164,8 +1246,10 @@ aren't there yet.
 - **New workspaces** get their row in the organization hook that runs once the workspace is made,
   before its membership reaches the object, which reaching it makes. If writing it fails, the
   object is made outside, and the next move puts it right.
-- **Moving.** The daily Cron Trigger moves up to three workspaces whose row says otherwise into
-  the deployment's jurisdiction (`apps/web/src/server/move.ts`). The objects do the copying
+- **Moving.** The daily Cron Trigger moves up to three workspaces whose row says otherwise, picked
+  at random so that moves that keep failing don't hold up the rest, into
+  the deployment's jurisdiction (`apps/web/src/server/move.ts`). Unfinished moves (below) go first,
+  in at most two of the three places while others wait. The objects do the copying
   (`packages/sync-server/src/move.ts`): the old one freezes, with triggers that refuse every write
   to its tables, its sockets closed and its alarm waiting; the new one is emptied and migrated,
   and takes its rows a page at a time, tables others refer to first, with their rowids, since
@@ -1180,8 +1264,9 @@ aren't there yet.
   Cloudflare evicts an idle object, as the old one is while its rows are copied, and on waking it
   must not take writes the copy has missed (TRK-132; Agents' registry restarted so on staging).
   A move that dies
-  after the seal leaves it out of reach until the next run, which finds it sealed and only notes
-  the new place; its last two steps are tried five times first. An object never takes a move's
+  after the seal leaves it out of reach until a later run, which finds it sealed and only notes
+  the new place; its last two steps are tried five times first. `workspace_unfinished_move` names it
+  from just before the seal until D1 has the new place, so that run takes it first. An object never takes a move's
   rows while it holds a workspace of its own.
 - **The old copy** is sealed as soon as it moves and refuses all workspace requests. Once the move
   is at least seven days old, the daily run may delete the copy, leaving a seal so the object
@@ -1290,6 +1375,15 @@ without waking a hibernated Durable Object.
   mutation the same way it learns about everyone else's.
 - A rejection is `reject { id, reason, message }` with reason `invalid`, `forbidden`,
   `not_found` or `conflict`. The client drops the mutation and its optimistic effect.
+- A mutation that fails for a reason of the server's own, such as a storage error, is neither acked
+  nor rejected: the server closes the socket with `1011`, and the client sends it again when it has
+  reconnected. Until the socket closes, the server takes no later mutation from it, as one may build
+  on the one that failed. The first failure closes it at once and each further one later, from 2
+  seconds up to 2 minutes, so a mutation that always fails makes no fast loop. At the eighth failure
+  the server rejects it as `invalid` with `CHANGE_FAILED_MESSAGE`, and the app puts a comment's text
+  back in its box. From the third on, `alarm_failure` holds `changes` for the workspace, until that
+  mutation goes through, or for 13 hours once one was refused. Logs name the mutation and the
+  error's kind and code only. The count is in memory: an object that restarts begins again.
 - Mutation ids are recorded for 30 days (`MUTATION_ID_RETENTION_MS`), so resending a mutation
   after a reconnect is safe. A repeat returns the original version without writing again. A
   client never sends a mutation it has kept for more than 29 days: it cannot know whether an
@@ -1499,7 +1593,7 @@ starts from a snapshot that holds them slim.
 
 A team can have Track archive its closed issues, and cancel the ones nobody started, once no one
 has touched them for a number of months (`Team.archiveAfterMonths`, `Team.closeAfterMonths`: 1 to
-24, or null for off; a month is 30 days). Admins set them in the team settings, which say how many
+24, or null for off; months are calendar months, counted in UTC from the last change, so an issue that is due stays due). Admins set them in the team settings, which say how many
 issues each rule would change on its first run, from the local copy (`apps/web/src/lib/automations.ts`).
 The workspace's alarm applies them (`packages/sync-server/src/automations.ts`).
 
@@ -1557,7 +1651,7 @@ team's intake page (`/$workspace/team/$teamKey/intake`), oldest first. Search fi
   whoever sends it, an accepted proposal included. GitHub leaves requests where they are. A change
   to the workflow that makes a request's status closing, by changing its category or removing it
   into a closed one, takes the request out of intake as declined, with a history entry and no
-  inbox news, as it restores archived issues. A team whose first status closes takes no requests
+  inbox news, and dismisses the open decisions agents proposed on it, as it restores archived issues. A team whose first status closes takes no requests
   from its form or address.
 - **Decisions are stamped.** Accepting into another status and declining stamp the status like
   any change to it, so an offline edit made before them conflicts.
@@ -1627,7 +1721,9 @@ TanStack Start and serves the form as a small page of its own:
   `TURNSTILE_SECRET_KEY`, and on the public demo, every form answers 404, and the form's dialog
   in the app says why.
 - **Each client network files at most 10 requests an hour and 30 a day**, across all forms,
-  counted in the `RateLimiter` Durable Object (per IPv6 /64), before Turnstile is asked.
+  counted in the `RateLimiter` Durable Object (per IPv6 /64). An address with none left is refused
+  before Turnstile is asked. When Turnstile cannot check a token (no answer in 10 seconds, an
+  error, or a wrong secret key), the form says it cannot be sent and no request is counted.
 - **The workspace must exist in D1** before its Durable Object is reached, and a key no team has
   gets the same 404 as a missing workspace.
 - **The form is the creator.** A request is filed as `INTAKE_FORM_ACTOR_ID` (`form`), shown as
@@ -1655,8 +1751,10 @@ sends every address at the domain to the Worker's `email` handler, from one catc
 - **Mail to an address that leads nowhere is refused** (`setReject`), so its sender hears it went
   nowhere: another domain or form, a workspace that does not exist, or a key no team has.
 - **Mail a machine sent on its own is dropped without a bounce**: `Auto-Submitted` other than
-  `no`, `Precedence` of bulk, junk, list or auto_reply, auto-reply headers and mailing lists. An
-  out-of-office reply to everyone who wrote would otherwise fill the intake.
+  `no`, `Precedence` of bulk, junk or auto_reply, and auto-reply headers. An out-of-office reply
+  to everyone who wrote would otherwise fill the intake. List headers alone (`List-Id`,
+  `List-Unsubscribe`, `Precedence: list`) do not drop a mail: a support address that is a group,
+  and many helpdesk tools, add them to mail a person wrote.
 - **Limits.** Each sender files at most 10 requests an hour and 30 a day, and each team's address
   takes at most 60 an hour and 300 a day, whoever sends them, in the `RateLimiter` Durable Object.
   Mail over 10 MiB is refused, or over 1 MiB where there is no bucket for attached files.
@@ -1675,7 +1773,7 @@ sends every address at the domain to the Worker's `email` handler, from one catc
 - **A mail is filed once.** Email Routing delivers at least once: a handler that fails gets the
   sender a `421` and the mail comes back, and one cancelled after about five minutes runs again.
   A delivery's raw bytes differ each time, so the gateway identifies a mail by a SHA-256 of its
-  sender's `Message-ID`, `From` and `Date` with the address it came to. The object files a request
+  sender's `Message-ID`, `From` and `Date`, its body and the address it came to. The object files a request
   or a reply with that id once (`email-deliveries.ts`, kept as an applied mutation `email:<id>`
   for as long as those are), and the gateway asks first, so a mail filed already is taken with
   nothing counted against a limit or stored again. Its attachments go under file ids made from
@@ -1745,9 +1843,9 @@ linked from the team page and the palette, worked out in the browser from the re
 (`apps/web/src/lib/insights.ts`). Nothing is stored or computed on the server, so it costs the
 Durable Object nothing and works offline.
 
-- **Created and closed by week**, weeks starting on Monday, in the time zone of the team's
-  cycles; a team without cycles has none, so its weeks are in the viewer's own time zone, and two
-  people in different zones can see an issue in different weeks. Closing is
+- **Created and closed by week**, weeks starting on Monday, in the team's time zone
+  (`Team.timeZone`). A team without one counts weeks in the viewer's own zone, and two people in
+  different zones can see an issue in different weeks. Closing is
   read from history: a status change from an open category into a closed one, so reopening and
   closing again counts twice. An issue filed straight into a closed status (an import, a note
   of done work) counts as closed when it was created. Archived issues count: archiving takes an
@@ -1768,13 +1866,13 @@ Each project has one too (`/$workspace/project/$projectId/insights`), linked fro
 page, with the same numbers over the issues in it now, from any team, each issue's history read
 with its own team's statuses. An issue moved out of the project takes its history with it. Open
 issues are counted by team instead of by status, since each team has its own. A project has no
-time zone, so its weeks are the viewer's.
+time zone: its weeks are the one its teams share, else the viewer's.
 
 Over MCP, `get_insights` gives an agent the same numbers for a team or a project, to write a
 status summary or a project update from. It runs the same code on the server's reading of the
 Durable Object (`insightSource`: the scope's live issues and only their status changes), with
-keys, names and emails instead of ids. A team with cycles counts its weeks in their time zone;
-anything else in UTC, since an agent has no time zone of its own.
+keys, names and emails instead of ids. A team counts its weeks in its time zone, and a project in
+the one its teams share; anything else in UTC, since an agent has no time zone of its own.
 
 ### Projects
 
@@ -1824,7 +1922,7 @@ went; the latest gives the project its health, which is not stored on the projec
   first; `get_workspace` gives each project's `health`.
 - JSON exports carry every project's updates, and an import brings in those of the projects its
   issues are in, as the importer's with the author named in the text. The sample workspace
-  (`pnpm dev:seed`, the demo) has a few.
+  (`bun run dev:seed`, the demo) has a few.
 
 Project updates came with protocol version 21 and the Durable Object migration
 `0024_project_updates`.
@@ -1929,9 +2027,17 @@ be a real day, like a project's target date) and an estimate (`estimate`: whole 
 1000). They are ordinary fields of the issue patch, with per-field conflict detection, and each
 change is recorded in the issue's history.
 
-- A day is a day on the calendar, the same in every time zone, not an instant. "Overdue" is
-  decided in the viewer's time zone: an issue in no completed or canceled status, whose due date
-  is before today.
+- A day is a day on the calendar, not an instant. Where it begins and ends is the team's to say:
+  `Team.timeZone`, an IANA zone. "Overdue" is an issue in no completed or canceled status, whose
+  due date is before today in that zone, so everyone on the team reads the same; the due-date
+  filters and the reminder go by it too. A team without a zone is read by the viewer's day, and
+  reminded by UTC.
+- A new team takes the zone of the person who creates it (an agent has none to give), and an admin
+  changes it in the team's settings. Cycles run in the same zone: new cycle settings set it, a new
+  zone moves the cycles along, and turning cycles off keeps it. A team whose cycles had a zone
+  before teams did is read by that one (`teamTimeZone`). The field is optional on the wire, so no
+  protocol bump: a client that does not send or know it works as before.
+- The date field names the team's zone where it differs from the reader's.
 - The server does not require the start to come before the due date. The issue page only keeps
   them in order in the date pickers.
 - Teams pick their own scale. The UI offers 1, 2, 3, 5, 8, 13 and 21 points, and shows any other
@@ -1947,6 +2053,14 @@ change is recorded in the issue's history.
 Comments are ordinary synced rows. Any member can comment. Only the author edits a comment, so
 there is a single writer and the last edit wins without any conflict check. The author or an
 admin can delete it.
+
+A comment records how it was written (`via`): `app` for what a person typed in the app, `mcp` for
+what came through MCP, and nothing for what the server or an import wrote, or what is older than
+the column. A routed comment that came through MCP also carries where it stands (`routingState`:
+type, `waiting_on` and whether it is still `open`). When an answer or a replacement closes a
+request, the server records that on the request and sends it to replicas again, without listing
+it in the public change feed. `inAgentLog` (`packages/protocol/src/agent-log.ts`) reads these to
+keep the agents' talk in a card's closed Agent log; the inbox reads the same rule.
 
 Activity, an issue's history, is written by the server as a side effect of issue mutations and
 never by clients. It cannot be forged, needs no prediction, and arrives in the same delta as the
@@ -2003,6 +2117,10 @@ Files live in R2, not in the Durable Object, under `<workspaceId>/<fileId>/<name
 links them by the app's path to them, `/api/files/<workspaceId>/<fileId>/<name>`. There is no
 table of files: the link is the reference, so a file's name and type travel with it, and a
 workspace's files are one prefix in the bucket.
+
+- **A download is asked again each time.** It carries `Cache-Control: private, no-cache` and the
+  object's ETag: the browser keeps the bytes, but the gateway checks the session and membership
+  before it answers `304`, so a browser that signed out, or whose person left, gets no file.
 
 - **The browser makes the link first.** It picks the file's id (a random UUID), puts the link in
   the text at the caret, and uploads behind it with `PUT`, so typing goes on while a large file
@@ -2150,6 +2268,9 @@ rules and no client can skip them.
 - **`inbox.update`** marks up to 500 items (`MAX_INBOX_BATCH`) read or unread, archives them
   (which also reads them) or snoozes them. Each names the `updatedAt` the person saw, and an item
   with news since then is left alone, so nothing unseen is read or archived away.
+- **The agents' log is not news.** A comment through MCP that belongs in the card's Agent log
+  reaches nobody but those it mentions and those whose reply it asks for. A person named in
+  `waiting_on` hears of a request through MCP whether or not they followed the issue.
 - **Agents have no inbox.** They hear of their work through [webhooks](#webhooks); they are
   never subscribed and both mutations refuse them.
 - **Clean-up.** Deleting an issue deletes its subscriptions and items, and removing a member
@@ -2182,7 +2303,7 @@ The server reads mentions from the text, so the app, MCP and imports follow the 
 #### Due-date reminders
 
 On the day an open, assigned issue is due, from 09:00 (`REMINDER_HOUR`) in its team's time zone,
-which is the one its cycles follow or UTC, Track tells the assignee with a `due` event and the
+or UTC where it has none, Track tells the assignee with a `due` event and the
 `system` actor (`packages/sync-server/src/reminders.ts`). The alarm sends them and plans the next
 one as it plans cycle boundaries; a write that sets a due date, or assigns, reopens or moves an
 issue that has one, has it plan again. `due_reminders` keeps, per issue, the date it last reminded
@@ -2303,7 +2424,7 @@ only; the server's index still holds them whole.
 A page of issues (a team, a project, My issues) filters and lays out the local replica in the
 browser, so both are instant and work offline; the server is not asked.
 
-- Filters are `IssueFilters` (`packages/protocol/src/filters.ts`): status, priority, assignee,
+- Filters are `IssueFilters` (`packages/protocol/src/filters-schema.ts`): status, priority, assignee,
   project, cycle, labels, team and due date. A cycle is an id or `"current"` or `"next"`, which
   stand for each team's cycle in its own time zone, so a saved view of the current cycle moves
   on with it. Values of one property are alternatives and properties add
@@ -2320,7 +2441,7 @@ browser, so both are instant and work offline; the server is not asked.
   priority, assignee, project, cycle or team) and the labels filtered by, so it appears on the page it
   was made from. A status its team does not have gives way to the team's first. The page registers these defaults with the workspace's actions, so the page's
   button, the C shortcut and the command palette agree.
-- Display options are `IssueDisplay` (`packages/protocol/src/display.ts`), the other half of how
+- Display options are `IssueDisplay` (`packages/protocol/src/display-schema.ts`), the other half of how
   a page looks: what a list or board groups by (status, priority, assignee, project or nothing)
   and orders by (manual, priority, due date, updated, created), which properties show on rows
   and cards, and the table's columns and sort. They live in the URL like filters (`group`,
@@ -2388,7 +2509,9 @@ team, and optionally the agent member it sets off. The payload types and input s
   `assigneeId` is), and its status's name and category (`statusName`, `statusCategory`), since
   teams name their statuses. `issue.updated` adds `updatedFrom`, the changed fields' earlier values, so a receiver
   can tell which labels an update added from `updatedFrom.labelIds`; an update that only
-  reorders the list is not sent. Comment events add the comment.
+  reorders the list is not sent. Comment events add the comment, with its `routing` when it has
+  one (`type`, `waiting_on`, `requires_reply`, `due_at` and the rest, as `list_changes` gives it),
+  so a receiver can tell whom a request waits on.
 - **Proposal events** add the proposal (`id`, `issueId`, `issueKey`, `agentId`, `change`,
   `createdAt`, `updatedAt`) and belong to their issue's team. `proposal.created` is a new open
   proposal and `proposal.updated` the agent proposing the same field again with another value;
@@ -2415,7 +2538,8 @@ team, and optionally the agent member it sets off. The payload types and input s
   receiver that keeps updates can drop a project's when it finds the project gone.
 - **Retries.** A delivery that gets no 2xx answer (a redirect counts as a failure) is retried
   after 5 seconds, 5 minutes, 30 minutes, 2, 5 and 10 hours, then marked failed. Settings show
-  each webhook's latest deliveries, and finished ones are kept for seven days.
+  each webhook's latest deliveries, and finished ones are kept for seven days, without their
+  bodies.
 - **No loops, and no self-calls.** A webhook made for an agent is not sent that agent's own
   changes. URLs must be `https` (plain `http` only where the app itself runs on it, which is
   local development) and cannot point at the app's own host, which a Worker cannot fetch.
@@ -2497,7 +2621,8 @@ it has one. The code is `packages/sync-server/src/github.ts`, with the gateways 
   headers and the raw body (at most 1 MiB, JSON only); the object answers 404 for an unknown
   connection and 401 for a signature that does not match, before reading the body, and writes
   nothing for either. Each delivery is applied once: its `X-GitHub-Delivery` id is recorded as
-  the applied mutation `github:<id>`, so GitHub redelivering it changes nothing.
+  the applied mutation `github:<id>`, so GitHub redelivering it changes nothing. A delivery from before a
+  merge that comes after it changes nothing either: a merged pull request never opens again.
 - **Linking.** Keys in a pull request's branch name, title and description link it to those
   issues, matched case-insensitively against team keys and live issues. A key in the branch name,
   or after a closing word (close, closes, closed, fix, fixes, fixed, resolve, resolves, resolved),
@@ -2515,6 +2640,13 @@ it has one. The code is `packages/sync-server/src/github.ts`, with the gateways 
   on the default branch closes what a closing word in its message names, except an issue the
   same message says it is `Part of`; a squash commit carries the pull request's title and often
   its description, so put "Part of" where the commit will repeat it.
+- **A stranger's pull request moves nothing until it is merged** (TRK-219). On a public repository
+  anybody can open a pull request, from a fork, with a title that names our issues. Only one whose
+  `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR` moves issues to In Progress or In
+  Review; any other, a delivery without the field included, is linked and kept but moves nothing.
+  GitHub reports bots, Dependabot and Devin among them, as `CONTRIBUTOR` or `NONE`, so their
+  pull requests only link too. Merging needs write access, so a merged pull request closes what it
+  closes whoever opened it, and a push to the default branch closes as before.
 - **Automation only moves forward.** A draft pull request moves its issues to In Progress, an
   open one to In Review, and a merged one moves the issues it closes to Done. A push to the
   default branch moves the issues its commits close to Done (commits GitHub marks as not
@@ -2740,12 +2872,21 @@ result. The UI does not wait for it. Rejections also reach an `onReject` callbac
 report them in one place.
 
 The protocol refuses user text with a NUL character or a lone surrogate (`userText` in
-`packages/protocol/src/text.ts`): SQLite's `length` and `glob` stop at a NUL, and a lone surrogate
+`packages/protocol/src/text-schema.ts`): SQLite's `length` and `glob` stop at a NUL, and a lone surrogate
 is stored as three bytes that read back as U+FFFD, so the text would change silently. Text pasted
 into the app can carry either unseen, so `mutate()` cleans every string first (`cleanText`: NULs
 dropped, lone surrogates made U+FFFD). The request form and intake email clean what strangers send
 the same way before filing it, and the object still refuses whatever reaches it uncleaned, as it
 does for agents over MCP. Text stored before the check stays as it is.
+
+The browser loads no Zod. It validates with the protocol's Valibot twins
+(`@gateweave/track-protocol/valibot`), and the server keeps the Zod schemas. A module that builds a
+Zod schema is kept whole in a bundle that imports any value from it, since the bundler cannot tell
+that the schema calls do nothing, so the protocol keeps its plain values apart: constants and
+helpers in `display.ts`, `filters.ts`, `text.ts`, `messages.ts`, `mutation-values.ts`,
+`source-limits.ts` and `webhook-events.ts`, schemas in `display-schema.ts`, `filters-schema.ts`,
+`text-schema.ts`, `messages-schema.ts`, `mutations.ts`, `sources.ts` and `webhooks.ts`.
+`apps/web/test/browser-bundle.test.ts` fails when a built browser file holds Zod.
 
 ### Starting offline
 

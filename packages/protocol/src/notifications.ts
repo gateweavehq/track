@@ -1,5 +1,6 @@
-import { z } from "zod";
+import * as v from "valibot";
 import type { InboxEvent } from "./domain";
+import { plainRecord } from "./valibot/issues";
 
 /** The most of a reply that the requester email quotes. */
 export const MAX_REQUESTER_QUOTE_LENGTH = 4000;
@@ -46,13 +47,16 @@ export const DEFAULT_NOTIFICATIONS: NotificationSettings = {
 	request: "email",
 };
 
-/** A change to a person's settings. Kinds left out stay as they are. */
-export const notificationSettingsPatch = z.partialRecord(
-	z.enum(NOTIFICATION_KINDS),
-	z.enum(NOTIFICATION_LEVELS),
+/**
+ * A change to a person's settings. Kinds left out stay as they are: a record with a picklist key
+ * allows that, as Zod's `partialRecord` did.
+ */
+export const notificationSettingsPatch = plainRecord(
+	v.picklist(NOTIFICATION_KINDS),
+	v.picklist(NOTIFICATION_LEVELS),
 );
 
-export type NotificationSettingsPatch = z.infer<typeof notificationSettingsPatch>;
+export type NotificationSettingsPatch = v.InferOutput<typeof notificationSettingsPatch>;
 
 /** How long news waits, unread, before it is emailed. Reading it first keeps it out of email. */
 export const EMAIL_DELAY_MS = 10 * 60 * 1000;

@@ -102,6 +102,31 @@ describe("connecting", () => {
 		expect(client.getState().members.get("alice")?.name).toBe("Alice");
 	});
 
+	it("reports once that the stored copy is in the state, before going live", async () => {
+		const ws = setup();
+		const persistence = new MemoryPersistence();
+		const first = await ws.live("alice", { persistence });
+		const { args: team } = make.team();
+		await first.mutate({ name: "team.create", args: team });
+		await first.close();
+
+		const seen: { teams: number; connection: string }[] = [];
+		const offline = ws.network("alice");
+		offline.offline();
+		const again = ws.client("alice", {
+			persistence,
+			network: offline,
+			onStoredLoaded: () =>
+				seen.push({
+					teams: again.getState().teams.size,
+					connection: again.getStatus().connection,
+				}),
+		});
+		await waitFor(() => seen.length > 0);
+		// Read from the stored copy alone: this client has no connection to load from.
+		expect(seen).toEqual([{ teams: 1, connection: "connecting" }]);
+	});
+
 	it("catches up on changes made while it was away", async () => {
 		const ws = setup();
 		const persistence = new MemoryPersistence();
@@ -643,7 +668,7 @@ describe("offline", () => {
 		await previous.replace(snapshot);
 		const planted = await previous.load();
 		expect(JSON.stringify(planted.snapshot)).toContain("f".repeat(32));
-		await previous.close();
+		previous.close();
 
 		// The upgrade discards it wholesale: nothing of the keys survives where a client reads.
 		const upgraded = await openIdbPersistence(key, { version: DB_VERSION });
@@ -651,7 +676,7 @@ describe("offline", () => {
 		expect(after.snapshot).toBeNull();
 		expect(JSON.stringify(after)).not.toContain("f".repeat(32));
 		expect(JSON.stringify(after)).not.toContain("e".repeat(16));
-		await upgraded.close();
+		upgraded.close();
 	});
 
 	it("R51: sends a v27 offline edit after upgrading to the sources and signals protocol", async () => {
@@ -679,14 +704,14 @@ describe("offline", () => {
 		const before = await previous.load();
 		expect(before.snapshot).not.toBeNull();
 		expect(before.pending).toHaveLength(1);
-		await previous.close();
+		previous.close();
 
 		const next = { version: DB_VERSION };
 		const upgraded = await openIdbPersistence(key, next);
 		const after = await upgraded.load();
 		expect(after.snapshot).toBeNull();
 		expect(after.pending).toEqual(before.pending);
-		await upgraded.close();
+		upgraded.close();
 
 		const online = ws.network("bob");
 		const back = await ws.live("bob", {

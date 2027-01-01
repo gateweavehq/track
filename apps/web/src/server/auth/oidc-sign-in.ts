@@ -1,9 +1,10 @@
 import type { Account, GenericEndpointContext, Session } from "better-auth";
 import { createAuthEndpoint, NO_STORE_HEADERS } from "better-auth/api";
 import { genericOAuth } from "better-auth/plugins/generic-oauth";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { decodeJwt, errors, jwtVerify } from "jose";
-import { z } from "zod";
+import * as v from "valibot";
+import { rejectArrays, serverInput } from "../../lib/server-input";
 import type { Database } from "../db";
 import { schema } from "../db";
 
@@ -88,7 +89,15 @@ function backchannelLogout(db: Database) {
 				"/backchannel-logout/:id",
 				{
 					method: "POST",
-					body: z.object({ logout_token: z.string().max(MAX_LOGOUT_TOKEN_LENGTH).optional() }),
+					body: serverInput(
+						rejectArrays(
+							v.object({
+								logout_token: v.optional(
+									v.pipe(v.string(), v.maxCodePoints(MAX_LOGOUT_TOKEN_LENGTH)),
+								),
+							}),
+						),
+					),
 					metadata: { allowedMediaTypes: ["application/x-www-form-urlencoded"] },
 				},
 				async (ctx) => {
@@ -122,7 +131,7 @@ function backchannelLogout(db: Database) {
 							clockTolerance: LOGOUT_TOKEN_CLOCK_TOLERANCE,
 						});
 						if (!isLogoutType(protectedHeader.typ)) return answer(400);
-						claims = logoutClaims.parse(payload);
+						claims = v.parse(logoutClaims, payload);
 					} catch (error) {
 						// The reason only, never the token.
 						if (keysOutOfReach(error)) {
@@ -177,17 +186,24 @@ const LOGOUT_TOKEN_CLOCK_TOLERANCE = "30 seconds";
 
 const LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout";
 
-const logoutClaims = z
-	.object({
-		sub: z.string().min(1).optional(),
-		sid: z.string().min(1).optional(),
-		events: z.object({ [LOGOUT_EVENT]: z.looseObject({}) }),
-		// Which, with `events`, keeps an ID token from passing as a logout token.
-		nonce: z.never().optional(),
-	})
-	.refine((claims) => claims.sub || claims.sid);
+const logoutClaims = v.pipe(
+	rejectArrays(
+		v.object({
+			sub: v.optional(v.pipe(v.string(), v.minCodePoints(1))),
+			sid: v.optional(v.pipe(v.string(), v.minCodePoints(1))),
+			events: rejectArrays(
+				v.object({
+					[LOGOUT_EVENT]: rejectArrays(v.looseObject({})),
+				}),
+			),
+			// Which, with `events`, keeps an ID token from passing as a logout token.
+			nonce: v.optional(v.never()),
+		}),
+	),
+	v.check((claims) => Boolean(claims.sub || claims.sid)),
+);
 
-type LogoutClaims = z.infer<typeof logoutClaims>;
+type LogoutClaims = v.InferOutput<typeof logoutClaims>;
 
 /** The specification only recommends the type, so a token may leave it out but not contradict it. */
 function isLogoutType(typ: string | undefined) {
@@ -209,7 +225,7 @@ function keysOutOfReach(error: unknown) {
 			error instanceof errors.JWKSInvalid
 		);
 	}
-	return !(error instanceof z.ZodError);
+	return !(error instanceof v.ValiError);
 }
 
 function errorName(error: unknown) {
@@ -228,12 +244,13 @@ const NO_TOKENS = {
 
 /**
  * The database hooks sign-in through a provider needs. The account hook keeps none of any provider's
- * tokens, GitHub's included. It is also the only place that sees the ID token, which by then has been
+ * tokens, GitHub's included, and gives a user no second account at the provider.
+ * It is also the only place that sees the ID token, which by then has been
  * checked against the provider's keys and this request's nonce, so it takes the provider's session id
  * from it, for the session row made next in the same request. That row's `oidcSid` is what a logout
  * token names.
  */
-export function oidcDatabaseHooks() {
+export function oidcDatabaseHooks(db: Database) {
 	// By the request's context, which each endpoint call gets a copy of, so that sign-ins running at
 	// once in an isolate cannot take each other's session id.
 	const sessionIds = new WeakMap<object, string>();
@@ -249,9 +266,30 @@ export function oidcDatabaseHooks() {
 		return { data: NO_TOKENS };
 	};
 
+	/** Whether the user already has another of the provider's accounts than this one. */
+	const hasAnotherAccount = async ({ providerId, accountId, userId }: Account) => {
+		if (providerId !== OIDC_PROVIDER) return false;
+		const other = await db
+			.select({ id: schema.account.id })
+			.from(schema.account)
+			.where(
+				and(
+					eq(schema.account.userId, userId),
+					eq(schema.account.providerId, OIDC_PROVIDER),
+					ne(schema.account.accountId, accountId),
+				),
+			)
+			.get();
+		return other !== undefined;
+	};
+
 	return {
 		account: {
-			create: { before: fromProvider },
+			create: {
+				// `false` writes no row, which Better Auth answers with "unable to link account".
+				before: async (account: Account, context: GenericEndpointContext | null) =>
+					(await hasAnotherAccount(account)) ? false : fromProvider(account, context),
+			},
 			update: { before: fromProvider },
 		},
 		session: {

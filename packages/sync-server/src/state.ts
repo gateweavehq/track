@@ -135,9 +135,22 @@ export const toCycle = (cycle: schema.CycleRow): Cycle => cycle;
 export const toComment = ({
 	deletedAt: _,
 	idempotencyFingerprint: _fingerprint,
-	routing: _routing,
+	routing,
+	via,
+	closedAt,
 	...comment
-}: schema.CommentRow): Comment => comment;
+}: schema.CommentRow): Comment => ({
+	...comment,
+	...(via && { via }),
+	...(via === "mcp" &&
+		routing && {
+			routingState: {
+				type: routing.type,
+				waiting_on: routing.waiting_on,
+				open: routing.requires_reply && closedAt === null,
+			},
+		}),
+});
 
 export function toActivity({ undo, ...activity }: schema.ActivityRow): Activity {
 	if (undo === null) return activity;
@@ -183,7 +196,8 @@ export const toMember = ({ userId, ...member }: schema.MemberRow): Member => ({
 
 export const toSubscription = (subscription: schema.SubscriptionRow): Subscription => subscription;
 
-export const toInboxItem = ({ emailAt: _, ...item }: schema.InboxItemRow): InboxItem => item;
+export const toInboxItem = ({ emailAt: _, pushAt: __, ...item }: schema.InboxItemRow): InboxItem =>
+	item;
 
 /**
  * The workspace as `memberId` sees it: everything, with their own subscriptions and inbox. Those
@@ -385,17 +399,19 @@ export function snapshotCaptureStats(storage: DurableObjectStorage): {
 }
 
 /** The alarm reclaims captures whose stream was lost with an object or gateway crash. */
-export function pruneSnapshotCaptures(storage: DurableObjectStorage, now: number): number | null {
-	let next: number | null = null;
+export function pruneSnapshotCaptures(storage: DurableObjectStorage, now: number): void {
 	for (const [key, meta] of captureMetadata(storage)) {
-		if (meta.until > now) {
-			next = Math.min(next ?? meta.until, meta.until);
-			continue;
-		}
+		if (meta.until > now) continue;
 		const id = key.slice(META_PREFIX.length);
 		for (let i = 0; i < meta.chunks; i++) storage.kv.delete(captureKey(id, i));
 		storage.kv.delete(key);
 	}
+}
+
+/** When the next spooled capture runs out, without reclaiming any. */
+export function nextSnapshotExpiry(storage: DurableObjectStorage): number | null {
+	let next: number | null = null;
+	for (const [, meta] of captureMetadata(storage)) next = Math.min(next ?? meta.until, meta.until);
 	return next;
 }
 
@@ -576,7 +592,11 @@ export function isForgotten(member: schema.MemberRow): boolean {
 	return member.email === "";
 }
 
-/** Inserts or refreshes a member. Emits an op only when something visible changed. */
+/**
+ * Inserts or refreshes a member, and makes someone who was removed a member again. Only a change of
+ * membership in D1 may ask for that; a request someone makes goes through `refreshMember`. Emits an
+ * op only when something visible changed.
+ */
 export function upsertMember(db: Db, profile: MemberProfile, now: number): WriteResult {
 	const changes = new ChangeSet(db, null, now);
 	const existing = db
@@ -604,6 +624,20 @@ export function upsertMember(db: Db, profile: MemberProfile, now: number): Write
 		.run();
 	changes.put("member", toMember(row));
 	return changes.result();
+}
+
+/**
+ * Inserts or refreshes the member a request came with, and leaves someone who was removed as they
+ * are: a request checked before the removal can arrive after it.
+ */
+export function refreshMember(db: Db, profile: MemberProfile, now: number): WriteResult {
+	const existing = db
+		.select({ removedAt: schema.members.removedAt })
+		.from(schema.members)
+		.where(eq(schema.members.userId, profile.id))
+		.get();
+	if (existing && existing.removedAt !== null) return new ChangeSet(db, null, now).result();
+	return upsertMember(db, profile, now);
 }
 
 /**

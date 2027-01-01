@@ -1,16 +1,23 @@
 import { env, waitUntil } from "cloudflare:workers";
+import { legalLinks } from "#/server/legal";
+import { readText } from "../body";
 import { createDb } from "../db";
 import { demoEnabled } from "../demo/mode";
 import { mailer } from "../email";
 import { forgetInWorkspaces } from "../erasure";
-import { allowPasswordTry, allowSpentTriesEmail, authRateLimits } from "../rate-limit";
+import { pushMembership } from "../membership-sync";
+import {
+	allowInvitationEmail,
+	allowPasswordTry,
+	allowSpentTriesEmail,
+	authRateLimits,
+} from "../rate-limit";
 import { finishWorkspaceDeletion } from "../workspace-deletion";
+import { relinkWorkspace } from "../workspace-relink";
 import {
 	endSessionsEverywhere,
-	findWorkspaceStub,
 	placeNewWorkspace,
 	reportAudit,
-	syncMembership,
 	syncUserEverywhere,
 } from "../workspaces";
 import { createAuth } from "./config";
@@ -50,17 +57,27 @@ const oidc =
 			}
 		: undefined;
 
-let instance: ReturnType<typeof buildAuth> | undefined;
+let kept: ReturnType<typeof buildAuth> | undefined;
 
 /**
- * The isolate's one Better Auth instance, built on first use. Better Auth starts resolving its
- * context as soon as it is created, and the oauth-provider plugin queries D1 while doing so
- * (it seeds `oauth_resource`). workerd forbids I/O in global scope, so building at module load
- * logs an error on every cold start.
+ * The Better Auth instance this isolate keeps, built on first use and kept once its setup has
+ * finished. Better Auth starts resolving its context as soon as it is created, and the oauth-provider
+ * plugin queries D1 while doing so (it seeds `oauth_resource`). workerd forbids I/O in global scope,
+ * so building at module load logs an error on every cold start. It also settles a promise only in the
+ * request that made it: kept any earlier, an instance whose request was cancelled during its setup
+ * would fail every later one. Until one is ready, each caller gets its own.
  */
 export function getAuth() {
-	instance ??= buildAuth();
-	return instance;
+	if (kept) return kept;
+	const made = buildAuth();
+	made.$context.then(
+		() => {
+			kept ??= made;
+		},
+		// Whoever uses it is told why its setup failed. The next caller tries again.
+		() => {},
+	);
+	return made;
 }
 
 /** The workspace named by a signed external authorization query, or null when invalid. */
@@ -100,9 +117,9 @@ function buildAuth() {
 				: undefined,
 		oidc,
 		// Membership lives in D1; each workspace's Durable Object keeps a replica for authorization
-		// and for showing members to clients. A failed push heals the next time that user connects.
+		// and for showing members to clients. A push that fails is noted, and the daily run repeats it.
 		onMembershipChange: (workspaceId, userId) =>
-			logFailure(syncMembership(db, workspaceId, userId), "membership sync"),
+			logFailure(pushMembership(db, workspaceId, userId), "membership sync"),
 		onUserUpdated: (userId) => logFailure(syncUserEverywhere(db, userId), "profile sync"),
 		// A socket this misses still closes when its session would have run out.
 		onSessionsEnded: (userId, sessionIds) =>
@@ -118,13 +135,12 @@ function buildAuth() {
 			waitUntil(logFailure(finishWorkspaceDeletion(db, workspaceId), "workspace deletion"));
 		},
 		// What this misses stays noted, and the daily cron asks again.
+		privacyPolicy: legalLinks()?.privacy,
 		onAccountDeleted: (userId) =>
 			logFailure(forgetInWorkspaces(db, userId), "forgetting a deleted account"),
+		// One that fails is noted, and the daily run tells the workspace again.
 		onWorkspaceRenamed: (workspaceId, slug) =>
-			logFailure(
-				findWorkspaceStub(db, workspaceId).then((stub) => stub.relink(slug)),
-				"workspace rename",
-			),
+			logFailure(relinkWorkspace(db, workspaceId, slug), "workspace rename"),
 		// The change is made; an event that does not arrive is lost, and said so in the logs.
 		onAudit: (workspaceId, event) => logFailure(reportAudit(db, workspaceId, event), "audit log"),
 		demo: demoEnabled(),
@@ -133,6 +149,7 @@ function buildAuth() {
 		rateLimitStorage: authRateLimits,
 		allowPasswordTry,
 		allowSpentTriesEmail,
+		allowInvitationEmail,
 	});
 }
 
@@ -141,8 +158,31 @@ function buildAuth() {
  * first of all, before anything in it can step in.
  */
 export async function handleAuthRequest(request: Request): Promise<Response> {
-	const checked = await checkedAuthorizeBody(await countedByWhoSentIt(request));
+	const sized = await checkedRegistrationBody(await countedByWhoSentIt(request));
+	if (sized instanceof Response) return sized;
+	const checked = await checkedAuthorizeBody(sized);
 	return checked instanceof Response ? checked : getAuth().handler(checked);
+}
+
+/**
+ * What a client registration may send. A tool's registration is a name and a few addresses, a few
+ * kilobytes at most, and every accepted one is a row in the database.
+ */
+export const MAX_REGISTRATION_BYTES = 16 * 1024;
+
+/** Reads a registration itself, so that one over the size is refused before it is parsed or stored. */
+async function checkedRegistrationBody(request: Request): Promise<Request | Response> {
+	const { pathname } = new URL(request.url);
+	if (request.method !== "POST" || !/^\/api\/auth\/oauth2\/register\/*$/.test(pathname)) {
+		return request;
+	}
+	const body = await readText(request, MAX_REGISTRATION_BYTES);
+	if (body !== null) return new Request(request, { body });
+	const message = "A client registration can be at most 16 KB";
+	return Response.json(
+		{ error: "invalid_client_metadata", error_description: message, message },
+		{ status: 413 },
+	);
 }
 
 /**

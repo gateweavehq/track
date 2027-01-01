@@ -1,4 +1,6 @@
 import { deleteIdbReplica, deleteIdbReplicas } from "@gateweave/track-sync-client";
+import { clearAppBadge } from "./app-badge";
+import { forgetDrafts } from "./drafts";
 import { forgetAllWorkspaces, forgetKnownWorkspace } from "./offline";
 import { forgetPushHere } from "./push-device";
 import { deleteOutboxDatabase, uploadOutbox } from "./upload-outbox";
@@ -24,6 +26,10 @@ export async function forgetWorkspace(userId: string, workspaceId: string): Prom
 /** Deletes everything this browser keeps for the signed-in user, when they sign out. */
 export async function forgetEverything(): Promise<void> {
 	forgetAllWorkspaces();
+	// The icon's unread count belongs to the person signing out.
+	clearAppBadge();
+	// So does comment text not sent yet.
+	forgetDrafts();
 	await uploadOutbox()
 		.clear()
 		.catch(() => {});

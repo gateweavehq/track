@@ -15,6 +15,7 @@ const TABS = [
 	{ to: "/$workspace/settings/rules", label: "Rules" },
 	{ to: "/$workspace/settings/templates", label: "Templates" },
 	{ to: "/$workspace/settings/webhooks", label: "Webhooks" },
+	{ to: "/$workspace/settings/status-keys", label: "Status keys" },
 	{ to: "/$workspace/settings/github", label: "GitHub" },
 	{ to: "/$workspace/settings/audit", label: "Audit log" },
 	{ to: "/$workspace/settings/import", label: "Import" },
@@ -26,7 +27,9 @@ function SettingsLayout() {
 	const { workspace } = Route.useParams();
 	const admin = isAdmin(useMyRole());
 	const { demo } = useWorkspace();
-	const tabs = TABS.filter((tab) => tab.label !== "Sources" || (admin && !demo));
+	const tabs = TABS.filter(
+		(tab) => (tab.label !== "Sources" && tab.label !== "Status keys") || (admin && !demo),
+	);
 	return (
 		<div className="h-full overflow-y-auto">
 			{/* The row is wider than the page so every tab fits on a desktop; a narrow window scrolls it. */}

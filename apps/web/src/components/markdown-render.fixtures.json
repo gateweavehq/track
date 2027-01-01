@@ -1,0 +1,114 @@
+[
+	{
+		"source": "a \nb\t\n  c",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><p class=\"my-2 first:mt-0 last:mb-0\">a\nb\nc</p></div>"
+	},
+	{
+		"source": "line one  \n   line two\\\nthree",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><p class=\"my-2 first:mt-0 last:mb-0\">line one<br/>\nline two<br/>\nthree</p></div>"
+	},
+	{
+		"source": "Text[^1] and again[^1] and [^two].\n\n[^1]: The note.\n[^two]: Second\n\n    with code",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><p class=\"my-2 first:mt-0 last:mb-0\">Text<sup><a id=\"user-content-fnref-1\" data-footnote-ref=\"true\" aria-describedby=\"footnote-label\" href=\"#user-content-fn-1\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">1</a></sup> and again<sup><a id=\"user-content-fnref-1-2\" data-footnote-ref=\"true\" aria-describedby=\"footnote-label\" href=\"#user-content-fn-1\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">1</a></sup> and <sup><a id=\"user-content-fnref-two\" data-footnote-ref=\"true\" aria-describedby=\"footnote-label\" href=\"#user-content-fn-two\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">2</a></sup>.</p>\n<section data-footnotes=\"true\" class=\"footnotes\"><h2 class=\"sr-only\" id=\"footnote-label\">Footnotes</h2>\n<ol class=\"my-2 list-decimal pl-5 first:mt-0 last:mb-0\">\n<li class=\"my-0.5 [&amp;&gt;input]:mr-1.5\" id=\"user-content-fn-1\">\n<p class=\"my-2 first:mt-0 last:mb-0\">The note. <a data-footnote-backref=\"\" aria-label=\"Back to reference 1\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\" href=\"#user-content-fnref-1\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">↩</a> <a data-footnote-backref=\"\" aria-label=\"Back to reference 1-2\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\" href=\"#user-content-fnref-1-2\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">↩<sup>2</sup></a></p>\n</li>\n<li class=\"my-0.5 [&amp;&gt;input]:mr-1.5\" id=\"user-content-fn-two\">\n<p class=\"my-2 first:mt-0 last:mb-0\">Second</p>\n<p class=\"my-2 first:mt-0 last:mb-0\">with code <a data-footnote-backref=\"\" aria-label=\"Back to reference 2\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\" href=\"#user-content-fnref-two\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">↩</a></p>\n</li>\n</ol>\n</section></div>"
+	},
+	{
+		"source": "[^missing] ref",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><p class=\"my-2 first:mt-0 last:mb-0\">[^missing] ref</p></div>"
+	},
+	{
+		"source": "Ref [link][r], [r][], [r] and [none][x] ![img][r] ![gone][y]\n\n[r]: https://example.com \"Title\"",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><p class=\"my-2 first:mt-0 last:mb-0\">Ref <a href=\"https://example.com\" title=\"Title\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">link</a>, <a href=\"https://example.com\" title=\"Title\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">r</a>, <a href=\"https://example.com\" title=\"Title\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">r</a> and [none][x] <a href=\"https://example.com\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">img</a> ![gone][y]</p></div>"
+	},
+	{
+		"source": "<b>bold</b> and <script>alert(1)</script>\n\n<div>\nblock\n</div>",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><p class=\"my-2 first:mt-0 last:mb-0\">&lt;b&gt;bold&lt;/b&gt; and &lt;script&gt;alert(1)&lt;/script&gt;</p>\n&lt;div&gt;\nblock\n&lt;/div&gt;</div>"
+	},
+	{
+		"source": "[js](javascript:alert(1)) [data](data:text/html,x) [rel](/x/y) [hash](#top) [q](?a:b) [mail](mailto:a@b.c) [mention](mention:abc) [vb](VBScript:x)",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><p class=\"my-2 first:mt-0 last:mb-0\"><a href=\"\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">js</a> <a href=\"\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">data</a> <a href=\"/x/y\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">rel</a> <a href=\"#top\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">hash</a> <a href=\"?a:b\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">q</a> <a href=\"mailto:a@b.c\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">mail</a> <span data-mention=\"abc\" class=\"rounded-sm bg-primary/10 px-0.5 font-medium text-primary\">mention</span> <a href=\"\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">vb</a></p></div>"
+	},
+	{
+		"source": "![remote](https://evil.example/p.png) ![local](/api/files/a/b/c.png \"image/png\") [video](/api/files/a/b/c.mp4)",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><p class=\"my-2 first:mt-0 last:mb-0\"><a href=\"https://evil.example/p.png\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">remote</a> <span class=\"inline-flex max-w-full flex-col items-start gap-1 align-top\"><a href=\"/api/files/a/b/c.png\" target=\"_blank\" rel=\"noopener\" class=\"inline-block max-w-full\"><img src=\"/api/files/a/b/c.png\" alt=\"local\" loading=\"lazy\" class=\"max-h-96 max-w-full rounded-md border bg-muted/40\"/></a></span> <span class=\"inline-flex max-w-full flex-col items-start gap-1 align-top\"><video src=\"/api/files/a/b/c.mp4\" controls=\"\" playsInline=\"\" preload=\"metadata\" class=\"max-h-96 max-w-full rounded-md border bg-black\"></video><a href=\"/api/files/a/b/c.mp4\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">video</a></span></p></div>"
+	},
+	{
+		"source": "| a | b | c |\n|:--|:-:|--:|\n| 1 | 2 | 3 |\n| 4 |",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><div class=\"my-2 overflow-x-auto\"><table class=\"border-collapse text-sm\"><thead><tr><th class=\"border bg-muted/40 px-2 py-1 text-left font-medium\" style=\"text-align:left\">a</th><th class=\"border bg-muted/40 px-2 py-1 text-left font-medium\" style=\"text-align:center\">b</th><th class=\"border bg-muted/40 px-2 py-1 text-left font-medium\" style=\"text-align:right\">c</th></tr></thead><tbody><tr><td class=\"border px-2 py-1\" style=\"text-align:left\">1</td><td class=\"border px-2 py-1\" style=\"text-align:center\">2</td><td class=\"border px-2 py-1\" style=\"text-align:right\">3</td></tr><tr><td class=\"border px-2 py-1\" style=\"text-align:left\">4</td><td class=\"border px-2 py-1\" style=\"text-align:center\"></td><td class=\"border px-2 py-1\" style=\"text-align:right\"></td></tr></tbody></table></div></div>"
+	},
+	{
+		"source": "| only head |\n|---|",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><div class=\"my-2 overflow-x-auto\"><table class=\"border-collapse text-sm\"><thead><tr><th class=\"border bg-muted/40 px-2 py-1 text-left font-medium\">only head</th></tr></thead></table></div></div>"
+	},
+	{
+		"source": "- [ ] todo\n- [x] done\n\n- [ ]\n\n1. [x] loose\n\n   para",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><ul class=\"my-2 first:mt-0 last:mb-0 list-none pl-1\">\n<li class=\"task-list-item\">\n<p class=\"my-2 first:mt-0 last:mb-0\"><input type=\"checkbox\" disabled=\"\" class=\"align-middle accent-primary\"/> todo</p>\n</li>\n<li class=\"task-list-item\">\n<p class=\"my-2 first:mt-0 last:mb-0\"><input type=\"checkbox\" disabled=\"\" class=\"align-middle accent-primary\" checked=\"\"/> done</p>\n</li>\n<li class=\"my-0.5 [&amp;&gt;input]:mr-1.5\">\n<p class=\"my-2 first:mt-0 last:mb-0\">[ ]</p>\n</li>\n</ul>\n<ol class=\"contains-task-list\">\n<li class=\"task-list-item\">\n<p class=\"my-2 first:mt-0 last:mb-0\"><input type=\"checkbox\" disabled=\"\" class=\"align-middle accent-primary\" checked=\"\"/> loose</p>\n<p class=\"my-2 first:mt-0 last:mb-0\">para</p>\n</li>\n</ol></div>"
+	},
+	{
+		"source": "3. three\n4. four\n\n0. zero",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><ol class=\"my-2 list-decimal pl-5 first:mt-0 last:mb-0\" start=\"3\">\n<li class=\"my-0.5 [&amp;&gt;input]:mr-1.5\">\n<p class=\"my-2 first:mt-0 last:mb-0\">three</p>\n</li>\n<li class=\"my-0.5 [&amp;&gt;input]:mr-1.5\">\n<p class=\"my-2 first:mt-0 last:mb-0\">four</p>\n</li>\n<li class=\"my-0.5 [&amp;&gt;input]:mr-1.5\">\n<p class=\"my-2 first:mt-0 last:mb-0\">zero</p>\n</li>\n</ol></div>"
+	},
+	{
+		"source": "* a\n  * b\n    * c\n\n      d",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><ul class=\"my-2 pl-5 first:mt-0 last:mb-0 list-disc\">\n<li class=\"my-0.5 [&amp;&gt;input]:mr-1.5\">a\n<ul class=\"my-2 pl-5 first:mt-0 last:mb-0 list-disc\">\n<li class=\"my-0.5 [&amp;&gt;input]:mr-1.5\">b\n<ul class=\"my-2 pl-5 first:mt-0 last:mb-0 list-disc\">\n<li class=\"my-0.5 [&amp;&gt;input]:mr-1.5\">\n<p class=\"my-2 first:mt-0 last:mb-0\">c</p>\n<p class=\"my-2 first:mt-0 last:mb-0\">d</p>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul></div>"
+	},
+	{
+		"source": "~one~ ~~two~~ www.example.com https://x.y/z?a=1 foo@bar.com",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><p class=\"my-2 first:mt-0 last:mb-0\"><del>one</del> <del>two</del> <a href=\"http://www.example.com\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">www.example.com</a> <a href=\"https://x.y/z?a=1\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">https://x.y/z?a=1</a> <a href=\"mailto:foo@bar.com\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">foo@bar.com</a></p></div>"
+	},
+	{
+		"source": "```js extra meta\nconst a = 1;\n```\n\n```\n```\n\n    indented",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><pre class=\"my-2 overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs leading-normal [&amp;&gt;code]:bg-transparent [&amp;&gt;code]:p-0 [&amp;&gt;code]:text-[1em]\"><code class=\"language-js\">const a = 1;\n</code></pre>\n<pre class=\"my-2 overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs leading-normal [&amp;&gt;code]:bg-transparent [&amp;&gt;code]:p-0 [&amp;&gt;code]:text-[1em]\"><code class=\"rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]\"></code></pre>\n<pre class=\"my-2 overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs leading-normal [&amp;&gt;code]:bg-transparent [&amp;&gt;code]:p-0 [&amp;&gt;code]:text-[1em]\"><code class=\"rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]\">indented\n</code></pre></div>"
+	},
+	{
+		"source": "> quote\n> > nested\n\n---\n\n***",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><blockquote class=\"my-2 border-l-2 pl-3 text-muted-foreground\">\n<p class=\"my-2 first:mt-0 last:mb-0\">quote</p>\n<blockquote class=\"my-2 border-l-2 pl-3 text-muted-foreground\">\n<p class=\"my-2 first:mt-0 last:mb-0\">nested</p>\n</blockquote>\n</blockquote>\n<hr class=\"my-4 border-border\"/>\n<hr class=\"my-4 border-border\"/></div>"
+	},
+	{
+		"source": "# H1\n## H2\n### H3\n#### H4\n##### H5\n###### H6",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><h1 class=\"mt-5 mb-2 text-xl font-semibold first:mt-0\">H1</h1>\n<h2 class=\"mt-5 mb-2 text-lg font-semibold first:mt-0\">H2</h2>\n<h3 class=\"mt-4 mb-1.5 text-base font-semibold first:mt-0\">H3</h3>\n<h4 class=\"mt-4 mb-1.5 font-semibold first:mt-0\">H4</h4>\n<h5 class=\"mt-3 mb-1 font-semibold first:mt-0\">H5</h5>\n<h6 class=\"mt-3 mb-1 font-semibold text-muted-foreground first:mt-0\">H6</h6></div>"
+	},
+	{
+		"source": "Setext\n===\n\nTwo\n---",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><h1 class=\"mt-5 mb-2 text-xl font-semibold first:mt-0\">Setext</h1>\n<h2 class=\"mt-5 mb-2 text-lg font-semibold first:mt-0\">Two</h2></div>"
+	},
+	{
+		"source": "&amp; &copy; &#35; &nbsp;x",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><p class=\"my-2 first:mt-0 last:mb-0\">&amp; © #  x</p></div>"
+	},
+	{
+		"source": "`code\nwith newline`",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><p class=\"my-2 first:mt-0 last:mb-0\"><code class=\"rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]\">code with newline</code></p></div>"
+	},
+	{
+		"source": "\\*escaped\\* *em* **strong** ***both***",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><p class=\"my-2 first:mt-0 last:mb-0\">*escaped* <em>em</em> <strong>strong</strong> <em><strong>both</strong></em></p></div>"
+	},
+	{
+		"source": "a\r\nb\rc",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><p class=\"my-2 first:mt-0 last:mb-0\">a\r\nb\rc</p></div>"
+	},
+	{
+		"source": "",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"></div>"
+	},
+	{
+		"source": "   ",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"></div>"
+	},
+	{
+		"source": "[](<>) [empty]()",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><p class=\"my-2 first:mt-0 last:mb-0\"><a href=\"\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\"></a> <a href=\"\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">empty</a></p></div>"
+	},
+	{
+		"source": "[^1]\n\n[^1]: > quoted\n    note",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><p class=\"my-2 first:mt-0 last:mb-0\"><sup><a id=\"user-content-fnref-1\" data-footnote-ref=\"true\" aria-describedby=\"footnote-label\" href=\"#user-content-fn-1\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">1</a></sup></p>\n<section data-footnotes=\"true\" class=\"footnotes\"><h2 class=\"sr-only\" id=\"footnote-label\">Footnotes</h2>\n<ol class=\"my-2 list-decimal pl-5 first:mt-0 last:mb-0\">\n<li class=\"my-0.5 [&amp;&gt;input]:mr-1.5\" id=\"user-content-fn-1\">\n<blockquote class=\"my-2 border-l-2 pl-3 text-muted-foreground\">\n<p class=\"my-2 first:mt-0 last:mb-0\">quoted\nnote</p>\n</blockquote>\n<a data-footnote-backref=\"\" aria-label=\"Back to reference 1\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\" href=\"#user-content-fnref-1\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">↩</a>\n</li>\n</ol>\n</section></div>"
+	},
+	{
+		"source": "[Orchestrator → Flow, cc QA] status · AGT-1 · reply: no\nwaiting on: nobody\n\n**Result.** Read at `a1b2c3d4`, 26 Dec.\n\n| Site | Before | After |\n|---|--:|--:|\n| one | 1,234 | 1,000 |\n| two | — | 5 |\n\n1. **First:** a step with `code` and a [link](https://example.com/x).\n   - nested *point*;\n   - another, see typescript@7.1.2.\n2. Second, waiting on [@Maya](mention:u-1).\n\n> quoted line\n\n- [x] done\n- [ ] not yet",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><p class=\"my-2 first:mt-0 last:mb-0\">[Orchestrator → Flow, cc QA] status · AGT-1 · reply: no\nwaiting on: nobody</p>\n<p class=\"my-2 first:mt-0 last:mb-0\"><strong>Result.</strong> Read at <code class=\"rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]\">a1b2c3d4</code>, 26 Dec.</p>\n<div class=\"my-2 overflow-x-auto\"><table class=\"border-collapse text-sm\"><thead><tr><th class=\"border bg-muted/40 px-2 py-1 text-left font-medium\">Site</th><th class=\"border bg-muted/40 px-2 py-1 text-left font-medium\" style=\"text-align:right\">Before</th><th class=\"border bg-muted/40 px-2 py-1 text-left font-medium\" style=\"text-align:right\">After</th></tr></thead><tbody><tr><td class=\"border px-2 py-1\">one</td><td class=\"border px-2 py-1\" style=\"text-align:right\">1,234</td><td class=\"border px-2 py-1\" style=\"text-align:right\">1,000</td></tr><tr><td class=\"border px-2 py-1\">two</td><td class=\"border px-2 py-1\" style=\"text-align:right\">—</td><td class=\"border px-2 py-1\" style=\"text-align:right\">5</td></tr></tbody></table></div>\n<ol class=\"my-2 list-decimal pl-5 first:mt-0 last:mb-0\">\n<li class=\"my-0.5 [&amp;&gt;input]:mr-1.5\"><strong>First:</strong> a step with <code class=\"rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]\">code</code> and a <a href=\"https://example.com/x\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">link</a>.\n<ul class=\"my-2 pl-5 first:mt-0 last:mb-0 list-disc\">\n<li class=\"my-0.5 [&amp;&gt;input]:mr-1.5\">nested <em>point</em>;</li>\n<li class=\"my-0.5 [&amp;&gt;input]:mr-1.5\">another, see typescript@7.1.2.</li>\n</ul>\n</li>\n<li class=\"my-0.5 [&amp;&gt;input]:mr-1.5\">Second, waiting on <span data-mention=\"u-1\" class=\"rounded-sm bg-primary/10 px-0.5 font-medium text-primary\">@Maya Chen</span>.</li>\n</ol>\n<blockquote class=\"my-2 border-l-2 pl-3 text-muted-foreground\">\n<p class=\"my-2 first:mt-0 last:mb-0\">quoted line</p>\n</blockquote>\n<ul class=\"my-2 first:mt-0 last:mb-0 list-none pl-1\">\n<li class=\"task-list-item\"><input type=\"checkbox\" disabled=\"\" class=\"align-middle accent-primary\" checked=\"\"/> done</li>\n<li class=\"task-list-item\"><input type=\"checkbox\" disabled=\"\" class=\"align-middle accent-primary\"/> not yet</li>\n</ul></div>"
+	},
+	{
+		"source": "Attached ![shot.png](/api/files/ws-1/0190f3d6-7c4b-7a10-8f3e-1234567890ab/shot.png \"image/png\") and [walkthrough.mp4](/api/files/ws-1/0190f3d6-7c4b-7a10-8f3e-1234567890ab/walkthrough.mp4 \"video/mp4\").\n\n```diff\n- old\n+ new\n```",
+		"html": "<div class=\"text-sm leading-relaxed break-words\"><p class=\"my-2 first:mt-0 last:mb-0\">Attached <span class=\"inline-flex max-w-full flex-col items-start gap-1 align-top\"><a href=\"/api/files/ws-1/0190f3d6-7c4b-7a10-8f3e-1234567890ab/shot.png\" target=\"_blank\" rel=\"noopener\" class=\"inline-block max-w-full\"><img src=\"/api/files/ws-1/0190f3d6-7c4b-7a10-8f3e-1234567890ab/shot.png\" alt=\"shot.png\" loading=\"lazy\" class=\"max-h-96 max-w-full rounded-md border bg-muted/40\"/></a></span> and <span class=\"inline-flex max-w-full flex-col items-start gap-1 align-top\"><video src=\"/api/files/ws-1/0190f3d6-7c4b-7a10-8f3e-1234567890ab/walkthrough.mp4\" controls=\"\" playsInline=\"\" preload=\"metadata\" class=\"max-h-96 max-w-full rounded-md border bg-black\"></video><a href=\"/api/files/ws-1/0190f3d6-7c4b-7a10-8f3e-1234567890ab/walkthrough.mp4\" title=\"video/mp4\" class=\"font-medium text-primary underline underline-offset-2 hover:no-underline\">walkthrough.mp4</a></span>.</p>\n<pre class=\"my-2 overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs leading-normal [&amp;&gt;code]:bg-transparent [&amp;&gt;code]:p-0 [&amp;&gt;code]:text-[1em]\"><code class=\"language-diff\">- old\n+ new\n</code></pre></div>"
+	}
+]

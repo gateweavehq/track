@@ -15,6 +15,7 @@ import {
 	WORKSPACE_RESTORE_SIGNAL_BYTES,
 } from "@gateweave/track-protocol";
 import { and, count, eq, isNull, sql } from "drizzle-orm";
+import * as v from "valibot";
 import { z } from "zod";
 import { recordAudit } from "./audit";
 import { auditEvents, feedbackGrants, issues, meta, signals, sources, teams } from "./db/schema";
@@ -120,15 +121,33 @@ export function revokeSourceKey(db: Db, memberId: string, command: KeyRevocation
 }
 
 // A connection records the id before it creates the source. Settings accepts only sourceAction.
-const gatewayCreate = z.strictObject({
-	kind: z.literal("create"),
-	id: z.uuid(),
-	notAfter: z.number().int(),
+// Zod's `uuid`, which this took before: RFC 9562 versions 1 to 8 and its variant, or the nil and
+// max ids.
+const UUID =
+	/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/;
+const gatewayCreate = v.strictObject({
+	kind: v.literal("create"),
+	id: v.pipe(v.string(), v.regex(UUID)),
+	notAfter: v.pipe(
+		v.number(),
+		v.integer(),
+		v.check((n: number) => Number.isSafeInteger(n)),
+	),
 	input: sourceSettingsSchema,
 });
 
+/** The first of the three that takes `command`, as the union of them did; undefined if none does. */
+function readAdminAction(command: unknown) {
+	const created = v.safeParse(gatewayCreate, command);
+	if (created.success) return created.output;
+	const settings = v.safeParse(sourceAction, command);
+	if (settings.success) return settings.output;
+	const internal = internalAction.safeParse(command);
+	return internal.success ? internal.data : undefined;
+}
+
 export type SourceAdminAction =
-	| z.input<typeof gatewayCreate>
+	| v.InferInput<typeof gatewayCreate>
 	| Extract<
 			SourceAction,
 			{ kind: "create" | "update" | "assign" | "pause" | "grantFeedback" | "revokeFeedback" }
@@ -146,9 +165,8 @@ function requireSourceCapacity(db: Db) {
 }
 
 export function manageSource(db: Db, memberId: string, command: SourceAdminAction, now: number) {
-	const parsed = z.union([gatewayCreate, sourceAction, internalAction]).safeParse(command);
-	if (!parsed.success) throw new MutationRejected("invalid", "Invalid source settings");
-	const action = parsed.data;
+	const action = readAdminAction(command);
+	if (!action) throw new MutationRejected("invalid", "Invalid source settings");
 	const changes = new ChangeSet(db, memberId, now);
 	function audit(source: Source, action: AuditAction) {
 		recordAudit(
@@ -163,11 +181,13 @@ export function manageSource(db: Db, memberId: string, command: SourceAdminActio
 	}
 
 	if (action.kind === "create") {
-		if ("notAfter" in action && now > action.notAfter)
+		// Only the gateway's create carries these; a strict object's type does not say others lack them.
+		if ("notAfter" in action && typeof action.notAfter === "number" && now > action.notAfter)
 			throw new MutationRejected("invalid", "Source approval expired");
 		requireTeam(db, action.input.teamId);
 		requireSourceCapacity(db);
-		const sourceId = "id" in action ? action.id : crypto.randomUUID();
+		const sourceId =
+			"id" in action && typeof action.id === "string" ? action.id : crypto.randomUUID();
 		if (db.select({ id: sources.id }).from(sources).where(eq(sources.id, sourceId)).get())
 			throw new MutationRejected("invalid", "Source id already exists");
 		const source = toSource(
@@ -313,9 +333,9 @@ export function manageSource(db: Db, memberId: string, command: SourceAdminActio
 
 /** The gateway has derived the destination ids. Check every row against this workspace. */
 export function restoreSource(db: Db, memberId: string, command: SourceRestore, now: number) {
-	const parsed = sourceRestoreSchema.safeParse(command);
+	const parsed = v.safeParse(sourceRestoreSchema, command);
 	if (!parsed.success) throw new MutationRejected("invalid", "Invalid source or signal");
-	const { source, signals: rows, exportedAt } = parsed.data;
+	const { source, signals: rows, exportedAt } = parsed.output;
 	// Every event a sender dated before the export, even by a clock running ahead, stays older. A
 	// future export time from a crafted file counts as now.
 	const senderFloor = Math.min(Date.parse(exportedAt), now) + EVENT_CLOCK_SKEW_MS;

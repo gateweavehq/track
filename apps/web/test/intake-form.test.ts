@@ -21,14 +21,19 @@ let workspaceId: string;
 type Owner = { id: string; name: string; email: string; image: null; role: string };
 let owner: Owner;
 
-async function setUpTrack(vars: Record<string, string> = {}) {
-	const instance = await startTrack(origin, { vars });
+async function setUpTrack(
+	vars: Record<string, string> = {},
+	outbound?: (request: Request, url: URL) => Promise<Response | undefined>,
+) {
+	const instance = await startTrack(origin, { vars, outbound });
 	const signUp = await instance.fetch(`${origin}/api/auth/sign-up/email`, {
 		method: "POST",
 		headers: { origin, "cf-connecting-ip": "203.0.113.90", "content-type": "application/json" },
 		body: JSON.stringify({ name: "Ines", email: "ines@track.test", password: "a-long-password" }),
 	});
 	const { user } = (await signUp.json()) as { user: { id: string } };
+	// A requester is emailed only from a workspace whose admin has confirmed their address.
+	await instance.db.prepare("UPDATE user SET email_verified = 1 WHERE id = ?").bind(user.id).run();
 	const cookie = signUp.headers
 		.getSetCookie()
 		.map((each) => each.split(";")[0])
@@ -438,6 +443,81 @@ describe("request form", () => {
 				}),
 			]);
 		});
+	});
+
+	it("says the form cannot be sent when Turnstile cannot check, and counts no request", async () => {
+		let answer: (() => Promise<Response>) | undefined;
+		const broken = await setUpTrack({}, async (_request, url) =>
+			url.host === "challenges.cloudflare.com" ? answer?.() : undefined,
+		);
+		try {
+			const { instance, workspace } = broken;
+			const key = await turnOnFor(instance, workspace, broken.owner);
+			const send = () =>
+				submitTo(instance, workspace, key, {
+					title: "Sent during the fault",
+					"cf-turnstile-response": TURNSTILE_PASS,
+				});
+			const health = async () => {
+				const response = await instance.fetch(`${origin}/health/jobs`);
+				const { jobs } = (await response.json()) as { jobs: { name: string; state: string }[] };
+				return jobs.find((job) => job.name === "request-form-check")?.state;
+			};
+			const faults: (() => Promise<Response>)[] = [
+				async () => new Response("upstream error", { status: 500 }),
+				async () => new Response("not JSON"),
+				async () => Response.json({ success: false, "error-codes": ["internal-error"] }),
+				async () => Response.json({ success: false, "error-codes": ["invalid-input-secret"] }),
+			];
+			// More tries than one address has requests.
+			for (let round = 0; round < 3; round += 1) {
+				for (const fault of faults) {
+					answer = fault;
+					const response = await send();
+					expect(response.status).toBe(503);
+					const page = await response.text();
+					expect(page).toContain("cannot be sent now");
+					expect(page).toContain('value="Sent during the fault"');
+				}
+			}
+			expect(await health()).toBe("failed");
+			const logged = instance.logs.map((log) => log.message).join("\n");
+			expect(logged).toContain("invalid-input-secret");
+
+			// Never answers while the form waits.
+			answer = () =>
+				new Promise((resolve) =>
+					setTimeout(
+						() => resolve(Response.json({ success: true, hostname: "track.test" })),
+						20_000,
+					),
+				);
+			const slow = await send();
+			expect(slow.status).toBe(503);
+			await slow.text();
+
+			// A missing token is refused without asking, which says nothing about the secret.
+			const missing = await submitTo(instance, workspace, key, { title: "No token" });
+			expect(missing.status).toBe(403);
+			await missing.text();
+			expect(await health()).toBe("failed");
+
+			// A token that is judged and refused shows that the secret works again.
+			answer = async () =>
+				Response.json({ success: false, "error-codes": ["timeout-or-duplicate"] });
+			const refused = await send();
+			expect(refused.status).toBe(403);
+			await refused.text();
+			expect(await health()).toBeUndefined();
+
+			answer = undefined;
+			const sent = await send();
+			expect(sent.status).toBe(201);
+			await sent.text();
+			expect(await health()).toBeUndefined();
+		} finally {
+			await broken.instance.dispose();
+		}
 	});
 
 	it("files nothing once the form is off or its link replaced", async () => {

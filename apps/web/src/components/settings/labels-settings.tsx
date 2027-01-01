@@ -1,9 +1,12 @@
-import { type Label as LabelEntity, mutationSchema } from "@gateweave/track-protocol";
+import { type Label as LabelEntity } from "@gateweave/track-protocol";
+import { mutationSchema } from "@gateweave/track-protocol/valibot";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { Check, Plus } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import * as v from "valibot";
 import { LabelDot } from "#/components/issues/labels";
+import { StoppedRules } from "#/components/settings/stopped-rules";
 import { Button } from "#/components/ui/button";
 import {
 	Dialog,
@@ -90,6 +93,7 @@ export function LabelsSettings() {
 					onClose={() => setDeleting(null)}
 				>
 					{removalNote(counts.get(deleting.id) ?? 0)}
+					<StoppedRules use={{ kind: "label", id: deleting.id }} />
 				</ConfirmDialog>
 			)}
 		</section>
@@ -135,9 +139,9 @@ function LabelDialog({ label, onClose }: { label: LabelEntity | undefined; onClo
 			onClose();
 			return;
 		}
-		const parsed = mutationSchema.safeParse(mutation);
+		const parsed = v.safeParse(mutationSchema, mutation);
 		if (!parsed.success) {
-			setError(parsed.error.issues[0]?.message ?? "Check the name");
+			setError(parsed.issues[0]?.message ?? "Check the name");
 			return;
 		}
 		if (send(client, mutation)) onClose();

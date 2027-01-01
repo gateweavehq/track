@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { EMAIL_FROM, type SentEmail, startTrack } from "./track-worker";
 
 // Password reset and invitations by email, against the built Worker with email configured.
@@ -58,6 +59,24 @@ async function emailsTo(address: string) {
 	return (await track.emails()).filter((sent) => sent.to === address);
 }
 
+describe("an email that cannot be sent", () => {
+	it("shows in /health/jobs, by kind alone", async () => {
+		const health = async () => {
+			const response = await track.fetch(`${origin}/health/jobs`);
+			const { jobs } = (await response.json()) as { jobs: { name: string; state: string }[] };
+			return jobs.find((job) => job.name === "email");
+		};
+		await signUp("203.0.113.90", "Ada Reyes", "ada@example.com", "a-long-test-password");
+		await emailTo("ada@example.com", "Verify your email for Gateweave Track");
+		expect(await health()).toBeUndefined();
+
+		await signUp("203.0.113.91", "Kai Moss", "kai@mail-down.example.com", "a-long-test-password");
+		await vi.waitFor(async () =>
+			expect(await health()).toEqual({ name: "email", ageMinutes: 0, state: "failed" }),
+		);
+	});
+});
+
 describe("password reset", () => {
 	const client = "203.0.113.10";
 
@@ -94,6 +113,21 @@ describe("password reset", () => {
 		expect(page.pathname).toBe("/reset-password");
 		const token = page.hash.slice(1);
 		if (!token) throw new Error(`No token in ${page.href}`);
+
+		// The database keeps only a hash of the token, so whoever reads it or a backup cannot use
+		// the link. Nor can they send that hash back as a token.
+		const hash = createHash("sha256").update(`reset-password:${token}`).digest("base64url");
+		const { results } = await track.db
+			.prepare("SELECT id, identifier, value FROM verification")
+			.all();
+		const rows = results as { id: string; identifier: string; value: string }[];
+		expect(JSON.stringify(rows)).not.toContain(token);
+		expect(rows.map((row) => row.identifier)).toContain(hash);
+		const withHash = await authApi("/reset-password", {
+			client,
+			body: { token: hash, newPassword: "a-password-from-a-backup" },
+		});
+		expect(withHash.status).toBe(400);
 
 		const reset = await authApi("/reset-password", {
 			client,
@@ -213,22 +247,23 @@ describe("email verification", () => {
 		expect(refused.status).toBe(403);
 
 		const email = await emailTo("ravi@example.com", "Verify your email for Gateweave Track");
-		const link = /https:\/\/track\.test\/api\/auth\/verify-email\?\S+/.exec(email.text)?.[0];
+		const link = /https:\/\/track\.test\/verify-email\?\S+/.exec(email.text)?.[0];
 		if (!link) throw new Error(`No verification link in: ${email.text}`);
 		expect(link).not.toContain(invitationId);
+		const page = new URL(link);
+		expect(page.searchParams.get("callbackURL")).toBe("/invite?flow=invitation-flow");
 
 		// Email often opens in another tab of the same browser, which carries the session cookie.
-		const opened = await track.fetch(link, {
-			headers: { origin, "cf-connecting-ip": client, cookie: ravi },
+		const confirmed = await authApi("/confirm-address", {
+			client,
+			cookie: ravi,
+			body: { token: page.hash.slice(1) },
 		});
-		expect(opened.status).toBe(302);
-		expect(opened.headers.get("location")).toBe("/invite?flow=invitation-flow");
-		expect(opened.headers.get("location")).not.toContain(invitationId);
-		const verified = cookieOf(opened) || ravi;
+		expect(confirmed.status).toBe(200);
 
 		const accepted = await authApi("/organization/accept-invitation", {
 			client,
-			cookie: verified,
+			cookie: ravi,
 			body: { invitationId },
 		});
 		expect(accepted.status).toBe(200);
@@ -241,7 +276,7 @@ describe("limits", () => {
 		// Signing up sends the first one, to verify the address.
 		await signUp("203.0.113.40", "Kai Novak", "kai@example.com", "a-long-test-password");
 		// Each reset comes from another client, so no per-client limit gets in the way.
-		for (let n = 1; n <= 5; n++) {
+		for (let n = 1; n <= 6; n++) {
 			const response = await authApi("/request-password-reset", {
 				client: `203.0.113.${40 + n}`,
 				body: { email: "kai@example.com", redirectTo: "/reset-password" },
@@ -249,14 +284,61 @@ describe("limits", () => {
 			expect(response.status).toBe(200);
 		}
 
-		// Five go out at once (EMAILS_PER_RECIPIENT); the sixth is dropped.
+		// Five resets go out at once (EMAILS_PER_RECIPIENT), whatever else was sent; the sixth
+		// is dropped.
 		for (let attempt = 0; attempt < 100; attempt++) {
 			const dropped = track.logs.some((log) => log.message.startsWith("email: not sent"));
-			if (dropped && (await emailsTo("kai@example.com")).length === 5) break;
+			if (dropped && (await emailsTo("kai@example.com")).length === 6) break;
 			await new Promise((resolve) => setTimeout(resolve, 50));
 		}
-		expect(await emailsTo("kai@example.com")).toHaveLength(5);
+		expect(await emailsTo("kai@example.com")).toHaveLength(6);
 		expect(track.logs.filter((log) => log.message.startsWith("email: not sent"))).toHaveLength(1);
 		expect(track.logs.filter((log) => log.message.startsWith("rate limit:"))).toEqual([]);
+	});
+
+	it("still tells a person at the cap about a change to their own account, once the address is theirs", async () => {
+		const cookie = await signUp(
+			"203.0.113.60",
+			"Ines Duarte",
+			"ines@example.com",
+			"a-long-test-password",
+		);
+		// Signing up sent the first; asking for it again spends the rest of what those mails share.
+		for (let n = 1; n <= 6; n++) {
+			await authApi("/send-verification-email", {
+				client: `203.0.113.${60 + n}`,
+				cookie,
+				body: { email: "ines@example.com" },
+			});
+		}
+		for (let attempt = 0; attempt < 100; attempt++) {
+			if ((await emailsTo("ines@example.com")).length === 5) break;
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		}
+		expect(await emailsTo("ines@example.com")).toHaveLength(5);
+
+		const changed = await authApi("/change-password", {
+			client: "203.0.113.60",
+			cookie,
+			body: { currentPassword: "a-long-test-password", newPassword: "another-long-test-password" },
+		});
+		expect(changed.status).toBe(200);
+		// The address is not confirmed, so it may be a stranger's: the cap holds for this mail too.
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(await emailsTo("ines@example.com")).toHaveLength(5);
+
+		await track.db
+			.prepare("UPDATE user SET email_verified = 1 WHERE email = ?")
+			.bind("ines@example.com")
+			.run();
+		const renewed = changed.headers.getSetCookie().map((line) => line.split(";")[0]);
+		const again = await authApi("/change-password", {
+			client: "203.0.113.60",
+			cookie: renewed.join("; "),
+			body: { currentPassword: "another-long-test-password", newPassword: "a-long-test-password" },
+		});
+		expect(again.status).toBe(200);
+		const told = await emailTo("ines@example.com", "Your Gateweave Track password was changed");
+		expect(told.text).toContain("ines@example.com");
 	});
 });

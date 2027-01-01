@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
 import { isAdminRole, type SourceProduct, type SourceThreshold } from "@gateweave/track-protocol";
 import { and, eq, type SQL, sql } from "drizzle-orm";
-import { z } from "zod";
+import * as v from "valibot";
+import { rejectArrays } from "#/lib/server-input";
 import {
 	type ConnectPurpose,
 	checkConnectRequest,
@@ -51,6 +52,10 @@ const ROW_KEPT_MS = 3 * 24 * 60 * 60 * 1000;
 /** A take-back that failed is tried again this much later, at most this many times. */
 const TAKE_BACK_AGAIN_MS = 60 * 60 * 1000;
 const TAKE_BACK_TRIES = 3;
+/** The pace once the tries are used up: the daily run finds the row due again. */
+const TAKE_BACK_SLOW_MS = 12 * 60 * 60 * 1000;
+/** How long such a row is kept from its last try, past any cleanup by expiry. */
+const GIVEN_UP_ROW_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 const CLAIM_MS = 10 * 60_000;
 const PENDING_GRACE_MS = 60 * 60_000;
 const SOURCE_UNDO_SECONDS = 3 * 86400;
@@ -102,11 +107,13 @@ export async function handleConnectRequest(request: Request): Promise<Response> 
 	return path === "/api/connect/exchange" ? exchange(body) : undo(body);
 }
 
-const exchangeBody = z.object({
-	code: z.string().regex(CODE),
-	// As PKCE has it. A body that is not shaped like one opens nothing and spends nothing.
-	verifier: z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/),
-});
+const exchangeBody = rejectArrays(
+	v.object({
+		code: v.pipe(v.string(), v.regex(CODE)),
+		// As PKCE has it. A body that is not shaped like one opens nothing and spends nothing.
+		verifier: v.pipe(v.string(), v.regex(/^[A-Za-z0-9._~-]{43,128}$/)),
+	}),
+);
 
 /** What the code's row seals: the secrets, and what the exchange answers besides them. */
 type Sealed = AgentSealed | SourceSealed;
@@ -134,44 +141,54 @@ interface SourceSealed {
 }
 
 /** What the row keeps in `value`: the challenge in the clear, the rest sealed under the code. */
-const stored = z.object({
-	v: z.literal(1),
-	kind: z.enum(["agent", "source"]).default("agent"),
-	state: z.literal("ready").optional(),
-	challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-	iv: z.string(),
-	ct: z.string(),
-});
+export const stored = rejectArrays(
+	v.object({
+		v: v.literal(1),
+		kind: v.optional(v.picklist(["agent", "source"]), "agent"),
+		state: v.optional(v.literal("ready")),
+		challenge: v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/)),
+		iv: v.string(),
+		ct: v.string(),
+	}),
+);
 
 /**
  * What a row says in the clear about what it was made for, so that a code that is refused or never
  * traded can be taken back without opening the seal. These are ids, not secrets. A row written
  * before they were kept (v0.39.0) has none, and there is nothing to take back for it.
  */
-const madeBase = z.object({
-	workspaceId: z.string().regex(ID),
-	origin: z.string().max(2048).optional(),
-	tries: z.number().int().min(0).max(TAKE_BACK_TRIES).optional(),
+const madeBase = v.object({
+	workspaceId: v.pipe(v.string(), v.regex(ID)),
+	origin: v.optional(v.pipe(v.string(), v.maxCodePoints(2048))),
+	tries: v.optional(
+		v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(TAKE_BACK_TRIES)),
+	),
 });
-const madeFor = z.union([
-	madeBase.extend({
-		kind: z.literal("agent").default("agent"),
-		agentId: z.string().regex(ID),
-		keyId: z.string().regex(ID).optional(),
-	}),
-	madeBase.extend({
-		kind: z.literal("source"),
-		state: z.enum(["pending", "ready", "undo"]),
-		sourceId: z.string().regex(ID),
-		keyId: z.string().regex(ID),
-	}),
+export const madeFor = v.union([
+	rejectArrays(
+		v.object({
+			...madeBase.entries,
+			kind: v.optional(v.literal("agent"), "agent"),
+			agentId: v.pipe(v.string(), v.regex(ID)),
+			keyId: v.optional(v.pipe(v.string(), v.regex(ID))),
+		}),
+	),
+	rejectArrays(
+		v.object({
+			...madeBase.entries,
+			kind: v.literal("source"),
+			state: v.picklist(["pending", "ready", "undo"]),
+			sourceId: v.pipe(v.string(), v.regex(ID)),
+			keyId: v.pipe(v.string(), v.regex(ID)),
+		}),
+	),
 ]);
-type MadeFor = z.infer<typeof madeFor>;
+type MadeFor = v.InferOutput<typeof madeFor>;
 
 function readMadeFor(value: string): MadeFor | null {
 	try {
-		const read = madeFor.safeParse(JSON.parse(value));
-		return read.success ? read.data : null;
+		const read = v.safeParse(madeFor, JSON.parse(value));
+		return read.success ? read.output : null;
 	} catch {
 		return null;
 	}
@@ -314,11 +331,10 @@ async function cleanClaim(row: CodeRow, reason: string) {
 	} catch (error) {
 		console.error("connect: could not take back a connection whose code was not used", error);
 		if (!made || made.kind === "source") return; // The claim expires and the sweep retries.
-		const tries = (made.tries ?? 0) + 1;
-		if (tries >= TAKE_BACK_TRIES) {
-			await db.delete(verification).where(sameRow(row)).run();
-			return;
-		}
+		// The key may still be live, so the row stays and is tried again, at a slower pace once
+		// the tries are used up. Until it works, the daily run's step fails.
+		const tries = Math.min((made.tries ?? 0) + 1, TAKE_BACK_TRIES);
+		const givenUp = tries >= TAKE_BACK_TRIES;
 		await db
 			.update(verification)
 			.set({
@@ -327,9 +343,9 @@ async function cleanClaim(row: CodeRow, reason: string) {
 					...made,
 					tries,
 					goodUntil: 0,
-					sweepAt: Date.now() + TAKE_BACK_AGAIN_MS,
+					sweepAt: Date.now() + (givenUp ? TAKE_BACK_SLOW_MS : TAKE_BACK_AGAIN_MS),
 				}),
-				expiresAt: new Date(Date.now() + ROW_KEPT_MS),
+				expiresAt: new Date(Date.now() + (givenUp ? GIVEN_UP_ROW_KEPT_MS : ROW_KEPT_MS)),
 			})
 			.where(sameRow(row))
 			.run();
@@ -358,71 +374,99 @@ async function takeBackAgent(
 	);
 }
 
-/** A lease survives a Worker restart. Its exact row value fences completion by an older worker. */
-export async function sweepConnections(max: number): Promise<number> {
+/** The sweep beside an approval, which goes on when it fails: the daily run sweeps the rest. */
+async function sweepConnections(max: number): Promise<void> {
 	try {
-		// Older agent rows have no sweepAt. Their verification expiry is their deadline.
-		const now = Date.now();
-		const oldest = new Date(now - 30 * 86400_000);
-		const dueAt = sql`CASE WHEN json_valid(${verification.value})
-			THEN max(coalesce(json_extract(${verification.value}, '$.sweepAt'), ${verification.expiresAt}),
-				coalesce(json_extract(${verification.value}, '$.claimedUntil'), 0))
-			ELSE ${verification.expiresAt} END`;
-		const rows = await db
-			.select()
-			.from(verification)
-			.where(sql`${verification.identifier} GLOB ${CONNECT_PREFIX + "*"}
-				AND (${verification.createdAt} < ${oldest.getTime()} OR ${dueAt} < ${now})`)
-			.orderBy(dueAt, verification.createdAt, verification.id)
-			.limit(max)
-			.all();
-		for (const row of rows) {
-			if (row.createdAt < oldest || !readMadeFor(row.value)) {
-				const deleted = await db
-					.delete(verification)
-					.where(sameRow(row))
-					.returning({ id: verification.id })
-					.get();
-				if (deleted && row.createdAt < oldest) {
-					const made = readMadeFor(row.value);
-					console.warn("connect: expired after 30 days", {
-						rowId: deleted.id,
-						workspaceId: made?.workspaceId,
-						keyId: made?.keyId,
-						...(made?.kind === "source" ? { sourceId: made.sourceId } : { agentId: made?.agentId }),
-					});
-				}
-				continue;
-			}
-			const claimed = await db
-				.update(verification)
-				.set({
-					value: sql`json_set(${verification.value}, '$.claimedUntil', ${Date.now() + CLAIM_MS}, '$.claimNonce', ${crypto.randomUUID()})`,
-					expiresAt: new Date(Date.now() + ROW_KEPT_MS),
-				})
-				.where(sameRow(row))
-				.returning()
-				.get();
-			if (claimed) await cleanClaim(claimed, "code not used");
-		}
-		return rows.length;
+		await sweepDue(max, false);
 	} catch (error) {
 		console.error("connect: could not sweep codes that were not used", error);
-		return 0;
 	}
 }
 
-/** The daily run's sweep: all that are due, within a bound. */
+/**
+ * A lease survives a Worker restart. Its exact row value fences completion by an older worker. Only
+ * the daily run drops rows for their age, as its step is what tells of it: others leave them.
+ */
+async function sweepDue(max: number, dropOld: boolean): Promise<{ rows: number; dropped: number }> {
+	// Older agent rows have no sweepAt. Their verification expiry is their deadline.
+	const now = Date.now();
+	const oldest = new Date(now - 30 * 86400_000);
+	const dueAt = sql`CASE WHEN json_valid(${verification.value})
+		THEN max(coalesce(json_extract(${verification.value}, '$.sweepAt'), ${verification.expiresAt}),
+			coalesce(json_extract(${verification.value}, '$.claimedUntil'), 0))
+		ELSE ${verification.expiresAt} END`;
+	// An agent's row is never dropped for its age: its key would stay live with nobody told.
+	const notAgents = sql`CASE WHEN json_valid(${verification.value})
+		THEN json_extract(${verification.value}, '$.agentId') IS NULL ELSE 1 END`;
+	const tooOld = sql`(${verification.createdAt} < ${oldest.getTime()} AND ${notAgents})`;
+	let dropped = 0;
+	const rows = await db
+		.select()
+		.from(verification)
+		.where(sql`${verification.identifier} GLOB ${CONNECT_PREFIX + "*"}
+			AND ${dropOld ? sql`(${tooOld} OR ${dueAt} < ${now})` : sql`NOT ${tooOld} AND ${dueAt} < ${now}`}`)
+		.orderBy(dueAt, verification.createdAt, verification.id)
+		.limit(max)
+		.all();
+	for (const row of rows) {
+		const read = readMadeFor(row.value);
+		if (!read || (row.createdAt < oldest && read.kind !== "agent")) {
+			const deleted = await db
+				.delete(verification)
+				.where(sameRow(row))
+				.returning({ id: verification.id })
+				.get();
+			if (deleted && row.createdAt < oldest) {
+				if (read) dropped++;
+				console.warn("connect: expired after 30 days", {
+					rowId: deleted.id,
+					workspaceId: read?.workspaceId,
+					keyId: read?.keyId,
+					...(read && { sourceId: read.sourceId }),
+				});
+			}
+			continue;
+		}
+		const claimed = await db
+			.update(verification)
+			.set({
+				value: sql`json_set(${verification.value}, '$.claimedUntil', ${Date.now() + CLAIM_MS}, '$.claimNonce', ${crypto.randomUUID()})`,
+				expiresAt: new Date(Date.now() + ROW_KEPT_MS),
+			})
+			.where(sameRow(row))
+			.returning()
+			.get();
+		if (claimed) await cleanClaim(claimed, "code not used");
+	}
+	return { rows: rows.length, dropped };
+}
+
+/**
+ * The daily run's sweep: all that are due, within a bound. It throws when a round fails, and when
+ * something could not be taken back: an agent whose tries are used up, or a row dropped for its age.
+ */
 export async function sweepAllConnections(): Promise<void> {
+	let dropped = 0;
 	for (let round = 0; round < SWEEP_ROUNDS; round++) {
-		if ((await sweepConnections(SWEEP_ROUND)) < SWEEP_ROUND) return;
+		const swept = await sweepDue(SWEEP_ROUND, true);
+		dropped += swept.dropped;
+		if (swept.rows < SWEEP_ROUND) break;
+	}
+	const givenUp = await db.$count(
+		verification,
+		sql`${verification.identifier} GLOB ${CONNECT_PREFIX + "*"}
+			AND CASE WHEN json_valid(${verification.value})
+				THEN json_extract(${verification.value}, '$.tries') >= ${TAKE_BACK_TRIES} ELSE 0 END`,
+	);
+	if (givenUp + dropped > 0) {
+		throw new Error(`${givenUp} connections could not be taken back and ${dropped} were dropped`);
 	}
 }
 
 async function exchange(body: unknown): Promise<Response> {
-	const parsed = exchangeBody.safeParse(body);
+	const parsed = v.safeParse(exchangeBody, body);
 	if (!parsed.success) return json(NO_CODE, 400);
-	const { code, verifier } = parsed.data;
+	const { code, verifier } = parsed.output;
 	const identifier = await identifierOf(code);
 
 	const row = await db
@@ -459,9 +503,9 @@ async function exchange(body: unknown): Promise<Response> {
 	};
 	if (goodUntilOf(row) <= Date.now()) return refuse();
 
-	let keep: z.infer<typeof stored>;
+	let keep: v.InferOutput<typeof stored>;
 	try {
-		keep = stored.parse(JSON.parse(row.value));
+		keep = v.parse(stored, JSON.parse(row.value));
 	} catch {
 		return refuse();
 	}
@@ -499,8 +543,11 @@ async function exchange(body: unknown): Promise<Response> {
 }
 
 async function undo(body: unknown): Promise<Response> {
-	const token = z.object({ undo: z.string().max(512) }).safeParse(body);
-	const target = token.success ? await readUndoToken(token.data.undo) : null;
+	const token = v.safeParse(
+		rejectArrays(v.object({ undo: v.pipe(v.string(), v.maxCodePoints(512)) })),
+		body,
+	);
+	const target = token.success ? await readUndoToken(token.output.undo) : null;
 	if (!target) return json(NO_UNDO, 400);
 	if (target.kind === "source" && demoEnabled()) return json(NO_UNDO, 400);
 	try {
@@ -657,7 +704,12 @@ export interface ApprovalInput {
 	name: string;
 }
 
-const agentName = z.string().trim().min(1).max(MAX_AGENT_NAME_LENGTH);
+const agentName = v.pipe(
+	v.string(),
+	v.trim(),
+	v.minCodePoints(1),
+	v.maxCodePoints(MAX_AGENT_NAME_LENGTH),
+);
 const refused = (message: string): Approval => ({ ok: false, message });
 
 /** Allow or Cancel. The answer is where the person goes next; it never holds a secret. */
@@ -686,7 +738,7 @@ export async function decideConnection(input: ApprovalInput, request: Request): 
 	if (!membership || !isAdminRole(membership.profile.role)) {
 		return refused("Only an owner or admin of a workspace can add an agent to it.");
 	}
-	const name = agentName.safeParse(input.name);
+	const name = v.safeParse(agentName, input.name);
 	if (!name.success) {
 		return refused(`Give the agent a name of 1 to ${MAX_AGENT_NAME_LENGTH} characters.`);
 	}
@@ -704,7 +756,7 @@ export async function decideConnection(input: ApprovalInput, request: Request): 
 		// A failure after its member is made is cleaned up by the plugin itself, which knows the id.
 		made = await auth.api.createAgent({
 			headers,
-			body: { organizationId: workspaceId, name: name.data },
+			body: { organizationId: workspaceId, name: name.output },
 		});
 	} catch (error) {
 		return refused(messageOf(error, "The agent member could not be made."));
@@ -739,7 +791,7 @@ export async function decideConnection(input: ApprovalInput, request: Request): 
 		return refused(
 			removed
 				? `${why} Nothing was made.`
-				: `${why} The agent member ${name.data} was made and could not be removed again: delete it, and any webhook for it, in Settings.`,
+				: `${why} The agent member ${name.output} was made and could not be removed again: delete it, and any webhook for it, in Settings.`,
 		);
 	};
 
@@ -777,7 +829,7 @@ export async function decideConnection(input: ApprovalInput, request: Request): 
 			kind: "agent",
 			agentKey: made.key,
 			webhookSecret: created.value.secret,
-			agent: { id: agentId, memberId: memberRow?.id ?? agentId, name: name.data },
+			agent: { id: agentId, memberId: memberRow?.id ?? agentId, name: name.output },
 			workspace: { id: workspaceId, slug: input.workspace, name: membership.workspaceName },
 			webhook: { id: webhookId },
 			undo: await undoToken(workspaceId, agentId, webhookId),
@@ -816,7 +868,7 @@ export async function decideConnection(input: ApprovalInput, request: Request): 
 	await reportAudit(db, workspaceId, {
 		actorId: session.user.id,
 		action: "agent.connected",
-		target: { type: "agent", id: agentId, label: name.data },
+		target: { type: "agent", id: agentId, label: name.output },
 		detail: { origin: asked.origin, webhook: webhookId },
 	}).catch((error) => console.error("connect: audit log", error));
 
@@ -1006,8 +1058,11 @@ async function removeAgentAgain(headers: Headers, agentId: string): Promise<bool
 /** What Better Auth's error says, where it says anything a person can read. */
 function messageOf(error: unknown, fallback: string): string {
 	const body: unknown = error instanceof Error ? (error as { body?: unknown }).body : null;
-	const message = z.object({ message: z.string().max(300) }).safeParse(body);
-	return message.success ? message.data.message : fallback;
+	const message = v.safeParse(
+		rejectArrays(v.object({ message: v.pipe(v.string(), v.maxCodePoints(300)) })),
+		body,
+	);
+	return message.success ? message.output.message : fallback;
 }
 
 // The one-time code's row.

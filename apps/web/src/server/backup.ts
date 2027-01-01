@@ -1,14 +1,14 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { BackupRow } from "@gateweave/track-sync-server";
 import { asc, eq, gt } from "drizzle-orm";
-import { z } from "zod";
+import * as v from "valibot";
 import { createDb, schema } from "./db";
 import { findWorkspaceStub } from "./workspaces";
 
 /** How many workspaces a page of `objects` holds. */
 const PAGE = 100;
 
-const workspaceId = z.string().min(1).max(200);
+export const workspaceId = v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(200));
 
 /**
  * Gateweave Backup's way in (docs/architecture.md, "Backups"). It lists the workspaces, then reads
@@ -22,7 +22,7 @@ const workspaceId = z.string().min(1).max(200);
 export class Backup extends WorkerEntrypoint<Env> {
 	/** The workspaces' ids, in order, a page at a time: pass back `cursor` for the next page. */
 	async objects(cursor?: string): Promise<{ names: string[]; cursor?: string }> {
-		const after = cursor === undefined ? undefined : workspaceId.parse(cursor);
+		const after = cursor === undefined ? undefined : v.parse(workspaceId, cursor);
 		const rows = await createDb(this.env.DB)
 			.select({ id: schema.organization.id })
 			.from(schema.organization)
@@ -36,7 +36,7 @@ export class Backup extends WorkerEntrypoint<Env> {
 
 	/** Runs a backup's reads in one workspace's Durable Object, or answers null if there is none. */
 	async read(name: string, statements: string[]): Promise<BackupRow[][] | null> {
-		const id = workspaceId.parse(name);
+		const id = v.parse(workspaceId, name);
 		const db = createDb(this.env.DB);
 		const found = await db
 			.select({ id: schema.organization.id })

@@ -22,7 +22,7 @@ import {
 import { formatFullDay, formatShortDay, formatWeekday, today } from "#/lib/dates";
 import { isIssueOverdue, issueKey } from "#/lib/issues";
 import { useUpdateIssue } from "#/lib/mutations";
-import { useIssueStatus, useStatuses, useTeamsById } from "#/lib/queries";
+import { useIssueStatus, useStatuses, useTeamsById, useTeamZone } from "#/lib/queries";
 import { cn } from "#/lib/utils";
 import { IssueStatusIcon } from "./meta";
 
@@ -313,7 +313,8 @@ function IssueChip({
 }) {
 	const { slug } = useWorkspace();
 	const key = issueKey(team, issue);
-	const overdue = isIssueOverdue(issue, isClosedCategory(useIssueStatus(issue).category));
+	const closed = isClosedCategory(useIssueStatus(issue).category);
+	const overdue = isIssueOverdue(issue, closed, new Date(), useTeamZone(issue.teamId));
 	return (
 		<Link
 			to="/$workspace/issue/$issueKey"

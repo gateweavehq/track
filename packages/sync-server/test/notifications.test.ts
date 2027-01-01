@@ -21,7 +21,8 @@ import {
 } from "../src";
 import * as schema from "../src/db/schema";
 import { remindDue } from "../src/reminders";
-import { freshWorkspace, SESSION, type Workspace, whole } from "./client";
+import { alarmStepProbe } from "../src/workspace-do";
+import { freshWorkspace, SESSION, settled, type Workspace, whole } from "./client";
 
 const owner: MemberProfile = {
 	id: "user-owner",
@@ -133,17 +134,6 @@ async function emailAt(workspace: Workspace, member: MemberProfile) {
 	});
 }
 
-/**
- * Waits for an alarm run under way, such as one a write asked for, to finish. Each run schedules
- * the next one ahead of now.
- */
-async function settled(workspace: Workspace) {
-	await vi.waitFor(async () => {
-		const alarm = await runInDurableObject(workspace, (_, state) => state.storage.getAlarm());
-		expect(alarm).toBeGreaterThan(Date.now());
-	});
-}
-
 /** Runs the alarm now, rather than when it is scheduled. */
 async function alarm(workspace: Workspace) {
 	await settled(workspace);
@@ -227,8 +217,9 @@ describe("inbox email", () => {
 
 		const at = await emailAt(workspace, alice);
 		expect(at).toBeGreaterThanOrEqual(before + EMAIL_DELAY_MS);
-		// The email's time is never sent to the browser.
+		// Delivery timing is never sent to the browser.
 		expect((await workspace.snapshot(alice)).inbox[0]).not.toHaveProperty("emailAt");
+		expect((await workspace.snapshot(alice)).inbox[0]).not.toHaveProperty("pushAt");
 		await alarm(workspace);
 		expect(sent.alice).toEqual([]);
 		// The alarm comes back for it.
@@ -258,6 +249,61 @@ describe("inbox email", () => {
 		expect(await emailAt(workspace, alice)).toBeNull();
 		await alarm(workspace);
 		expect(sent.alice).toHaveLength(1);
+	});
+
+	it("sends nothing for news that is no longer so, or a kind the person wants in the inbox alone", async () => {
+		const { workspace, update, as, sent } = await setup();
+		// Assigned, and unassigned before the email went: unassigned is inbox news by default.
+		await update(owner, { assigneeId: alice.id });
+		await update(owner, { assigneeId: null });
+		await later(workspace, EMAIL_DELAY_MS);
+		await alarm(workspace);
+		expect(sent.alice).toEqual([]);
+
+		// A mention whose comment was deleted before the email went.
+		await as(bob, comment("comment-9", `[@Alice](mention:${alice.id}) can you look?`));
+		await as(bob, { name: "comment.delete", args: { id: "comment-9" } });
+		await later(workspace, EMAIL_DELAY_MS);
+		await alarm(workspace);
+		expect(sent.alice).toEqual([]);
+	});
+
+	it("sends nothing for a proposal somebody already decided", async () => {
+		const { workspace, sent } = await setup();
+		const now = Date.now();
+		// A proposal waiting in Alice's inbox for email, decided before the email went.
+		await runInDurableObject(workspace, (_, state) => {
+			const db = drizzle(state.storage, { schema });
+			db.insert(schema.proposals)
+				.values({
+					id: "proposal-done",
+					issueId: ISSUE_ID,
+					agentId: triage.id,
+					change: { kind: "status", to: "todo" } as never,
+					status: "dismissed",
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+			db.insert(schema.inboxItems)
+				.values({
+					id: privateId(ISSUE_ID, alice.id),
+					issueId: ISSUE_ID,
+					memberId: alice.id,
+					event: {
+						type: "proposal",
+						proposalId: "proposal-done",
+						change: { kind: "status", to: "todo" },
+					} as never,
+					actorId: triage.id,
+					unread: 1,
+					updatedAt: now,
+					emailAt: now - 1,
+				})
+				.run();
+		});
+		await alarm(workspace);
+		expect(sent.alice).toEqual([]);
 	});
 
 	it("leaves out news read, archived or snoozed before its time", async () => {
@@ -304,6 +350,49 @@ describe("inbox email", () => {
 				statusName: "Doing",
 			}),
 		]);
+	});
+
+	it("drops what waits for a kind of news a person turns away from email", async () => {
+		const { workspace, update, as, sent } = await setup();
+		await as(alice, { name: "issue.subscribe", args: { issueId: ISSUE_ID, subscribed: true } });
+		await as(bob, comment("comment-1"));
+		expect(await emailAt(workspace, alice)).not.toBeNull();
+		// Other kinds still reach email.
+		await workspace.updateNotificationSettings(alice, { comment: "inbox" });
+		expect(await emailAt(workspace, alice)).toBeNull();
+
+		// News by email that news for the inbox alone followed is kept when another kind changes.
+		await update(owner, { assigneeId: alice.id });
+		await update(bob, { status: "in_progress" });
+		const at = await emailAt(workspace, alice);
+		await workspace.updateNotificationSettings(alice, { mention: "off" });
+		expect(await emailAt(workspace, alice)).toBe(at);
+		expect(sent.alice).toEqual([]);
+	});
+
+	it.each([
+		{ news: "a due reminder", ended: "completed", remind: true, patch: { status: "done" } },
+		{ news: "an assignment", ended: "given up", remind: false, patch: { assigneeId: null } },
+	])("leaves out $news the member has since $ended", async ({ remind, patch }) => {
+		const { workspace, update, sent } = await setup();
+		await update(owner, { assigneeId: alice.id, dueDate: "2030-03-04" });
+		if (remind) {
+			await runInDurableObject(workspace, (_, state) => {
+				state.storage.transactionSync(() =>
+					remindDue(drizzle(state.storage, { schema }), Date.parse("2030-03-04T09:00:00Z")),
+				);
+			});
+		}
+		await update(alice, patch);
+		await later(workspace, EMAIL_DELAY_MS);
+		await alarm(workspace);
+		expect(sent.alice).toEqual([]);
+		// Nothing went, so the next news does not wait out the hour between emails.
+		await update(owner, { assigneeId: null });
+		await update(bob, { assigneeId: alice.id, status: "todo" });
+		await later(workspace, EMAIL_DELAY_MS);
+		await alarm(workspace);
+		expect(sent.alice).toHaveLength(1);
 	});
 
 	it("emails a person at most once an hour from a workspace", async () => {
@@ -483,4 +572,113 @@ describe("inbox push", () => {
 		await alarm(workspace);
 		expect(pushed.alice).toEqual([]);
 	});
+});
+
+it("notes the digests when every one fails in three runs, and not for one refused address", async () => {
+	const { workspace, as } = await setup();
+	const notes: boolean[] = [];
+	let failure: Error | null = Object.assign(new Error("refused"), {
+		code: "E_RECIPIENT_SUPPRESSED",
+	});
+	await runInDurableObject(workspace, async (instance: WorkspaceDO) => {
+		const hook = instance as unknown as {
+			sendInboxDigest(digest: InboxDigest): Promise<void>;
+			sendPush(notice: PushNotice): Promise<void>;
+			noteAlarmStep(step: string, failing: boolean): Promise<void>;
+		};
+		vi.spyOn(hook, "sendInboxDigest").mockImplementation(async () => {
+			if (failure) throw failure;
+		});
+		vi.spyOn(hook, "sendPush").mockImplementation(async () => {});
+		vi.spyOn(hook, "noteAlarmStep").mockImplementation(async (step, failing) => {
+			if (step === "digests") notes.push(failing);
+		});
+	});
+	vi.spyOn(console, "error").mockImplementation(() => {});
+	let n = 0;
+	const round = async () => {
+		await as(owner, {
+			name: "issue.update",
+			args: {
+				id: ISSUE_ID,
+				baseVersion: whole((await workspace.snapshot(owner)).issues[0]).version,
+				patch: { assigneeId: n++ % 2 === 0 ? alice.id : bob.id },
+			},
+		} as MutationInput);
+		await as(owner, comment(`c-${n}`));
+		await as(bob, comment(`b-${n}`));
+		await later(workspace, EMAIL_INTERVAL_MS);
+		await alarm(workspace);
+		await settled(workspace);
+	};
+
+	// A refused address is its owner's, however often.
+	for (let i = 0; i < 3; i++) await round();
+	expect(notes).toEqual([]);
+
+	failure = new Error("the email service is down");
+	await round();
+	await round();
+	expect(notes).toEqual([]);
+	// A run with nothing to send says nothing about whether sending works.
+	await alarm(workspace);
+	await round();
+	expect(notes).toEqual([true]);
+
+	// Nor does one after the step threw: the sends before it still failed.
+	const probe = vi.spyOn(alarmStepProbe, "start").mockImplementation((name) => {
+		if (name === "digests") throw new Error("a bad row");
+	});
+	await alarm(workspace);
+	probe.mockRestore();
+	expect(notes).toEqual([true, true]);
+	await runInDurableObject(workspace, (_, state) => {
+		state.storage.kv.delete("alarm-step-pause:digests");
+	});
+	await alarm(workspace);
+	expect(notes).toEqual([true, true]);
+
+	failure = null;
+	await round();
+	expect(notes).toEqual([true, true, false]);
+});
+
+it("notes the digests when one of several fails in three runs, and logs no address", async () => {
+	const { workspace, as } = await setup();
+	const notes: boolean[] = [];
+	let sent = 0;
+	await runInDurableObject(workspace, async (instance: WorkspaceDO) => {
+		const hook = instance as unknown as {
+			sendInboxDigest(digest: InboxDigest): Promise<void>;
+			noteAlarmStep(step: string, failing: boolean): Promise<void>;
+		};
+		vi.spyOn(hook, "sendInboxDigest").mockImplementation(async ({ member }) => {
+			if (member.id !== owner.id) {
+				sent++;
+				return;
+			}
+			throw Object.assign(new Error(`no mail for ${member.email}`), { code: "E_DELIVERY_FAILED" });
+		});
+		vi.spyOn(hook, "noteAlarmStep").mockImplementation(async (step, failing) => {
+			if (step === "digests") notes.push(failing);
+		});
+	});
+	const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+	for (let n = 1; n <= 3; n++) {
+		// The owner made the issue and bob is mentioned in it, so each run has an email for both.
+		await as(alice, comment(`a-${n}`, `[@Bob](mention:${bob.id}) look`));
+		await later(workspace, EMAIL_INTERVAL_MS);
+		await alarm(workspace);
+		await settled(workspace);
+	}
+	expect(sent).toBe(3);
+	expect(notes).toEqual([true]);
+	const lines = logged.mock.calls.filter(([line]) => line === "email: inbox digest not sent");
+	expect(lines).toEqual(
+		Array.from({ length: 3 }, () => [
+			"email: inbox digest not sent",
+			{ kind: "Error", code: "E_DELIVERY_FAILED" },
+		]),
+	);
+	logged.mockRestore();
 });

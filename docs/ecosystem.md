@@ -34,7 +34,7 @@ The open products follow the same principles as Track:
 | **Growth**    | Ranks daily marketing tasks for a workspace using Track and search metrics | Waitlist ([growth.gateweave.com](https://growth.gateweave.com)); private repository                                                 |
 | **Mail**      | Mailboxes for people and agents on your own domain                         | Early access ([gateweavehq/mail](https://github.com/gateweavehq/mail))                                                              |
 | **PulseGate** | Live human approval of an agent's actions that cannot be undone            | Founding Beta, full passkey flow on staging; not yet licensed ([gateweavehq/pulse-gate](https://github.com/gateweavehq/pulse-gate)) |
-| **Backup**    | D1, Durable Object and R2 backups, encrypted and restore-tested            | In use, pre-release ([docs](https://docs.gateweave.com/backup/))                                                                    |
+| **Backup**    | D1, Durable Object, R2 and KV backups, encrypted and restore-tested        | In use, pre-release ([docs](https://docs.gateweave.com/backup/))                                                                    |
 | **CRM**       | Contacts, companies and deals                                              | Proposed                                                                                                                            |
 | **ERP**       | Invoicing, inventory and orders, one module at a time                      | Later                                                                                                                               |
 

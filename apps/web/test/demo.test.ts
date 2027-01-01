@@ -446,6 +446,8 @@ describe("on the demo deployment", () => {
 		expect(
 			(await attempt("/change-password", { currentPassword: "a", newPassword: "b" })).status,
 		).toBe(403);
+		expect((await attempt("/confirm-address", { token: "made-up" })).status).toBe(403);
+		expect((await attempt("/confirm-address/link", { token: "made-up" })).status).toBe(403);
 
 		// The sample people have no password to guess in the first place.
 		expect(
@@ -470,6 +472,34 @@ describe("on the demo deployment", () => {
 		// The next /64 is someone else.
 		expect((await openDemo(track, "2001:db8:77:2::1")).failed).toBe(false);
 	}, 60_000);
+
+	it("a sandbox that can't be deleted fails the cleanup's step, until it goes", async () => {
+		const visitor = await startVisitor(track, "192.0.2.20");
+		const org = await workspaceId(track, visitor.slug);
+		const user = (await session(track, visitor.cookie))?.user.id;
+		await track.db
+			.prepare('update "user" set created_at = ? where id = ?')
+			.bind(Date.now() - DAY_MS - 60_000, user)
+			.run();
+		const cleanedUp = () =>
+			track.db.prepare("select ok from job_run where name = 'demo-cleanup'").first("ok");
+		await track.db
+			.prepare(
+				"CREATE TRIGGER test_keep_org BEFORE DELETE ON organization BEGIN SELECT RAISE(ABORT, 'broken for a test'); END",
+			)
+			.run();
+		try {
+			await track.runScheduled();
+		} finally {
+			await track.db.prepare("DROP TRIGGER test_keep_org").run();
+		}
+		expect(await count(track, `"organization" where id = '${org}'`)).toBe(1);
+		expect(await cleanedUp()).toBe(0);
+
+		await track.runScheduled();
+		expect(await count(track, `"organization" where id = '${org}'`)).toBe(0);
+		expect(await cleanedUp()).toBe(1);
+	});
 
 	it("deletes sandboxes and visitors a day old, and nothing else", async () => {
 		const old = await startVisitor(track, "192.0.2.10");
@@ -562,6 +592,33 @@ describe("on the demo deployment", () => {
 		await track.runScheduled();
 		expect([await count(track, '"user"'), await count(track, '"organization"')]).toEqual(before);
 	});
+
+	it("deletes a full run of 150 expired visitors and their workspaces", async () => {
+		const aged = Date.now() - DAY_MS - 60_000;
+		await track.db.batch(
+			Array.from({ length: 150 }, (_, i) => [
+				track.db
+					.prepare(
+						'insert into "user" (id, name, email, email_verified, created_at, updated_at) values (?, ?, ?, 1, ?, ?)',
+					)
+					.bind(`many-${i}`, "Visitor", `many-${i}@visitors.example.com`, aged, aged),
+				track.db
+					.prepare('insert into "organization" (id, name, slug, created_at) values (?, ?, ?, ?)')
+					.bind(`many-org-${i}`, "Sandbox", `many-org-${i}`, aged),
+				track.db
+					.prepare(
+						'insert into "member" (id, organization_id, user_id, role, created_at) values (?, ?, ?, ?, ?)',
+					)
+					.bind(`many-member-${i}`, `many-org-${i}`, `many-${i}`, "owner", aged),
+			]).flat(),
+		);
+
+		await track.runScheduled();
+
+		expect(await count(track, `"user" where id like 'many-%'`)).toBe(0);
+		expect(await count(track, `"organization" where id like 'many-org-%'`)).toBe(0);
+		expect(await count(track, `"member" where id like 'many-member-%'`)).toBe(0);
+	}, 120_000);
 });
 
 describe("on any other deployment", () => {
@@ -637,7 +694,7 @@ describe("on a demo whose database already has the sample people", () => {
 	});
 
 	it("uses them as they are", async () => {
-		// As `pnpm dev:seed` leaves a local database: the same people, under ids of its own.
+		// As `bun run dev:seed` leaves a local database: the same people, under ids of its own.
 		const now = Date.now();
 		for (const [key, person] of Object.entries(PEOPLE)) {
 			await track.db

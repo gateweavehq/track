@@ -10,13 +10,16 @@ import {
 	archivedIssuesPageRequest,
 	archivedIssuesRequest,
 	auditPageRequest,
+	CHANGE_FAILED_MESSAGE,
 	CloseCode,
+	type CommentVia,
 	claimWorkRunInput,
 	clientMessage,
 	findWorkRunInput,
 	type GitHubConnection,
 	gatewayAuditEvent,
 	type HelloMessage,
+	type InsightIssue,
 	type Issue,
 	type IssueDetails,
 	type IssueRelation,
@@ -45,15 +48,17 @@ import {
 	type Snapshot,
 	type Source,
 	type SourceRestore,
-	statusKey,
+	STATUS_KEY_PATTERN,
 	type Webhook,
 	type WebhookInput,
 	type WebhookPatch,
 	workRunTokenHash,
 } from "@gateweave/track-protocol";
+import { formatIssues } from "@gateweave/track-protocol/valibot";
 import { eq, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
+import * as v from "valibot";
 import { z } from "zod";
 import migrations from "../drizzle/migrations";
 import { findArchivedIssues, findArchivedIssuesPage, findIssueDetails } from "./archive";
@@ -157,14 +162,17 @@ import { issueProposals } from "./proposals";
 import {
 	type Directory,
 	findComments,
+	findCommentTeam,
 	findInsightSource,
 	findIssueById,
 	findIssueByKey,
 	findIssuePage,
 	findIssues,
+	findProjectTeams,
 	findProjectUpdates,
 	findPullRequests,
 	findRelations,
+	findWaitingRequestByTitle,
 	type InsightScope,
 	type IssuePage,
 	type IssueQuery,
@@ -179,12 +187,16 @@ import {
 	fileReply,
 	findReplyRequest,
 	findReplyTarget,
+	forgetUnsent,
 	hasRequesterNotices,
+	keepUnsent,
 	maintainReplyKeys,
 	type PreparedReplyKey,
 	prepareReplyKey,
 	type RequesterNotice,
+	readRequester,
 	readRequesterNotices,
+	readUnsent,
 	requesterReply,
 	writeRequesterNotices,
 } from "./requesters";
@@ -216,15 +228,23 @@ import {
 	activeMember,
 	type Db,
 	type MemberProfile,
+	nextSnapshotExpiry,
 	pruneSnapshotCaptures,
 	readSnapshot,
 	readSnapshotResponse,
+	refreshMember,
 	removeMember,
 	SNAPSHOT_IDLE_MS,
 	SnapshotCapacityError,
 	toSource,
 	upsertMember,
 } from "./state";
+import {
+	listStatusBoards,
+	putStatusBoard,
+	removeStatusBoard,
+	type StoredBoard,
+} from "./status-boards";
 import {
 	forgetFileStorage,
 	releaseFileStorage,
@@ -277,7 +297,7 @@ import {
  * through the app worker's binding, which sets this after checking the session and membership.
  *
  * Only the id, because Workers Logs records this request's headers for seven days, and a person's name
- * and address have no business there. The gateway hands those over first with `syncMember`, whose
+ * and address have no business there. The gateway hands those over first with `refreshMember`, whose
  * arguments are not logged. A socket can only be opened by `fetch`, so this one request has to stay.
  */
 export const MEMBER_HEADER = "x-track-member";
@@ -310,6 +330,7 @@ const memberProfile = z.object({
 });
 
 const shortId = z.string().min(1).max(64);
+const teamIdList = z.array(shortId).max(100).optional();
 
 const socketSession = z.object({
 	id: z.string().min(1),
@@ -321,7 +342,18 @@ export type SocketSession = z.infer<typeof socketSession>;
 
 const issueQuery = z.object({
 	teamId: shortId.optional(),
-	statuses: z.array(statusKey).max(100).optional(),
+	teamIds: z.array(shortId).max(100).optional(),
+	statuses: z
+		.array(
+			z
+				.string()
+				.regex(
+					STATUS_KEY_PATTERN,
+					"Lowercase letters, digits and underscores, starting with a letter",
+				),
+		)
+		.max(100)
+		.optional(),
 	assigneeId: shortId.nullable().optional(),
 	projectId: shortId.optional(),
 	cycleIds: z.array(shortId).max(100).optional(),
@@ -338,6 +370,7 @@ const storageInput = z.object({
 	bytes: z.number().int().nonnegative(),
 	limit: z.number().nonnegative(),
 	seed: z.number().int().nonnegative().optional(),
+	recount: z.boolean().optional(),
 });
 
 const insightScope = z.union([
@@ -354,12 +387,19 @@ export type MutateResult =
 	| { ok: false; reason: RejectReason; message: string };
 
 /**
+ * The outcome of filing a request once: the new request, or with `existing` the id of the one
+ * with the same title already waiting, in which case nothing was written.
+ */
+export type FileOnceResult =
+	| { ok: true; version: number; proposed: Proposal[]; existing: string | null }
+	| { ok: false; reason: RejectReason; message: string };
+
+/**
  * The outcome of managing webhooks or GitHub connections, which only admins may do, or a
  * person's own notification settings.
  */
 export type WebhookResult<T> =
-	| { ok: true; value: T }
-	| { ok: false; reason: RejectReason; message: string };
+	{ ok: true; value: T } | { ok: false; reason: RejectReason; message: string };
 
 /**
  * How a GitHub delivery went, as the HTTP status to answer GitHub with: accepted, not shaped like
@@ -393,12 +433,121 @@ function revalidateMember(db: Db, member: schema.MemberRow): schema.MemberRow {
 	return current;
 }
 
+/** The steps of the workspace alarm, each run on its own (see WorkspaceDO#step). */
+export type AlarmStep =
+	| "snapshot-captures"
+	| "signals"
+	| "cycles"
+	| "reminders"
+	| "automations"
+	| "recurring"
+	| "panels"
+	| "compaction"
+	| "pushes"
+	| "webhooks"
+	| "digests"
+	| "requester-notices"
+	| "backfill";
+/** What `noteAlarmStep` hears of: the steps, and members' changes that fail for a reason of ours. */
+export type AlarmNote = AlarmStep | "changes";
+type StepPause = { until: number; failures: number };
+/**
+ * Failures in a row of a step, whether failed sends are among them, and whether a note of it may
+ * stand. A note that could not be taken away leaves one with no failures, so a later run tries again.
+ */
+type StepStreak = { failures: number; sends: boolean; noted: boolean };
+const stepStreakKey = (name: AlarmStep) => `alarm-step-failing:${name}`;
+/** After this many failures in a row, the object says so through `noteAlarmStep`. */
+export const STEP_FAILURES_NOTED = 3;
+/**
+ * How a step that returned went. Nothing: it worked. `failed`: everything it tried to send failed.
+ * `idle`: it had nothing to send, which says nothing about whether sending works.
+ */
+type StepOutcome = "failed" | "idle" | undefined;
+/** What a sender answers when it had nobody to send to, such as with email off. */
+export type SendResult = "skipped" | undefined;
+
+/** Who filed a request, for its page. */
+export interface RequesterOfRequest {
+	email: string;
+	/** The decision whose email did not go, and when it was last tried. */
+	unsent: { accepted: boolean; at: number } | null;
+}
+
+/** What a log may say of an error: its kind and code. A message can hold an address or a row. */
+function faultOf(error: unknown): { kind: string; code?: string } {
+	const kind = error instanceof Error ? error.name : typeof error;
+	const code = error instanceof Error && "code" in error ? error.code : undefined;
+	return typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? { kind, code } : { kind };
+}
+
+/** An address the email service refuses by itself is that address's fault, not the deployment's. */
+function refusedAddress(error: unknown): boolean {
+	const code = error instanceof Error && "code" in error ? error.code : undefined;
+	return typeof code === "string" && code.startsWith("E_RECIPIENT_");
+}
+
+/**
+ * Sends each, and answers `failed` when none went out and one failed for a reason of ours. With
+ * `every`, one that failed is enough, whatever else went out.
+ */
+async function sendEach<T>(
+	items: readonly T[],
+	send: (item: T) => Promise<SendResult>,
+	message: string,
+	{ every = false }: { every?: boolean } = {},
+): Promise<StepOutcome> {
+	let sent = 0;
+	let failed = 0;
+	await Promise.all(
+		items.map((item) =>
+			send(item).then(
+				(result) => {
+					if (result !== "skipped") sent++;
+				},
+				(error: unknown) => {
+					console.error(message, faultOf(error));
+					if (!refusedAddress(error)) failed++;
+				},
+			),
+		),
+	);
+	if (every && failed > 0) return "failed";
+	if (sent > 0) return undefined;
+	return failed > 0 ? "failed" : "idle";
+}
+const stepPauseKey = (name: AlarmStep) => `alarm-step-pause:${name}`;
+export const STEP_PAUSE_FIRST_MS = 5 * 60_000;
+export const STEP_PAUSE_MAX_MS = 6 * 60 * 60_000;
+/**
+ * Called as each alarm step starts. It does nothing; tests replace it to make one step throw and see
+ * that the others still run.
+ */
+export const alarmStepProbe = { start(_name: AlarmStep): void {} };
+/**
+ * How long a socket stays open after a change on it failed for a reason of ours, by how often that
+ * change failed before. Closing the socket has the client send the change again within a second, as
+ * its own pauses start over with each connection that works, so the pauses are made here, for every
+ * client. A change that fails once more after the last of them is refused. Tests shorten them.
+ */
+export const changeRetry = { waits: [0, 2_000, 5_000, 15_000, 30_000, 60_000, 120_000] };
+/** A change nobody sent again for this long starts over. */
+const CHANGE_FORGOTTEN_MS = 60 * 60_000;
+type FailingChange = { failures: number; at: number; noted: boolean };
+/** A change that was not applied, and that the client sends again on its next socket. */
+class ChangeWaits extends Error {}
+
+/** When the alarm could not work out its next time: it looks again in an hour. */
+const ALARM_FALLBACK_MS = 60 * 60_000;
+
 export class WorkspaceDO extends DurableObject {
 	readonly #db: Db;
 	readonly #env: Cloudflare.Env;
 	#sealer: Promise<WebhookSealer | null> | null = null;
 	#webhookSealerErrorLogged = false;
 	#replyKeyErrorLogged = false;
+	/** Requests whose decision a person is sending again now. */
+	readonly #resendingNotices = new Set<string>();
 	#activeSnapshotCaptures = new Map<
 		symbol,
 		{ memberId: string; capture: ReturnType<typeof readSnapshotResponse> }
@@ -479,7 +628,7 @@ export class WorkspaceDO extends DurableObject {
 	/** Full workspace state. Also refreshes the requesting member's profile. */
 	snapshot(member: MemberProfile): Snapshot {
 		const profile = memberProfile.parse(member);
-		this.#write(() => upsertMember(this.#db, profile, Date.now()));
+		this.#write(() => refreshMember(this.#db, profile, Date.now()));
 		this.#write(() => expireConnectSeals(this.#db, Date.now()));
 		return readSnapshot(this.ctx.storage, this.#db, profile.id);
 	}
@@ -497,7 +646,7 @@ export class WorkspaceDO extends DurableObject {
 				headers: { "Cache-Control": "no-store" },
 			});
 		if (this.#away()) return moving();
-		this.#write(() => upsertMember(this.#db, profile, Date.now()));
+		this.#write(() => refreshMember(this.#db, profile, Date.now()));
 		this.#write(() => expireConnectSeals(this.#db, Date.now()));
 		// Schedule cleanup before storing any chunks, so a crash after capture cannot strand them.
 		const expiry = Date.now() + SNAPSHOT_IDLE_MS;
@@ -543,13 +692,19 @@ export class WorkspaceDO extends DurableObject {
 		}
 	}
 
-	#reapSnapshotCaptures(now: number): number | null {
-		let next = pruneSnapshotCaptures(this.ctx.storage, now);
+	#reapSnapshotCaptures(now: number): void {
+		pruneSnapshotCaptures(this.ctx.storage, now);
 		for (const { capture } of this.#activeSnapshotCaptures.values()) {
 			if (capture.until <= now) capture.abort("Snapshot capture expired; retry");
-			else next = Math.min(next ?? capture.until, capture.until);
 		}
-		return next;
+	}
+
+	/** When the next capture runs out. It only looks: the alarm's own step does the cleanup. */
+	#nextCaptureExpiry(): number {
+		return Math.min(
+			nextSnapshotExpiry(this.ctx.storage) ?? Number.POSITIVE_INFINITY,
+			...[...this.#activeSnapshotCaptures.values()].map(({ capture }) => capture.until),
+		);
 	}
 
 	/**
@@ -560,10 +715,10 @@ export class WorkspaceDO extends DurableObject {
 	 * workspace's, is not found.
 	 */
 	issueDetails(member: MemberProfile, input: unknown): WebhookResult<IssueDetails> {
-		const request = issueDetailsRequest.safeParse(input);
+		const request = v.safeParse(issueDetailsRequest, input);
 		if (!request.success) return { ok: false, reason: "invalid", message: "Invalid issue id" };
 		return this.#read(member, () => {
-			const details = findIssueDetails(this.#db, request.data.issueId);
+			const details = findIssueDetails(this.#db, request.output.issueId);
 			return details
 				? { ok: true, value: details }
 				: { ok: false, reason: "not_found", message: "Issue not found" };
@@ -580,11 +735,11 @@ export class WorkspaceDO extends DurableObject {
 		member: MemberProfile,
 		input: unknown,
 	): WebhookResult<ArchivedIssues | "too_large"> {
-		const request = archivedIssuesRequest.safeParse(input);
+		const request = v.safeParse(archivedIssuesRequest, input);
 		if (!request.success) return { ok: false, reason: "invalid", message: "Invalid team id" };
 		return this.#read(member, () => ({
 			ok: true,
-			value: findArchivedIssues(this.#db, request.data.teamId),
+			value: findArchivedIssues(this.#db, request.output.teamId),
 		}));
 	}
 
@@ -593,11 +748,11 @@ export class WorkspaceDO extends DurableObject {
 	 * exports. Paged so that no answer outgrows the RPC limit, however large the archive.
 	 */
 	archivedIssuesPage(member: MemberProfile, input: unknown): WebhookResult<ArchivedIssuesPage> {
-		const request = archivedIssuesPageRequest.safeParse(input);
+		const request = v.safeParse(archivedIssuesPageRequest, input);
 		if (!request.success) return { ok: false, reason: "invalid", message: "Invalid archive page" };
 		return this.#read(member, () => ({
 			ok: true,
-			value: findArchivedIssuesPage(this.#db, request.data),
+			value: findArchivedIssuesPage(this.#db, request.output),
 		}));
 	}
 
@@ -660,7 +815,7 @@ export class WorkspaceDO extends DurableObject {
 	 * no draft, issue, comment, rule log, counter, notification or delivery.
 	 */
 	rulePreview(member: MemberProfile, input: unknown): WebhookResult<RulePreview> {
-		const request = rulePreviewRequest.safeParse(input);
+		const request = v.safeParse(rulePreviewRequest, input);
 		if (!request.success) return { ok: false, reason: "invalid", message: "Invalid rule preview" };
 		return this.#read(member, () => {
 			const row = activeMember(this.#db, member.id);
@@ -672,7 +827,7 @@ export class WorkspaceDO extends DurableObject {
 				};
 			}
 			try {
-				const preview = evaluateRulePreview(this.#db, request.data);
+				const preview = evaluateRulePreview(this.#db, request.output);
 				return preview
 					? { ok: true, value: preview }
 					: { ok: false, reason: "not_found", message: "Issue not found" };
@@ -683,8 +838,19 @@ export class WorkspaceDO extends DurableObject {
 		});
 	}
 
+	/** Takes a membership as D1 has it now: a join, a new role, or someone who came back. */
 	syncMember(member: MemberProfile): void {
 		this.#write(() => upsertMember(this.#db, memberProfile.parse(member), Date.now()));
+	}
+
+	/**
+	 * Takes the profile a request came with, and says whether they are a member here. Someone who was
+	 * removed stays so: only `syncMember` brings them back.
+	 */
+	refreshMember(member: MemberProfile): boolean {
+		const profile = memberProfile.parse(member);
+		this.#write(() => refreshMember(this.#db, profile, Date.now()));
+		return activeMember(this.#db, profile.id) !== undefined;
 	}
 
 	removeMember(userId: string): void {
@@ -728,6 +894,84 @@ export class WorkspaceDO extends DurableObject {
 	// RPC for server-side clients, such as MCP tools acting for a member. They read slices of
 	// the workspace instead of keeping a replica, and write through the same mutations.
 
+	/**
+	 * Who filed a request through a form or by email, for its page: their address, and the
+	 * decision whose email did not go (skipped or failed), which only a person sends again. Null
+	 * for a request nobody filed that way, or one whose requester left no address.
+	 */
+	requesterOf(issueId: string): RequesterOfRequest | null {
+		const row = readRequester(this.#db, issueId);
+		if (!row) return null;
+		const unsent = readUnsent(this.#db, issueId);
+		return {
+			email: row.requester.email,
+			// A newer decision that waits for the sweep replaces the one that did not go.
+			unsent:
+				unsent && row.requester.notice === null
+					? { accepted: unsent.accepted, at: unsent.at }
+					: null,
+		};
+	}
+
+	/**
+	 * Sends once more, for a person who pressed it, the decision whose email did not go. Never
+	 * sent again by itself, and only one press at a time is taken: a second gets "none".
+	 */
+	async resendRequesterNotice(issueId: string): Promise<"sent" | "skipped" | "failed" | "none"> {
+		if (this.#resendingNotices.has(issueId)) return "none";
+		const unsent = readUnsent(this.#db, issueId);
+		const row = readRequester(this.#db, issueId);
+		if (!unsent || !row || row.requester.notice !== null) return "none";
+		this.#resendingNotices.add(issueId);
+		try {
+			let sealer: WebhookSealer | null = null;
+			try {
+				sealer = await this.#webhookSealer();
+			} catch (error) {
+				if (!(error instanceof SecretsKeyError)) throw error;
+				return "failed";
+			}
+			const prepared = await prepareReplyKey(row.requester.replyKey, sealer);
+			if (!prepared) return "failed";
+			if (prepared.stored !== row.requester.replyKey) {
+				this.ctx.storage.transactionSync(() =>
+					this.#db
+						.update(schema.requesters)
+						.set({ replyKey: prepared.stored, replyKeyHash: prepared.digest })
+						.where(eq(schema.requesters.issueId, issueId))
+						.run(),
+				);
+			}
+			const notice: RequesterNotice = {
+				issueId,
+				workspaceId: row.requester.workspaceId,
+				email: row.requester.email,
+				accepted: unsent.accepted,
+				reply: row.requester.reply,
+				request: { title: row.title },
+				team: row.team,
+				replyKey: prepared.plaintext,
+			};
+			// A request deleted meanwhile took its requester along, and nothing is kept for it.
+			const note = () => this.#noteUnsent(notice);
+			try {
+				const result = await this.sendRequesterNotice(notice);
+				if (result === "skipped") {
+					note();
+					return "skipped";
+				}
+				this.ctx.storage.transactionSync(() => forgetUnsent(this.#db, issueId));
+				return "sent";
+			} catch (error) {
+				console.error("email: decision on a request not sent", error);
+				note();
+				return "failed";
+			}
+		} finally {
+			this.#resendingNotices.delete(issueId);
+		}
+	}
+
 	/** Teams and members, for resolving keys and names. */
 	directory(): Directory {
 		return readDirectory(this.#db);
@@ -745,12 +989,18 @@ export class WorkspaceDO extends DurableObject {
 		return { ...findIssuePage(this.#db, issueQuery.parse(query)), version };
 	}
 
-	waiting(memberId: string, limit = 25, after?: string): Promise<WaitingPage | null> {
+	waiting(
+		memberId: string,
+		limit = 25,
+		after?: string,
+		teamIds?: readonly string[],
+	): Promise<WaitingPage | null> {
 		return waitingPage(
 			this.#db,
 			shortId.parse(memberId),
 			z.number().int().min(1).max(50).parse(limit),
 			shortId.optional().parse(after),
+			teamIdList.parse(teamIds),
 		);
 	}
 
@@ -763,11 +1013,12 @@ export class WorkspaceDO extends DurableObject {
 		);
 	}
 
-	changes(since?: number, limit = 25): Promise<ChangePage> {
+	changes(since?: number, limit = 25, teamIds?: readonly string[]): Promise<ChangePage> {
 		return changePage(
 			this.#db,
 			z.number().int().nonnegative().optional().parse(since),
 			z.number().int().min(1).max(50).parse(limit),
+			teamIdList.parse(teamIds),
 		);
 	}
 
@@ -811,7 +1062,12 @@ export class WorkspaceDO extends DurableObject {
 	 * Takes `bytes` of the workspace's file quota for an upload, if `limit` allows. The gateway
 	 * calls it before storing a file and gives the space back if storing fails.
 	 */
-	reserveFileStorage(input: { bytes: number; limit: number; seed?: number }): StorageReservation {
+	reserveFileStorage(input: {
+		bytes: number;
+		limit: number;
+		seed?: number;
+		recount?: boolean;
+	}): StorageReservation {
 		return reserveFileStorage(this.#db, storageInput.parse(input));
 	}
 
@@ -825,8 +1081,16 @@ export class WorkspaceDO extends DurableObject {
 	}
 
 	/** A team's or a project's issues and their status changes, for insights. */
-	insightSource(scope: InsightScope): { issues: Issue[]; activities: Activity[] } {
+	insightSource(scope: InsightScope): { issues: InsightIssue[]; activities: Activity[] } {
 		return findInsightSource(this.#db, insightScope.parse(scope));
+	}
+
+	projectTeams(): Map<string, string[]> {
+		return findProjectTeams(this.#db);
+	}
+
+	commentTeam(commentId: string): string | undefined {
+		return findCommentTeam(this.#db, shortId.parse(commentId));
 	}
 
 	/** A live project's updates, the latest first. */
@@ -863,24 +1127,34 @@ export class WorkspaceDO extends DurableObject {
 		mutationId: string,
 		body: unknown,
 		undoGroup?: string,
+		/** Set by the MCP gateway alone, so that what agents write is recorded as such. */
+		via?: "mcp",
 	): Promise<MutateResult> {
 		const profile = memberProfile.parse(member);
 		shortId.parse(clientId);
 		shortId.parse(mutationId);
-		this.#write(() => upsertMember(this.#db, profile, Date.now()));
+		this.#write(() => refreshMember(this.#db, profile, Date.now()));
 		const row = activeMember(this.#db, profile.id);
 		if (!row) return { ok: false, reason: "forbidden", message: "Not a workspace member" };
 
-		const mutation = mutationSchema.safeParse(body);
+		const mutation = v.safeParse(mutationSchema, body);
 		if (!mutation.success) {
-			return { ok: false, reason: "invalid", message: z.prettifyError(mutation.error) };
+			return { ok: false, reason: "invalid", message: formatIssues(mutation.issues) };
 		}
 		try {
 			const group =
 				profile.role === "agent" && undoGroup && /^[a-f0-9]{64}$/.test(undoGroup)
 					? undoGroup
 					: undefined;
-			const result = await this.#enqueueMutation(row, clientId, mutationId, mutation.data, group);
+			const result = await this.#enqueueMutation(
+				row,
+				clientId,
+				mutationId,
+				mutation.output,
+				group,
+				undefined,
+				via === "mcp" ? via : undefined,
+			);
 			return { ok: true, version: result.version, proposed: result.proposed ?? [] };
 		} catch (error) {
 			if (!(error instanceof MutationRejected)) throw error;
@@ -907,6 +1181,59 @@ export class WorkspaceDO extends DurableObject {
 			if (!result.ok) break;
 		}
 		return results;
+	}
+
+	/**
+	 * Files a request in a team's intake, as {@link mutate} would, unless one with the same title
+	 * (ignoring ASCII case) is still waiting there: then nothing is written and `existing` names
+	 * it. The look happens inside the write's own queue item and transaction, so of two callers at
+	 * the same moment the second gets the first one's request. For reports many agents may send
+	 * about the same thing. A skipped call needs no receipt because it writes nothing and
+	 * the MCP gateway assigns a fresh mutation id to every call.
+	 */
+	async fileRequestOnce(
+		member: MemberProfile,
+		clientId: string,
+		mutationId: string,
+		body: unknown,
+	): Promise<FileOnceResult> {
+		const profile = memberProfile.parse(member);
+		shortId.parse(clientId);
+		shortId.parse(mutationId);
+		const mutation = v.safeParse(mutationSchema, body);
+		if (!mutation.success) {
+			return { ok: false, reason: "invalid", message: formatIssues(mutation.issues) };
+		}
+		const create = mutation.output;
+		if (create.name !== "issue.create" || create.args.intake !== true) {
+			return {
+				ok: false,
+				reason: "invalid",
+				message: "Only a new request in intake is filed once",
+			};
+		}
+		this.#write(() => refreshMember(this.#db, profile, Date.now()));
+		const row = activeMember(this.#db, profile.id);
+		if (!row) return { ok: false, reason: "forbidden", message: "Not a workspace member" };
+		const { teamId, title } = create.args;
+		let existing: string | null = null;
+		try {
+			const result = await this.#enqueueMutation(
+				row,
+				clientId,
+				mutationId,
+				create,
+				undefined,
+				() => {
+					existing = findWaitingRequestByTitle(this.#db, teamId, title) ?? null;
+					return existing !== null;
+				},
+			);
+			return { ok: true, version: result.version, proposed: result.proposed ?? [], existing };
+		} catch (error) {
+			if (!(error instanceof MutationRejected)) throw error;
+			return { ok: false, reason: error.reason, message: error.message };
+		}
 	}
 
 	sourcesForAdmin(
@@ -1248,15 +1575,15 @@ export class WorkspaceDO extends DurableObject {
 
 	/** Keeps an event the gateway reports, after its change was made. False for an invalid one. */
 	audit(event: unknown): boolean {
-		const parsed = gatewayAuditEvent.safeParse(event);
+		const parsed = v.safeParse(gatewayAuditEvent, event);
 		if (!parsed.success) return false;
-		this.ctx.storage.transactionSync(() => recordAudit(this.#db, parsed.data, Date.now()));
+		this.ctx.storage.transactionSync(() => recordAudit(this.#db, parsed.output, Date.now()));
 		return true;
 	}
 
 	/** A page of the audit log, the newest first, for admins. Nothing is written. */
 	auditLog(member: MemberProfile, input: unknown): WebhookResult<AuditPage> {
-		const request = auditPageRequest.safeParse(input);
+		const request = v.safeParse(auditPageRequest, input);
 		if (!request.success) return { ok: false, reason: "invalid", message: "Invalid page" };
 		const row = activeMember(this.#db, memberProfile.parse(member).id);
 		if (!row || !isAdminRole(row.role)) {
@@ -1266,7 +1593,7 @@ export class WorkspaceDO extends DurableObject {
 				message: "Only workspace admins can read the audit log",
 			};
 		}
-		return { ok: true, value: readAuditPage(this.#db, request.data.before) };
+		return { ok: true, value: readAuditPage(this.#db, request.output.before) };
 	}
 
 	// RPC for a person's own notification settings. Agents have none: webhooks tell them.
@@ -1279,11 +1606,11 @@ export class WorkspaceDO extends DurableObject {
 		member: MemberProfile,
 		patch: unknown,
 	): WebhookResult<NotificationSettings> {
-		const parsed = notificationSettingsPatch.safeParse(patch);
+		const parsed = v.safeParse(notificationSettingsPatch, patch);
 		if (!parsed.success) {
 			return { ok: false, reason: "invalid", message: "Invalid notification settings" };
 		}
-		return this.#own(member, (id) => updateSettings(this.#db, id, parsed.data, Date.now()));
+		return this.#own(member, (id) => updateSettings(this.#db, id, parsed.output, Date.now()));
 	}
 
 	/**
@@ -1305,20 +1632,52 @@ export class WorkspaceDO extends DurableObject {
 	 * without an app that does, nothing is sent. Called by the alarm, outside any transaction, at
 	 * most once per digest: a failure loses that email rather than sending it twice.
 	 */
-	protected async sendInboxDigest(_digest: InboxDigest): Promise<void> {}
+	protected async sendInboxDigest(_digest: InboxDigest): Promise<SendResult> {
+		return "skipped";
+	}
 
 	/**
 	 * Pushes a member's news to the devices they asked for it on, as it happens. Track's app sends
 	 * Web Push; without an app that does, nothing is sent. Called by the alarm, outside any
 	 * transaction, at most once per notice.
 	 */
-	protected async sendPush(_notice: PushNotice): Promise<void> {}
+	protected async sendPush(_notice: PushNotice): Promise<SendResult> {
+		return "skipped";
+	}
 
 	/**
 	 * Emails whoever filed a request through a form or by email the decision on it. Does nothing
 	 * here; the app's Worker overrides it, as it does `sendInboxDigest`.
 	 */
-	protected async sendRequesterNotice(_notice: RequesterNotice): Promise<void> {}
+	/**
+	 * Sends a decision from the sweep, and keeps in this object's own storage that it did not go
+	 * (skipped or failed), so the request's page can say so and a person can send it once more.
+	 */
+	async #sendNotingUnsent(notice: RequesterNotice): Promise<SendResult> {
+		const note = () => this.#noteUnsent(notice);
+		let result: SendResult;
+		try {
+			result = await this.sendRequesterNotice(notice);
+		} catch (error) {
+			note();
+			throw error;
+		}
+		if (result === "skipped") note();
+		else this.ctx.storage.transactionSync(() => forgetUnsent(this.#db, notice.issueId));
+		return result;
+	}
+
+	#noteUnsent(notice: RequesterNotice): void {
+		this.ctx.storage.transactionSync(() => {
+			if (!readRequester(this.#db, notice.issueId)) return;
+			const unsent = { accepted: notice.accepted, at: Date.now() };
+			keepUnsent(this.#db, notice.issueId, unsent, notice.reply);
+		});
+	}
+
+	protected async sendRequesterNotice(_notice: RequesterNotice): Promise<SendResult> {
+		return "skipped";
+	}
 
 	/**
 	 * The secret that signs the deployment's GitHub App's deliveries, or null where there is no
@@ -1347,6 +1706,81 @@ export class WorkspaceDO extends DurableObject {
 		).response;
 	}
 
+	/**
+	 * A status board post from the bearer of one of the workspace's keys (AGT-363). The key's
+	 * program names its board in the path; the body is checked and written whole. No member
+	 * check: the key itself is the leave to write, as with source events. Nothing broadcasts:
+	 * boards are read on the overview, not synced.
+	 */
+	putStatusBoard(key: string, input: unknown): { status: number } {
+		if (this.#away()) return { status: 503 };
+		let result: { status: number } = { status: 500 };
+		this.ctx.storage.transactionSync(() => {
+			result = putStatusBoard(this.#db, key, input, Date.now());
+		});
+		return result;
+	}
+
+	/** The workspace's boards, for a member's overview. */
+	readStatusBoards(member: MemberProfile): StoredBoard[] | null {
+		const profile = memberProfile.safeParse(member);
+		if (!profile.success) return null;
+		if (!activeMember(this.#db, profile.data.id)) return null;
+		return listStatusBoards(this.#db);
+	}
+
+	/**
+	 * Restores exported boards on an import (AGT-363). Each is checked as a post would be; one
+	 * past the shape is dropped rather than stopping the rest, and the workspace's limit holds.
+	 * Only a member with the workspace's admin rights.
+	 */
+	restoreStatusBoards(
+		member: MemberProfile,
+		boards: unknown[],
+	): { restored: number; dropped: number } {
+		const profile = memberProfile.safeParse(member);
+		if (!profile.success) return { restored: 0, dropped: boards.length };
+		const row = activeMember(this.#db, profile.data.id);
+		if (!row || !isAdminRole(row.role)) return { restored: 0, dropped: boards.length };
+		let restored = 0;
+		let dropped = 0;
+		this.ctx.storage.transactionSync(() => {
+			for (const entry of boards) {
+				if (
+					typeof entry !== "object" ||
+					entry === null ||
+					typeof (entry as { key?: unknown }).key !== "string"
+				) {
+					dropped++;
+					continue;
+				}
+				const { key, ...body } = entry as {
+					key: string;
+					title: string;
+					asOf: number;
+					sections: unknown;
+				};
+				const result = putStatusBoard(this.#db, key, body, Date.now());
+				if (result.status === 200) restored++;
+				else dropped++;
+			}
+		});
+		return { restored, dropped };
+	}
+
+	/** Removes a board. Only a member with the workspace's admin rights. */
+	removeStatusBoard(member: MemberProfile, key: string): boolean {
+		const profile = memberProfile.safeParse(member);
+		if (!profile.success) return false;
+		const row = activeMember(this.#db, profile.data.id);
+		if (!row || !isAdminRole(row.role)) return false;
+		let removed = false;
+		this.ctx.storage.transactionSync(() => {
+			removed = removeStatusBoard(this.#db, key);
+		});
+		return removed;
+	}
+
 	openPanel(member: MemberProfile, input: unknown) {
 		return this.#panel(
 			member,
@@ -1372,30 +1806,23 @@ export class WorkspaceDO extends DurableObject {
 	#panel<T>(
 		member: MemberProfile,
 		input: unknown,
-		shape: z.ZodType<T>,
+		shape: v.GenericSchema<unknown, T>,
 		fn: (row: schema.MemberRow, data: T) => PanelView,
 	): WebhookResult<PanelView> {
 		if (this.#move) return { ok: false, reason: "conflict", message: MOVING_MESSAGE };
 		const profile = memberProfile.safeParse(member);
-		const parsed = shape.safeParse(input);
+		const parsed = v.safeParse(shape, input);
 		if (!profile.success || !parsed.success)
 			return {
 				ok: false,
 				reason: "invalid",
-				message: parsed.error ? z.prettifyError(parsed.error) : "Invalid member profile",
+				message: parsed.issues ? formatIssues(parsed.issues) : "Invalid member profile",
 			};
-		// A delayed panel request cannot re-admit a member removed since the gateway lookup.
-		const existing = this.#db
-			.select({ removedAt: schema.members.removedAt })
-			.from(schema.members)
-			.where(eq(schema.members.userId, profile.data.id))
-			.get();
-		if (existing?.removedAt == null)
-			this.#write(() => upsertMember(this.#db, profile.data, Date.now()));
+		this.#write(() => refreshMember(this.#db, profile.data, Date.now()));
 		const row = activeMember(this.#db, profile.data.id);
 		if (!row) return { ok: false, reason: "forbidden", message: "Not a workspace member" };
 		try {
-			return { ok: true, value: fn(row, parsed.data) };
+			return { ok: true, value: fn(row, parsed.output) };
 		} catch (error) {
 			if (!(error instanceof MutationRejected)) throw error;
 			return { ok: false, reason: error.reason, message: error.message };
@@ -1404,57 +1831,57 @@ export class WorkspaceDO extends DurableObject {
 
 	// The work-run gateway checks the workspace and actor before calling these methods.
 	registerWorkRun(actor: string, input: unknown) {
-		const parsed = registerWorkRunInput.safeParse(input);
+		const parsed = v.safeParse(registerWorkRunInput, input);
 		if (!parsed.success) return { status: 400, error: "Invalid registration" } as const;
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
 		return this.#write(() =>
-			registerWorkRun(this.#db, shortId.parse(actor), parsed.data, Date.now()),
+			registerWorkRun(this.#db, shortId.parse(actor), parsed.output, Date.now()),
 		).response;
 	}
 
 	findWorkRun(actor: string, input: unknown) {
-		const parsed = findWorkRunInput.safeParse(input);
+		const parsed = v.safeParse(findWorkRunInput, input);
 		if (!parsed.success) return { status: 400, error: "Invalid lookup" } as const;
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
-		return findWorkRun(this.#db, shortId.parse(actor), parsed.data.issue);
+		return findWorkRun(this.#db, shortId.parse(actor), parsed.output.issue);
 	}
 
 	/** An owner or admin's read of the issue's current approval, for the issue page. */
 	workRunApproval(actor: string, input: unknown) {
-		const parsed = findWorkRunInput.safeParse(input);
+		const parsed = v.safeParse(findWorkRunInput, input);
 		if (!parsed.success) return { status: 400, error: "Invalid lookup" } as const;
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
-		return workRunApproval(this.#db, shortId.parse(actor), parsed.data.issue);
+		return workRunApproval(this.#db, shortId.parse(actor), parsed.output.issue);
 	}
 
 	claimWorkRun(actor: string, input: unknown, hash: string) {
-		const parsed = claimWorkRunInput.safeParse(input);
-		if (!parsed.success || !workRunTokenHash.safeParse(hash).success) {
+		const parsed = v.safeParse(claimWorkRunInput, input);
+		if (!parsed.success || !v.safeParse(workRunTokenHash, hash).success) {
 			return { status: 400, error: "Invalid claim" } as const;
 		}
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
 		return this.#write(() =>
-			claimWorkRun(this.#db, shortId.parse(actor), parsed.data, hash, Date.now()),
+			claimWorkRun(this.#db, shortId.parse(actor), parsed.output, hash, Date.now()),
 		).response;
 	}
 
 	reportWorkRun(actor: string, input: unknown, hash: string) {
-		const parsed = reportWorkRunInput.safeParse(input);
-		if (!parsed.success || !workRunTokenHash.safeParse(hash).success) {
+		const parsed = v.safeParse(reportWorkRunInput, input);
+		if (!parsed.success || !v.safeParse(workRunTokenHash, hash).success) {
 			return { status: 400, error: "Invalid report" } as const;
 		}
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
 		return this.#write(() =>
-			reportWorkRun(this.#db, shortId.parse(actor), parsed.data, hash, Date.now()),
+			reportWorkRun(this.#db, shortId.parse(actor), parsed.output, hash, Date.now()),
 		).response;
 	}
 
 	reconcileWorkRun(actor: string, input: unknown) {
-		const parsed = reconcileWorkRunInput.safeParse(input);
+		const parsed = v.safeParse(reconcileWorkRunInput, input);
 		if (!parsed.success) return { status: 400, error: "Invalid reconciliation" } as const;
 		if (this.#move) return { status: 503, error: MOVING_MESSAGE } as const;
 		return this.#write(() =>
-			reconcileWorkRun(this.#db, shortId.parse(actor), parsed.data, Date.now()),
+			reconcileWorkRun(this.#db, shortId.parse(actor), parsed.output, Date.now()),
 		).response;
 	}
 
@@ -1498,8 +1925,8 @@ export class WorkspaceDO extends DurableObject {
 	 * stores anything. Writes nothing.
 	 */
 	intakeDelivered(deliveryId: string): boolean {
-		const parsed = emailDeliveryId.safeParse(deliveryId);
-		return parsed.success && wasDelivered(this.#db, parsed.data);
+		const parsed = v.safeParse(emailDeliveryId, deliveryId);
+		return parsed.success && wasDelivered(this.#db, parsed.output);
 	}
 
 	/**
@@ -1507,9 +1934,9 @@ export class WorkspaceDO extends DurableObject {
 	 * filed already is taken again and files nothing.
 	 */
 	async fileRequest(input: unknown): Promise<boolean> {
-		const parsed = intakeRequest.safeParse(input);
+		const parsed = v.safeParse(intakeRequest, input);
 		if (!parsed.success) return false;
-		const request = parsed.data;
+		const request = parsed.output;
 		const { deliveryId } = request;
 		if (deliveryId && wasDelivered(this.#db, deliveryId)) return true;
 		// The key resolves beside the transaction, since its digest is asynchronous. What the
@@ -1559,9 +1986,9 @@ export class WorkspaceDO extends DurableObject {
 	 * filed already is taken again and files nothing.
 	 */
 	async fileReply(input: unknown): Promise<boolean> {
-		const parsed = requesterReply.safeParse(input);
+		const parsed = v.safeParse(requesterReply, input);
 		if (!parsed.success) return false;
-		const reply = parsed.data;
+		const reply = parsed.output;
 		const { deliveryId } = reply;
 		if (deliveryId && wasDelivered(this.#db, deliveryId)) return true;
 		// The key resolves beside the transaction, since opening seals is asynchronous. What the
@@ -1718,8 +2145,8 @@ export class WorkspaceDO extends DurableObject {
 		const session = socketSession.safeParse(parseJson(request.headers.get(SESSION_HEADER)));
 		if (!session.success) return new Response("Missing session", { status: 400 });
 
-		const link = workspaceLink.safeParse(parseJson(request.headers.get(LINK_HEADER)));
-		if (link.success) this.ctx.storage.transactionSync(() => saveLink(this.#db, link.data));
+		const link = v.safeParse(workspaceLink, parseJson(request.headers.get(LINK_HEADER)));
+		if (link.success) this.ctx.storage.transactionSync(() => saveLink(this.#db, link.output));
 
 		const { 0: client, 1: server } = new WebSocketPair();
 		this.ctx.acceptWebSocket(server);
@@ -1740,17 +2167,17 @@ export class WorkspaceDO extends DurableObject {
 			ws.close(1012, "Workspace moving");
 			return;
 		}
-		const message = typeof raw === "string" ? clientMessage.safeParse(parseJson(raw)) : null;
+		const message = typeof raw === "string" ? v.safeParse(clientMessage, parseJson(raw)) : null;
 		if (!message?.success) {
 			ws.close(CloseCode.InvalidMessage, "Invalid message");
 			return;
 		}
 		try {
-			if (message.data.type === "hello") this.#hello(ws, message.data);
-			else this.#mutate(ws, message.data.id, message.data.mutation);
+			if (message.output.type === "hello") this.#hello(ws, message.output);
+			else this.#mutate(ws, message.output.id, message.output.mutation);
 		} catch (error) {
 			// The client reconnects and resends pending mutations; mutation ids keep that safe.
-			console.error("sync: unexpected error", error);
+			console.error("sync: unexpected error", faultOf(error));
 			ws.close(1011, "Internal error");
 		}
 	}
@@ -1780,38 +2207,64 @@ export class WorkspaceDO extends DurableObject {
 			thaw(this.ctx.storage);
 			this.#move = null;
 		}
+		// Each step runs on its own: one that throws, for any row, leaves the others to run and the
+		// next alarm to be set. A step that keeps failing waits longer each time (see #step).
+		let next: number | null = null;
+		try {
+			next = await this.#alarmSteps();
+		} finally {
+			await this.ctx.storage.setAlarm(next ?? Date.now() + ALARM_FALLBACK_MS);
+		}
+	}
+
+	/** The alarm's work, step by step. Returns when the next alarm is due. */
+	async #alarmSteps(): Promise<number> {
 		const now = Date.now();
-		this.#reapSnapshotCaptures(now);
-		this.#broadcast(this.ctx.storage.transactionSync(() => pruneExpiredSignals(this.#db, now)));
-		// Deliveries this queues go out below, in this same run.
-		this.#broadcast(this.ctx.storage.transactionSync(() => advanceCycles(this.#db, now)));
-		this.#broadcast(this.ctx.storage.transactionSync(() => remindDue(this.#db, now)));
-		this.#broadcast(this.ctx.storage.transactionSync(() => runAutomations(this.#db, now)));
-		this.#broadcast(this.ctx.storage.transactionSync(() => runRecurring(this.#db, now)));
-		this.#broadcast(this.ctx.storage.transactionSync(() => revealDuePanels(this.#db, now)));
+		const step = (name: AlarmStep, work: () => StepOutcome | void | Promise<StepOutcome | void>) =>
+			this.#step(name, now, work);
+		await step("snapshot-captures", () => {
+			this.#reapSnapshotCaptures(now);
+		});
+		await step("signals", () => {
+			this.#broadcast(this.ctx.storage.transactionSync(() => pruneExpiredSignals(this.#db, now)));
+		});
+		// Deliveries these queue go out below, in this same run.
+		await step("cycles", () => {
+			this.#broadcast(this.ctx.storage.transactionSync(() => advanceCycles(this.#db, now)));
+		});
+		await step("reminders", () => {
+			this.#broadcast(this.ctx.storage.transactionSync(() => remindDue(this.#db, now)));
+		});
+		await step("automations", () => {
+			this.#broadcast(this.ctx.storage.transactionSync(() => runAutomations(this.#db, now)));
+		});
+		await step("recurring", () => {
+			this.#broadcast(this.ctx.storage.transactionSync(() => runRecurring(this.#db, now)));
+		});
+		await step("panels", () => {
+			this.#broadcast(this.ctx.storage.transactionSync(() => revealDuePanels(this.#db, now)));
+		});
 		if (now >= this.#compactionDue()) {
-			this.ctx.storage.transactionSync(() => {
-				compact(this.#db, now, RETENTION);
-				pruneDeliveries(this.#db, now);
-				pruneAudit(this.#db, now);
-				pruneExpiredFeedbackReceipts(this.#db, now);
-				const value = String(now + COMPACTION_INTERVAL_MS);
-				this.#db
-					.insert(schema.meta)
-					.values({ key: COMPACTION_DUE_KEY, value })
-					.onConflictDoUpdate({ target: schema.meta.key, set: { value } })
-					.run();
+			await step("compaction", () => {
+				this.ctx.storage.transactionSync(() => {
+					compact(this.#db, now, RETENTION);
+					pruneDeliveries(this.#db, now);
+					pruneAudit(this.#db, now);
+					pruneExpiredFeedbackReceipts(this.#db, now);
+					const value = String(now + COMPACTION_INTERVAL_MS);
+					this.#db
+						.insert(schema.meta)
+						.values({ key: COMPACTION_DUE_KEY, value })
+						.onConflictDoUpdate({ target: schema.meta.key, set: { value } })
+						.run();
+				});
 			});
 		}
 		// First, as news is pushed as it happens: the reminders above included.
-		const pushes = this.ctx.storage.transactionSync(() => takeDuePushes(this.#db, Date.now()));
-		await Promise.all(
-			pushes.map((notice) =>
-				this.sendPush(notice).catch((error) => {
-					console.error("push: inbox news not pushed", error);
-				}),
-			),
-		);
+		await step("pushes", async () => {
+			const pushes = this.ctx.storage.transactionSync(() => takeDuePushes(this.#db, Date.now()));
+			return sendEach(pushes, (notice) => this.sendPush(notice), "push: inbox news not pushed");
+		});
 		const transact: Transact = (fn) => this.ctx.storage.transactionSync(fn);
 		let sealer: WebhookSealer | null = null;
 		let webhookDeliveryUnavailable = false;
@@ -1831,97 +2284,203 @@ export class WorkspaceDO extends DurableObject {
 				});
 			}
 		}
-		const more = webhookDeliveryUnavailable ? false : await deliverDue(this.#db, transact, sealer);
-		const digests = this.ctx.storage.transactionSync(() => takeDueDigests(this.#db, Date.now()));
-		await Promise.all(
-			digests.map((digest) =>
-				this.sendInboxDigest(digest).catch((error) => {
-					console.error("email: inbox digest not sent", error);
-				}),
-			),
-		);
-		if (hasRequesterNotices(this.#db)) {
-			const rows = this.ctx.storage.transactionSync(() => readRequesterNotices(this.#db));
-			// An invalid configured key is a misconfiguration, not an unsealed deployment: nothing
-			// is generated or persisted while it stands, so no plaintext key is written where the
-			// operator means sealing. A deployment that never configures the key seals nothing and
-			// keeps the legacy plaintext behavior, and a stored key nothing opens waits per row.
-			let keysInvalid = false;
-			let sealer: WebhookSealer | null = null;
-			try {
-				sealer = await this.#webhookSealer();
-			} catch (error) {
-				if (!(error instanceof SecretsKeyError)) throw error;
-				keysInvalid = true;
-			}
-			const keys = new Map<string, PreparedReplyKey>();
-			if (keysInvalid) {
-				if (!this.#replyKeyErrorLogged) {
-					this.#replyKeyErrorLogged = true;
-					console.error(
-						"secrets: the configured sealing key is invalid, so decisions wait unsent. Fix SECRETS_KEY (and SECRETS_KEY_PREVIOUS while rotating) to the deployment's keys",
-					);
-				}
-			}
-			for (const { requester } of rows) {
-				if (keysInvalid) break;
-				const key = await prepareReplyKey(requester.replyKey, sealer);
-				if (key) {
-					keys.set(requester.issueId, key);
-				} else if (!this.#replyKeyErrorLogged) {
-					this.#replyKeyErrorLogged = true;
-					console.error(
-						"secrets: a reply key no key of this deployment opens leaves its notice pending. Set SECRETS_KEY (and SECRETS_KEY_PREVIOUS while rotating) to the deployment's keys",
-					);
-				}
-			}
-			const notices = this.ctx.storage.transactionSync(() =>
-				writeRequesterNotices(this.#db, rows, keys),
-			);
-			await Promise.all(
-				notices.map((notice) =>
-					this.sendRequesterNotice(notice).catch((error) => {
-						console.error("email: decision on a request not sent", error);
-					}),
-				),
-			);
+		let more = false;
+		if (!webhookDeliveryUnavailable) {
+			await step("webhooks", async () => {
+				const tally = { claimed: 0, unreadable: 0 };
+				more = await deliverDue(this.#db, transact, sealer, tally, this.ctx.storage.kv);
+				// A receiver that does not answer is its owner's to fix. A secret that cannot be
+				// read is this deployment's.
+				if (tally.unreadable > 0) return "failed";
+				return tally.claimed === 0 ? "idle" : undefined;
+			});
+		} else if ((nextDeliveryAt(this.#db) ?? Number.POSITIVE_INFINITY) <= now) {
+			// Deliveries are due and none can be signed. Noted without the step's pause, so they
+			// go out as soon as the key is put right.
+			await this.#countStep("webhooks", "failed");
 		}
+		await step("digests", async () => {
+			const digests = this.ctx.storage.transactionSync(() => takeDueDigests(this.#db, Date.now()));
+			return sendEach(
+				digests,
+				(digest) => this.sendInboxDigest(digest),
+				"email: inbox digest not sent",
+				// A digest is sent at most once, so each one that failed is news somebody never got.
+				{ every: true },
+			);
+		});
+		await step("requester-notices", async () => {
+			if (hasRequesterNotices(this.#db)) {
+				const rows = this.ctx.storage.transactionSync(() => readRequesterNotices(this.#db));
+				// An invalid configured key is a misconfiguration, not an unsealed deployment: nothing
+				// is generated or persisted while it stands, so no plaintext key is written where the
+				// operator means sealing. A deployment that never configures the key seals nothing and
+				// keeps the legacy plaintext behavior, and a stored key nothing opens waits per row.
+				let keysInvalid = false;
+				let sealer: WebhookSealer | null = null;
+				try {
+					sealer = await this.#webhookSealer();
+				} catch (error) {
+					if (!(error instanceof SecretsKeyError)) throw error;
+					keysInvalid = true;
+				}
+				const keys = new Map<string, PreparedReplyKey>();
+				if (keysInvalid) {
+					if (!this.#replyKeyErrorLogged) {
+						this.#replyKeyErrorLogged = true;
+						console.error(
+							"secrets: the configured sealing key is invalid, so decisions wait unsent. Fix SECRETS_KEY (and SECRETS_KEY_PREVIOUS while rotating) to the deployment's keys",
+						);
+					}
+				}
+				for (const { requester } of rows) {
+					if (keysInvalid) break;
+					const key = await prepareReplyKey(requester.replyKey, sealer);
+					if (key) {
+						keys.set(requester.issueId, key);
+					} else if (!this.#replyKeyErrorLogged) {
+						this.#replyKeyErrorLogged = true;
+						console.error(
+							"secrets: a reply key no key of this deployment opens leaves its notice pending. Set SECRETS_KEY (and SECRETS_KEY_PREVIOUS while rotating) to the deployment's keys",
+						);
+					}
+				}
+				const notices = this.ctx.storage.transactionSync(() =>
+					writeRequesterNotices(this.#db, rows, keys),
+				);
+				// With no usable key every decision waits unsent, which is a failure of ours.
+				if (keys.size === 0) return rows.length > 0 ? "failed" : "idle";
+				return sendEach(
+					notices,
+					(notice) => this.#sendNotingUnsent(notice),
+					"email: decision on a request not sent",
+				);
+			}
+			return "idle";
+		});
 		// The key backfill resumes a batch at a time, so a workspace with a long history catches
 		// up without spending its cold start on it. Its rows reply through the fallback meanwhile.
-		const repliesRemaining = this.ctx.id.name
-			? await this.#replyKeyBackfill(sealer, transact)
-			: false;
-		const intakeRemaining = this.ctx.id.name
-			? await this.#intakeKeyBackfill(sealer, transact)
-			: false;
-		const backfillRemaining = repliesRemaining || intakeRemaining;
+		let backfillRemaining = false;
+		await step("backfill", async () => {
+			const repliesRemaining = this.ctx.id.name
+				? await this.#replyKeyBackfill(sealer, transact)
+				: false;
+			const intakeRemaining = this.ctx.id.name
+				? await this.#intakeKeyBackfill(sealer, transact)
+				: false;
+			backfillRemaining = repliesRemaining || intakeRemaining;
+		});
 		// Cycles were just moved on, reminders sent, automations run and scheduled issues made, so one
-		// that is still due is a clock disagreement, or more than a batch: look again in a minute.
+		// that is still due is a clock disagreement, or more than a batch: look again in a minute. A
+		// step that failed waits for its pause instead, so it does not run again at once.
 		const soon = (at: number | null) =>
 			at === null ? Number.POSITIVE_INFINITY : Math.max(at, Date.now() + 60_000);
-		const nextCaptureExpiry = this.#reapSnapshotCaptures(Date.now());
+		const paused = (name: AlarmStep, at: number) => Math.max(at, this.#stepPausedUntil(name) ?? 0);
+		// These two have no time of their own: one that failed is due again when its pause ends.
+		const retry = (name: AlarmStep) => this.#stepPausedUntil(name) ?? Number.POSITIVE_INFINITY;
 		const deliveryAt = nextDeliveryAt(this.#db);
 		const nextDelivery =
 			webhookDeliveryUnavailable && deliveryAt !== null
 				? Math.max(deliveryAt, Date.now() + 60_000)
-				: (deliveryAt ?? Number.POSITIVE_INFINITY);
-		const next =
-			more || backfillRemaining
-				? Date.now()
-				: Math.min(
-						nextCaptureExpiry ?? Number.POSITIVE_INFINITY,
-						this.#compactionDue(),
-						nextDelivery,
-						nextDigestAt(this.#db) ?? Number.POSITIVE_INFINITY,
-						nextPushAt(this.#db) ?? Number.POSITIVE_INFINITY,
-						soon(nextSignalExpiry(this.#db)),
-						soon(nextCycleChange(this.#db, Date.now())),
-						soon(nextReminderAt(this.#db, Date.now())),
-						soon(nextAutomationsAt(this.#db)),
-						soon(nextRecurringAt(this.#db)),
-						soon(nextPanelDeadline(this.#db)),
-					);
-		await this.ctx.storage.setAlarm(next);
+				: deliveryAt === null
+					? Number.POSITIVE_INFINITY
+					: paused("webhooks", deliveryAt);
+		return more || backfillRemaining
+			? Date.now()
+			: Math.min(
+					paused("snapshot-captures", this.#nextCaptureExpiry()),
+					retry("requester-notices"),
+					retry("backfill"),
+					paused("compaction", this.#compactionDue()),
+					nextDelivery,
+					paused("digests", nextDigestAt(this.#db) ?? Number.POSITIVE_INFINITY),
+					paused("pushes", nextPushAt(this.#db) ?? Number.POSITIVE_INFINITY),
+					paused("signals", soon(nextSignalExpiry(this.#db))),
+					paused("cycles", soon(nextCycleChange(this.#db, Date.now()))),
+					paused("reminders", soon(nextReminderAt(this.#db, Date.now()))),
+					paused("automations", soon(nextAutomationsAt(this.#db))),
+					paused("recurring", soon(nextRecurringAt(this.#db))),
+					paused("panels", soon(nextPanelDeadline(this.#db))),
+				);
+	}
+
+	/**
+	 * Runs one step of the alarm. A throw is logged with the step's name, never its data, and the step
+	 * waits: 5 minutes after the first failure, doubling up to 6 hours, until it works again.
+	 */
+	async #step(
+		name: AlarmStep,
+		now: number,
+		work: () => StepOutcome | void | Promise<StepOutcome | void>,
+	): Promise<void> {
+		const until = this.#stepPausedUntil(name);
+		if (until !== null && until > now) return;
+		try {
+			alarmStepProbe.start(name);
+			const outcome = await work();
+			if (until !== null) this.ctx.storage.kv.delete(stepPauseKey(name));
+			await this.#countStep(name, outcome ?? "ok");
+		} catch (error) {
+			const failures = (this.ctx.storage.kv.get<StepPause>(stepPauseKey(name))?.failures ?? 0) + 1;
+			const wait = Math.min(STEP_PAUSE_MAX_MS, STEP_PAUSE_FIRST_MS * 2 ** (failures - 1));
+			this.ctx.storage.kv.put(stepPauseKey(name), {
+				until: now + wait,
+				failures,
+			} satisfies StepPause);
+			console.error(
+				`alarm: step ${name} failed (${failures} in a row); it waits ${Math.round(wait / 60_000)} minutes`,
+				{
+					kind: error instanceof Error ? error.name : typeof error,
+				},
+			);
+			await this.#countStep(name, "threw");
+		}
+	}
+
+	/** Keeps a step's failures in a row, and notes or clears them once there are enough. */
+	async #countStep(name: AlarmStep, outcome: "ok" | "idle" | "failed" | "threw"): Promise<void> {
+		const key = stepStreakKey(name);
+		const streak = this.ctx.storage.kv.get<StepStreak>(key);
+		if (outcome === "failed" || outcome === "threw") {
+			const failures = (streak?.failures ?? 0) + 1;
+			const enough = failures >= STEP_FAILURES_NOTED;
+			this.ctx.storage.kv.put(key, {
+				failures,
+				sends: outcome === "failed" || streak?.sends === true,
+				noted: enough || streak?.noted === true,
+			} satisfies StepStreak);
+			if (enough) await this.#tellAlarmStep(name, true);
+		} else if (streak && (outcome === "ok" || !streak.sends)) {
+			if (!streak.noted || (await this.#tellAlarmStep(name, false))) {
+				this.ctx.storage.kv.delete(key);
+			} else {
+				const owed: StepStreak = { failures: 0, sends: false, noted: true };
+				this.ctx.storage.kv.put(key, owed);
+			}
+		}
+	}
+
+	/** Returns whether it was noted. */
+	async #tellAlarmStep(name: AlarmNote, failing: boolean): Promise<boolean> {
+		try {
+			await this.noteAlarmStep(name, failing);
+			return true;
+		} catch (error) {
+			console.error(`alarm: step ${name}'s state could not be noted`, {
+				kind: error instanceof Error ? error.name : typeof error,
+			});
+			return false;
+		}
+	}
+
+	/**
+	 * Hears that a step, or a member's change, keeps failing, and that it works again. Nothing here;
+	 * the app's Worker overrides it, for `GET /health/jobs`.
+	 */
+	protected async noteAlarmStep(_step: AlarmNote, _failing: boolean): Promise<void> {}
+
+	#stepPausedUntil(name: AlarmStep): number | null {
+		return this.ctx.storage.kv.get<StepPause>(stepPauseKey(name))?.until ?? null;
 	}
 
 	// Message handlers. Each runs synchronously, so no other event can interleave with it.
@@ -1963,27 +2522,107 @@ export class WorkspaceDO extends DurableObject {
 			ws.close(CloseCode.InvalidMessage, "Send hello before mutating");
 			return;
 		}
+		// It closes soon, and the client sends this again after the change that failed.
+		if (this.#stalled.has(ws)) return;
 		const member = activeMember(this.#db, state.userId);
 		if (!member) {
 			ws.close(CloseCode.Forbidden, "Not a workspace member");
 			return;
 		}
-		const mutation = mutationSchema.safeParse(body);
+		const mutation = v.safeParse(mutationSchema, body);
 		if (!mutation.success) {
-			send(ws, { type: "reject", id, reason: "invalid", message: z.prettifyError(mutation.error) });
+			send(ws, { type: "reject", id, reason: "invalid", message: formatIssues(mutation.issues) });
 			return;
 		}
 
 		const clientId = state.clientId;
-		void this.#enqueueMutation(member, clientId, id, mutation.data).then(
+		// Agents have no session, so what comes over a socket was typed in the app.
+		const via = member.role === "agent" ? undefined : "app";
+		void this.#enqueueMutation(
+			member,
+			clientId,
+			id,
+			mutation.output,
+			undefined,
+			undefined,
+			via,
+			ws,
+		).then(
 			(result) => {
 				send(ws, { type: "ack", id, version: result.version });
 			},
 			(error) => {
-				if (!(error instanceof MutationRejected)) throw error;
+				if (!(error instanceof MutationRejected)) {
+					// It was logged, and the socket closes for the client to send it again. Closing it
+					// must not depend on that either: an answer that never comes leaves it unsent.
+					if (!(error instanceof ChangeWaits)) this.#stall(ws, 0, 1011, "Internal error");
+					return;
+				}
 				send(ws, { type: "reject", id, reason: error.reason, message: error.message });
 			},
 		);
+	}
+
+	/**
+	 * Sockets on which a change failed for a reason of ours, until they close. What comes after it
+	 * waits too: it may build on that change, such as an edit of the issue it makes.
+	 */
+	readonly #stalled = new WeakSet<WebSocket>();
+	/** Changes that failed for a reason of ours, by client and mutation id. */
+	readonly #failingChanges = new Map<string, FailingChange>();
+	/** A change was refused for a reason of ours, so the note of it stays until it runs out. */
+	#changeGivenUp = false;
+
+	/**
+	 * A change failed for a reason of ours. Closes its socket, later each time, so that the client
+	 * sends it again. One that failed every time is refused instead, so that its person hears of it
+	 * and what they did after it goes on. Returns what the mutation ends with.
+	 */
+	#changeFailed(ws: WebSocket, key: string, name: Mutation["name"], error: unknown): Error {
+		if (this.#away()) {
+			this.#stall(ws, 0, 1012, "Workspace moving");
+			return new ChangeWaits();
+		}
+		const now = Date.now();
+		for (const [other, { at }] of this.#failingChanges) {
+			if (now - at > CHANGE_FORGOTTEN_MS) this.#failingChanges.delete(other);
+		}
+		const failures = (this.#failingChanges.get(key)?.failures ?? 0) + 1;
+		const wait = changeRetry.waits[failures - 1];
+		const noted = failures >= STEP_FAILURES_NOTED || wait === undefined;
+		console.error(`sync: change ${name} failed (${failures} in a row)`, faultOf(error));
+		if (noted) this.ctx.waitUntil(this.#tellAlarmStep("changes", true));
+		if (wait === undefined) {
+			this.#failingChanges.delete(key);
+			this.#changeGivenUp = true;
+			return new MutationRejected("invalid", CHANGE_FAILED_MESSAGE);
+		}
+		this.#failingChanges.set(key, { failures, at: now, noted });
+		this.#stall(ws, wait, 1011, "Internal error");
+		return new ChangeWaits();
+	}
+
+	#stall(ws: WebSocket, wait: number, code: number, reason: string): void {
+		this.#stalled.add(ws);
+		const close = () => {
+			try {
+				ws.close(code, reason);
+			} catch {
+				// Already closing.
+			}
+		};
+		if (wait === 0) close();
+		else setTimeout(close, wait);
+	}
+
+	/** Forgets that a change failed, now that it went through or was refused for its own reason. */
+	#changeSettled(key: string): void {
+		const change = this.#failingChanges.get(key);
+		if (!change) return;
+		this.#failingChanges.delete(key);
+		if (!change.noted || this.#changeGivenUp) return;
+		if ([...this.#failingChanges.values()].some((other) => other.noted)) return;
+		this.ctx.waitUntil(this.#tellAlarmStep("changes", false));
 	}
 
 	/**
@@ -2000,22 +2639,43 @@ export class WorkspaceDO extends DurableObject {
 		mutationId: string,
 		mutation: Mutation,
 		undoGroup?: string,
+		/** Checked inside the transaction, just before the write: true skips it, writing nothing. */
+		skip?: () => boolean,
+		via?: CommentVia,
+		/** The socket it came over, if it did, which a failure of ours closes (see #changeFailed). */
+		from?: WebSocket,
 	): Promise<WriteResult> {
-		const task = this.#mutationQueue.then(async () => {
+		const apply = async () => {
 			const preparation = await this.#prepareMutation(mutation);
-			return this.#write(() =>
-				applyMutation(
+			return this.#write(() => {
+				// Membership can change while queued. Even a skipped write can reveal an issue.
+				const current = revalidateMember(this.#db, member);
+				return applyMutation(
 					this.#db,
-					// The member the caller was read as can outlive a role or membership change
-					// while the write awaited preparation: what the transaction grants is the
-					// row as it stands inside it.
-					{ member: revalidateMember(this.#db, member), clientId, undoGroup },
+					{ member: current, clientId, undoGroup, via },
 					mutationId,
 					mutation,
 					Date.now(),
 					preparation,
-				),
-			);
+					skip,
+				);
+			});
+		};
+		const task = this.#mutationQueue.then(async () => {
+			if (!from) return apply();
+			if (this.#stalled.has(from)) throw new ChangeWaits();
+			const key = JSON.stringify([clientId, mutationId]);
+			try {
+				const result = await apply();
+				this.#changeSettled(key);
+				return result;
+			} catch (error) {
+				if (!(error instanceof MutationRejected)) {
+					throw this.#changeFailed(from, key, mutation.name, error);
+				}
+				this.#changeSettled(key);
+				throw error;
+			}
 		});
 		this.#mutationQueue = task.then(
 			() => undefined,
@@ -2167,7 +2827,7 @@ export class WorkspaceDO extends DurableObject {
 		what: string,
 	): { ok: false; reason: "forbidden"; message: string } | null {
 		const profile = memberProfile.parse(member);
-		this.#write(() => upsertMember(this.#db, profile, Date.now()));
+		this.#write(() => refreshMember(this.#db, profile, Date.now()));
 		const row = activeMember(this.#db, profile.id);
 		if (!row || !isAdminRole(row.role)) {
 			return {
@@ -2206,7 +2866,7 @@ export class WorkspaceDO extends DurableObject {
 	/** Runs a person's change to their own settings in a transaction. Agents are refused. */
 	#own<T>(member: MemberProfile, fn: (id: string) => T): WebhookResult<T> {
 		const profile = memberProfile.parse(member);
-		this.#write(() => upsertMember(this.#db, profile, Date.now()));
+		this.#write(() => refreshMember(this.#db, profile, Date.now()));
 		const row = activeMember(this.#db, profile.id);
 		if (!row || row.role === "agent") {
 			return { ok: false, reason: "forbidden", message: "Agents have no notifications" };

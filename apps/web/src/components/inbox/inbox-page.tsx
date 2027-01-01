@@ -32,7 +32,7 @@ import {
 import { useWorkspace } from "#/components/workspace/context";
 import { Notice } from "#/components/workspace/notice";
 import { actorName } from "#/lib/actors";
-import { formatDateTime, formatRelative, formatShortDay, today } from "#/lib/dates";
+import { formatDateTime, formatRelative, formatShortDay } from "#/lib/dates";
 import { useHotkeys } from "#/lib/hotkeys";
 import {
 	commentPreview,
@@ -41,7 +41,7 @@ import {
 	inboxEntries,
 	snoozeOptions,
 } from "#/lib/inbox";
-import { issueKey } from "#/lib/issues";
+import { issueKey, todayIn } from "#/lib/issues";
 import { send } from "#/lib/mutations";
 import {
 	useCommentsById,
@@ -53,6 +53,7 @@ import {
 	useRulesById,
 	useStatuses,
 	useTeamsById,
+	useTeamZone,
 } from "#/lib/queries";
 import { statusOf } from "#/lib/statuses";
 import { cn } from "#/lib/utils";
@@ -280,7 +281,11 @@ function InboxRow({
 				<time
 					dateTime={new Date(item.updatedAt).toISOString()}
 					title={formatDateTime(item.updatedAt)}
-					className="text-xs whitespace-nowrap text-muted-foreground group-focus-within:hidden group-hover:hidden group-has-data-[state=open]:hidden"
+					className={cn(
+						"text-xs whitespace-nowrap text-muted-foreground group-focus-within:hidden group-hover:hidden group-has-data-[state=open]:hidden",
+						// When a snoozed item comes back is said nowhere else, so it stays beside the actions.
+						tab !== "snoozed" && "pointer-coarse:hidden",
+					)}
 				>
 					{tab === "snoozed" && item.snoozedUntil !== null
 						? `Until ${formatDateTime(item.snoozedUntil)}`
@@ -288,9 +293,10 @@ function InboxRow({
 				</time>
 				{/*
 					Above the row's link, which covers the row. They stay while the snooze menu is open,
-					though focus has left the row, so that the menu keeps its place beside them.
+					though focus has left the row, so that the menu keeps its place beside them. A touch
+					screen has no hover, so there they are always shown.
 				*/}
-				<div className="relative z-10 hidden items-center group-focus-within:flex group-hover:flex has-data-[state=open]:flex">
+				<div className="relative z-10 hidden items-center group-focus-within:flex group-hover:flex has-data-[state=open]:flex pointer-coarse:flex">
 					<Button
 						variant="ghost"
 						size="icon"
@@ -363,6 +369,7 @@ function EventText({ event, issue }: { event: InboxEvent; issue: SyncedIssue }) 
 	const labels = useLabelsById();
 	const projects = useProjectsById();
 	const statuses = useStatuses();
+	const timeZone = useTeamZone(issue.teamId);
 	const statusName = (key: string) =>
 		statusOf(statuses, { teamId: issue.teamId, status: key }).name;
 	const comment = useCommentBody(
@@ -404,7 +411,7 @@ function EventText({ event, issue }: { event: InboxEvent; issue: SyncedIssue }) 
 		case "request":
 			return <>filed a request</>;
 		case "due": {
-			const day = today();
+			const day = todayIn(timeZone);
 			if (event.on === day) return <>reminds you it is due today</>;
 			const when = formatShortDay(event.on);
 			return event.on < day ? (

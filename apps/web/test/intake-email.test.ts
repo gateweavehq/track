@@ -21,6 +21,8 @@ beforeAll(async () => {
 		body: JSON.stringify({ name: "Ines", email: "ines@track.test", password: "a-long-password" }),
 	});
 	const { user } = (await signUp.json()) as { user: { id: string } };
+	// A requester is emailed only from a workspace whose admin has confirmed their address.
+	await track.db.prepare("UPDATE user SET email_verified = 1 WHERE id = ?").bind(user.id).run();
 	cookie = signUp.headers
 		.getSetCookie()
 		.map((each) => each.split(";")[0])
@@ -450,6 +452,16 @@ describe("intake email", () => {
 
 		expect((await titles()).filter((title) => title === "Totals off by one")).toHaveLength(1);
 		expect((await track.fileKeys(`${workspaceId}/`)).length - before.length).toBe(1);
+	});
+
+	it("files two mails with the same headers and different text", async () => {
+		const to = await turnOn();
+		const sent = message("kim@customer.test", to, "Same headers");
+		const other = sent.replace("The export stops", "The import stops");
+		expect((await track.email("kim@customer.test", to, sent)).outcome).toBe("ok");
+		expect((await track.email("kim@customer.test", to, other)).outcome).toBe("ok");
+
+		expect((await titles()).filter((title) => title === "Same headers")).toHaveLength(2);
 	});
 
 	it("files a reply delivered again once", async () => {

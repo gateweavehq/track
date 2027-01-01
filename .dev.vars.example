@@ -1,4 +1,4 @@
-# Copied to .dev.vars by `pnpm dev:setup`, which also fills in a random secret.
+# Copied to .dev.vars by `bun run dev:setup`, which also fills in a random secret.
 # The "Deploy to Cloudflare" button asks for every key set here, so the optional ones stay
 # commented out. Uncomment one to use it.
 
@@ -59,10 +59,12 @@ BETTER_AUTH_SECRET=
 # `node apps/web/scripts/push-key.mjs`, and keep it: a new key makes everyone turn push on again.
 # PUSH_VAPID_KEY=
 
-# Optional: turns on teams' public request forms, behind Turnstile. Local development uses
-# Cloudflare's published always-pass test pair; production must use a real widget's keys instead.
-TURNSTILE_SITE_KEY=1x00000000000000000000AA
-TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
+# Optional: turns on teams' public request forms, behind Turnstile. Left out, the forms are off.
+# To try them locally, uncomment Cloudflare's published always-pass test pair below. A deploy must
+# never keep these two lines: unless GATEWEAVE_ENVIRONMENT says local or staging, the test keys stop
+# every page. Set a real widget's keys there instead.
+# TURNSTILE_SITE_KEY=1x00000000000000000000AA
+# TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 
 # Optional: turns on teams' intake email addresses, at a domain whose Email Routing sends every
 # address to this Worker (a catch-all rule), such as requests.example.com.
@@ -89,3 +91,9 @@ TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 # eu, us, fedramp or fedramp-high, and moves older ones there each day. Leave it unset here: the
 # local runtime has no jurisdictions. See "Keeping data in one jurisdiction" in docs/self-hosting.md.
 # DURABLE_OBJECT_JURISDICTION=
+
+# Optional: figures about MCP tool calls in one workspace for PostHog: tool, duration and result, no
+# arguments and no answers. Off unless all three are set. The workspace is named by its slug.
+# POSTHOG_MCP_PROJECT_TOKEN=
+# POSTHOG_MCP_HOST=https://eu.i.posthog.com
+# POSTHOG_MCP_WORKSPACE=

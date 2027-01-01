@@ -222,7 +222,9 @@ async function register(name: string, from?: string) {
 async function allow(provider: MemoryProvider, cookie: string) {
 	const authorize = provider.authorizationUrl;
 	if (!authorize) throw new Error("The app was never sent to authorize");
-	const toConsent = await track.fetch(authorize, { headers: { cookie } });
+	const toConsent = await track.fetch(authorize, {
+		headers: { cookie, accept: "application/json" },
+	});
 	const consent = new URL(((await toConsent.json()) as { url: string }).url, origin);
 	const decision = await authApi("/oauth2/consent", cookie, {
 		accept: true,
@@ -457,6 +459,7 @@ describe("taking an assistant's access back", () => {
 			.bind(email)
 			.first<{ id: string }>();
 		if (!person) throw new Error("The test person was not stored");
+		const personId = person.id;
 
 		async function organization(name: string, slug: string) {
 			const created = await authApi("/organization/create", cookie, { name, slug });
@@ -499,7 +502,7 @@ describe("taking an assistant's access back", () => {
 				.prepare(
 					"INSERT INTO oauth_consent(id,client_id,user_id,reference_id,scopes,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
 				)
-				.bind(id, clientId, person.id, referenceId, JSON.stringify(scopes), now, now)
+				.bind(id, clientId, personId, referenceId, JSON.stringify(scopes), now, now)
 				.run();
 		}
 

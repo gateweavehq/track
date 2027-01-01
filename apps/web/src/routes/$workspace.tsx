@@ -8,15 +8,19 @@ import { AppShell } from "#/components/workspace/app-shell";
 import { WorkspaceProvider } from "#/components/workspace/context";
 import { Notice } from "#/components/workspace/notice";
 import { SyncGate } from "#/components/workspace/sync-status";
+import { keepRefusedComment } from "#/lib/drafts";
 import { issueKey } from "#/lib/issues";
 import { changeName, rejectionReporter } from "#/lib/mutations";
 import {
+	forgetAllWorkspaces,
 	forgetKnownWorkspace,
 	knownWorkspace,
 	rememberWorkspace,
 	withOfflineFallback,
 } from "#/lib/offline";
 import { forgetWorkspace, replicaKey } from "#/lib/replica";
+import { isMissingWorkspacePath } from "#/lib/slug";
+import { MARK_LOCAL_COPY_LOADED, MARK_SERVER_CHECKED, markOnce } from "#/lib/timing";
 import { getWorkspace } from "#/lib/workspace";
 
 // The workspace app runs entirely on the sync client: data comes from IndexedDB first, edits
@@ -26,7 +30,12 @@ import { getWorkspace } from "#/lib/workspace";
 // exposed that is not on the device already, and the server checks the session and membership
 // again as soon as the sync client reconnects.
 export const Route = createFileRoute("/$workspace")({
-	ssr: false,
+	// Only invalid names can be rejected without looking up a workspace.
+	ssr: ({ params }) =>
+		params.status === "success" && isMissingWorkspacePath(params.value.workspace),
+	beforeLoad: ({ params }) => {
+		if (isMissingWorkspacePath(params.workspace)) throw notFound({ routeId: "__root__" });
+	},
 	// One server round trip decides the page: getWorkspace resolves the session once and
 	// says signed-out, no-access or the workspace itself. It used to be two serial calls,
 	// because the loader only starts once beforeLoad has finished - the session alone first,
@@ -37,6 +46,9 @@ export const Route = createFileRoute("/$workspace")({
 			() => knownWorkspace(params.workspace),
 		);
 		if (entry && "signedOut" in entry) {
+			// Nobody is signed in: the workspaces this device remembers no longer open offline. The
+			// device copy and its unsent edits stay for the same person's next sign-in.
+			forgetAllWorkspaces();
 			throw redirect({ to: "/login", search: { redirect: location.href } });
 		}
 		if (!entry) {
@@ -47,6 +59,8 @@ export const Route = createFileRoute("/$workspace")({
 			throw notFound();
 		}
 		rememberWorkspace(params.workspace, entry);
+		// Opening from the local copy waits for these checks, so the perf budgets time them apart.
+		markOnce(MARK_SERVER_CHECKED);
 		return entry;
 	},
 	component: WorkspaceLayout,
@@ -130,7 +144,8 @@ function useWorkspaceClient(slug: string, workspaceId: string, userId: string) {
 			workspace: slug,
 			storageKey: replicaKey(userId, workspaceId),
 			userId,
-			onReject: (error) => report(error),
+			onReject: (error) => report(keepRefusedComment(userId, error)),
+			onStoredLoaded: () => markOnce(MARK_LOCAL_COPY_LOADED),
 			// Another tab deleted this device's copy, and this one cannot go on from memory: tabs opened
 			// after it would read an empty database and wait for it. Reloading lets go of what it holds,
 			// and of the lock, and finds out where it belongs now.

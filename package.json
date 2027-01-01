@@ -3,32 +3,70 @@
 	"private": true,
 	"license": "AGPL-3.0-only",
 	"type": "module",
-	"packageManager": "pnpm@12.28.0",
+	"packageManager": "bun@1.5.0",
 	"engines": {
 		"node": ">=22"
 	},
+	"workspaces": {
+		"packages": [
+			"apps/*",
+			"packages/*"
+		],
+		"catalog": {
+			"@cloudflare/vitest-plugin": "1.13.2",
+			"@testing-library/react": "16.3.3",
+			"drizzle-kit": "0.31.11",
+			"drizzle-orm": "0.45.4",
+			"fractional-indexing": "4.0.0",
+			"happy-dom": "21.0.4",
+			"typescript": "7.1.2",
+			"valibot": "1.6.0",
+			"vitest": "5.1.2",
+			"wrangler": "4.177.0",
+			"zod": "4.6.7"
+		}
+	},
 	"scripts": {
 		"prepare": "node scripts/secret-scan/install-hook.mjs",
-		"dev": "pnpm --filter @gateweave/track-web dev",
-		"dev:setup": "pnpm --filter @gateweave/track-web dev:setup",
-		"dev:seed": "pnpm --filter @gateweave/track-web dev:seed",
+		"dev": "bun run --cwd apps/web dev",
+		"dev:setup": "bun run --cwd apps/web dev:setup",
+		"dev:seed": "bun run --cwd apps/web dev:seed",
 		"doctor": "node scripts/doctor.mjs",
-		"build": "pnpm -r build",
-		"deploy": "pnpm --filter @gateweave/track-web run deploy",
-		"wrangler": "pnpm --filter @gateweave/track-web exec wrangler --cwd ../..",
-		"typecheck": "pnpm -r typecheck",
+		"build": "bun run --workspaces --if-present build",
+		"deploy": "bun run --cwd apps/web deploy",
+		"wrangler": "bun run --cwd apps/web wrangler --cwd ../..",
+		"typecheck": "bun run --workspaces --if-present typecheck",
+		"repair:lock": "node scripts/repair-lock.mjs",
 		"audit:dependencies": "node scripts/check-dependency-audit.mjs",
-		"test": "pnpm -r test && node --test scripts/update-copy.test.mjs scripts/claim.test.mjs scripts/smoke-signal.test.mjs scripts/doctor.test.mjs scripts/external-grant-cleanup.test.mjs scripts/check-dependency-audit.test.mjs scripts/dependabot-policy.test.mjs",
-		"docs:mcp": "pnpm --filter @gateweave/track-web docs:mcp",
-		"test:e2e": "pnpm --filter @gateweave/track-web test:e2e",
-		"test:perf": "pnpm --filter @gateweave/track-web test:perf",
-		"test:smoke": "pnpm --filter @gateweave/track-web test:smoke",
-		"check": "biome check && node scripts/check-migrations.mjs",
+		"test": "bun run --workspaces --if-present test && node --test scripts/update-copy.test.mjs scripts/check-production-turnstile.test.mjs scripts/claim.test.mjs scripts/smoke-signal.test.mjs scripts/doctor.test.mjs scripts/external-grant-cleanup.test.mjs scripts/check-dependency-audit.test.mjs scripts/dependabot-policy.test.mjs scripts/install-policy.test.mjs scripts/repair-lock.test.mjs scripts/test-files.test.mjs scripts/shared-parts.test.mjs scripts/protocol-shape.test.mjs scripts/every-test-runs.test.mjs",
+		"docs:mcp": "bun run --cwd apps/web docs:mcp",
+		"test:bun": "node scripts/bun-test.mjs",
+		"test:e2e": "bun run --cwd apps/web test:e2e",
+		"test:perf": "bun run --cwd apps/web test:perf",
+		"test:smoke": "bun run --cwd apps/web test:smoke",
+		"check": "biome check && bun run lint && node scripts/check-migrations.mjs && node scripts/shared-parts.mjs && node scripts/check-kept-promises.mjs --root .",
+		"lint": "bun run --cwd apps/web wrangler types && oxlint --type-aware --deny-warnings",
 		"format": "biome check --write",
-		"verify": "pnpm check && pnpm typecheck && pnpm test && pnpm build"
+		"verify": "bun run check && bun run typecheck && bun run test && bun run build"
+	},
+	"trustedDependencies": [
+		"esbuild",
+		"workerd"
+	],
+	"overrides": {
+		"semver@>=6.0.0 <6.3.2": "6.3.2",
+		"semver@>=7.0.0 <7.8.6": "7.8.6",
+		"undici@>=7.0.0 <7.30.1": "7.30.1",
+		"esbuild@<0.25.0": "0.25.12",
+		"cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
+		"ws@>=8.0.0 <8.23.0": "8.23.0",
+		"ws": "8.23.4",
+		"js-yaml": "4.3.3"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.10",
+		"@biomejs/biome": "2.6.12",
+		"oxlint": "1.100.0",
+		"oxlint-tsgolint": "7.1.2000",
 		"typescript": "catalog:"
 	},
 	"cloudflare": {

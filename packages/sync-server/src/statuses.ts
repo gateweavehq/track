@@ -13,6 +13,7 @@ import { recordActivity } from "./activity";
 import { syncArchive } from "./archive";
 import * as schema from "./db/schema";
 import type { ChangeSet } from "./log";
+import { settleIntakeProposals } from "./proposals";
 import { MutationRejected } from "./rejected";
 import { type Db, toReplicaIssue, toStatus } from "./state";
 
@@ -180,6 +181,7 @@ function declineRequests(
 		changes.put("issue", toReplicaIssue(row));
 		changes.events.push({ type: "issue.updated", issue: row, previous: issue, quiet: true });
 		recordActivity(db, changes, issue, actorId, { type: "intake", accepted: false });
+		settleIntakeProposals(db, changes, issue.id, actorId);
 	}
 }
 
@@ -290,6 +292,7 @@ export function deleteStatus(
 		});
 		if (issue.intake && !moved.intake) {
 			recordActivity(db, changes, issue, actorId, { type: "intake", accepted: false });
+			settleIntakeProposals(db, changes, issue.id, actorId);
 		}
 	}
 }

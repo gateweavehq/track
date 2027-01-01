@@ -2,17 +2,18 @@ import {
 	MAX_RULE_ACTIONS,
 	MAX_RULE_CONDITIONS,
 	MEMBER_ROLES,
-	mutationSchema,
 	RULE_TRIGGER_FIELDS,
 	type Rule,
 	type RuleAction,
 	type RuleCondition,
 	type RuleTrigger,
 } from "@gateweave/track-protocol";
+import { mutationSchema } from "@gateweave/track-protocol/valibot";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { Plus, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import * as v from "valibot";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
 import {
@@ -196,9 +197,9 @@ export function RuleDialog({
 					args: { id: rule.id, patch: fields },
 				}
 			: { name: "rule.create" as const, args: { id: uuidv7(), ...fields } };
-		const parsed = mutationSchema.safeParse(mutation);
+		const parsed = v.safeParse(mutationSchema, mutation);
 		if (!parsed.success) {
-			setError(parsed.error.issues[0]?.message ?? "Check the rule");
+			setError(parsed.issues[0]?.message ?? "Check the rule");
 			return;
 		}
 		if (send(client, mutation)) onClose();

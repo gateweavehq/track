@@ -1,10 +1,11 @@
 import type { MemberRole, PersonRole } from "@gateweave/track-protocol";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Copy, Ellipsis, Mail } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { toast } from "sonner";
 import { MemberAvatar } from "#/components/members/member-avatar";
 import { InvitationNotice, resentNotice } from "#/components/settings/invitation-notice";
+import { StoppedRules } from "#/components/settings/stopped-rules";
 import { Button } from "#/components/ui/button";
 import {
 	DropdownMenu,
@@ -18,6 +19,7 @@ import { ConfirmDialog } from "#/components/workspace/confirm-dialog";
 import { isAdmin, useMyRole, useWorkspace } from "#/components/workspace/context";
 import { authClient } from "#/lib/auth-client";
 import { formatRelative, formatShortDate } from "#/lib/dates";
+import { inviteWithRole } from "#/lib/invite";
 import {
 	invitationUrl,
 	type PendingInvitation,
@@ -45,6 +47,7 @@ export function MembersSettings({
 	invitations,
 	inviteByEmail,
 	emailEnabled,
+	invitationEmailsSpent,
 	focusInvite,
 }: {
 	members: WorkspaceMember[];
@@ -53,6 +56,8 @@ export function MembersSettings({
 	inviteByEmail: boolean;
 	/** Whether the server sends email at all. */
 	emailEnabled: boolean;
+	/** Whether this user sent as many invitations today as Track emails. */
+	invitationEmailsSpent: boolean;
 	/** Puts the cursor in the invite form, for links like "Invite people". */
 	focusInvite: boolean;
 }) {
@@ -61,7 +66,8 @@ export function MembersSettings({
 	const owners = members.filter((member) => member.role === "owner").length;
 	const myEmail = members.find((member) => member.userId === userId)?.email;
 	// Invitations wait for the inviter's own address to be verified before they are emailed.
-	const verifyFirst = emailEnabled && !inviteByEmail && myEmail ? myEmail : null;
+	const verifyFirst =
+		emailEnabled && !inviteByEmail && !invitationEmailsSpent && myEmail ? myEmail : null;
 	return (
 		<div className="space-y-12">
 			{isAdmin(role) && (
@@ -117,15 +123,21 @@ function InviteSection({
 		setError(null);
 		// `resend` returns the pending invitation for this address, with a fresh expiry, instead
 		// of failing, so asking for a link twice gives the same link (and emails it again).
-		const result = await authClient.organization.inviteMember({
-			email: email.trim(),
+		const result = await inviteWithRole(
+			{
+				invite: (args) =>
+					authClient.organization.inviteMember({ ...args, organizationId, resend: true }),
+				cancel: (invitationId) => authClient.organization.cancelInvitation({ invitationId }),
+			},
+			invitations,
+			email.trim(),
 			role,
-			organizationId,
-			resend: true,
-		});
+		);
 		setPending(false);
 		if (result.error || !result.data) {
 			setError(result.error?.message ?? "Could not create the invitation");
+			// A replaced invitation may already be cancelled, so the list is read again.
+			await router.invalidate();
 			return;
 		}
 		setCreated({ id: result.data.id, email: result.data.email });
@@ -223,14 +235,26 @@ function InvitationRow({
 	const { id: organizationId } = useWorkspace();
 	const router = useRouter();
 	const [revoking, setRevoking] = useState(false);
+	// One resend at a time: a second press while the first is sending would mail the address twice.
+	// The ref holds before React draws the disabled button, so two presses in one frame send once.
+	const sending = useRef(false);
+	const [resending, setResending] = useState(false);
 
 	async function resend() {
-		const result = await authClient.organization.inviteMember({
-			email: invitation.email,
-			role: invitation.role,
-			organizationId,
-			resend: true,
-		});
+		if (sending.current) return;
+		sending.current = true;
+		setResending(true);
+		const result = await authClient.organization
+			.inviteMember({
+				email: invitation.email,
+				role: invitation.role,
+				organizationId,
+				resend: true,
+			})
+			.finally(() => {
+				sending.current = false;
+				setResending(false);
+			});
 		if (result.error) {
 			toast.error("Could not resend the invitation", { description: result.error.message });
 			return;
@@ -255,15 +279,20 @@ function InvitationRow({
 	return (
 		<li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm">
 			<Mail className="size-4 shrink-0 text-muted-foreground" />
-			<span className="min-w-0 flex-1 truncate">{invitation.email}</span>
+			<span className="min-w-0 flex-1">
+				<span className="block truncate">{invitation.email}</span>
+				<span className="block truncate text-xs text-muted-foreground">
+					Invited by {invitation.invitedBy}
+				</span>
+			</span>
 			<span className="text-muted-foreground">{ROLE_LABELS[invitation.role]}</span>
 			<span className="text-xs text-muted-foreground">
 				Expires {formatRelative(invitation.expiresAt)}
 			</span>
 			<div className="flex gap-1">
 				{byEmail && (
-					<Button variant="ghost" size="sm" onClick={resend}>
-						Resend
+					<Button variant="ghost" size="sm" onClick={resend} disabled={resending}>
+						{resending ? "Resending…" : "Resend"}
 					</Button>
 				)}
 				<Button variant="ghost" size="sm" onClick={() => copyLink(invitation.id)}>
@@ -411,6 +440,8 @@ function MemberRow({ member, lastOwner }: { member: WorkspaceMember; lastOwner: 
 				>
 					They lose access to {workspaceName} right away. Issues they created or were assigned keep
 					their name.
+					{member.role !== "member" && " Invitations they sent that nobody has taken stop working."}
+					<StoppedRules use={{ kind: "member", id: member.userId }} />
 				</ConfirmDialog>
 			)}
 			{confirming === "leave" && (
@@ -422,6 +453,8 @@ function MemberRow({ member, lastOwner }: { member: WorkspaceMember; lastOwner: 
 				>
 					You lose access right away, and this browser forgets the workspace. To come back, ask an
 					admin for a new invitation.
+					{isAdmin(myRole) && " Invitations you sent that nobody has taken stop working."}
+					<StoppedRules use={{ kind: "member", id: member.userId }} />
 				</ConfirmDialog>
 			)}
 		</li>

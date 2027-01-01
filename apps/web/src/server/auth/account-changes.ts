@@ -1,39 +1,54 @@
 import { APIError } from "better-auth/api";
-import { z } from "zod";
-import type { Mailer } from "../email/mailer";
+import * as v from "valibot";
+import { rejectArrays } from "#/lib/server-input";
+import { holdsWebAddress, NAME_HOLDS_ADDRESS } from "../../lib/web-address";
+import { type Mailer, ownIf } from "../email/mailer";
 import { passwordChangedEmail } from "../email/templates";
 
 // The account page changes a name and a password through Better Auth's own routes, and what stands
 // behind each may be a stolen cookie. See "Changing a name or password" in docs/architecture.md.
 
-const name = z.string().trim().min(1).max(100);
+const name = v.pipe(v.string(), v.trim(), v.minCodePoints(1), v.maxCodePoints(100));
 
 const INVALID_NAME = {
 	code: "INVALID_NAME",
 	message: "Enter a name of at most 100 characters.",
 };
 
-/** A name as Track keeps it. Refuses one nobody could show beside what they do. */
-export function validName(value: unknown): string {
-	const parsed = name.safeParse(value);
-	if (!parsed.success) throw APIError.from("BAD_REQUEST", INVALID_NAME);
-	return parsed.data;
+/** Refuses a new name that emails would show as a link. */
+export function refuseWebAddress(name: string) {
+	if (holdsWebAddress(name)) {
+		throw APIError.from("BAD_REQUEST", { code: "INVALID_NAME", message: NAME_HOLDS_ADDRESS });
+	}
 }
 
-const rename = z.strictObject({ name });
+/** A name as Track keeps it. Refuses one nobody could show beside what they do. */
+export function validName(value: unknown): string {
+	const parsed = v.safeParse(name, value);
+	if (!parsed.success) throw APIError.from("BAD_REQUEST", INVALID_NAME);
+	refuseWebAddress(parsed.output);
+	return parsed.output;
+}
+
+const rename = rejectArrays(v.strictObject({ name }));
 
 /**
  * What `/update-user` may do. It would also set a picture, whose address everyone in someone's
  * workspaces fetches, so whoever chose it would learn who is looking and from where.
  */
 export function validRename(body: unknown): { name: string } {
-	const parsed = rename.safeParse(body);
+	const parsed = v.safeParse(rename, body);
 	if (!parsed.success) throw APIError.from("BAD_REQUEST", INVALID_NAME);
-	return parsed.data;
+	refuseWebAddress(parsed.output.name);
+	return parsed.output;
 }
 
 /** What `/change-password` answers with once it has worked, and an error is not. */
-const passwordChanged = z.object({ user: z.object({ email: z.string() }) });
+const passwordChanged = rejectArrays(
+	v.object({
+		user: rejectArrays(v.object({ email: v.string(), emailVerified: v.optional(v.boolean()) })),
+	}),
+);
 
 /**
  * Emails the person about a password that has just changed, which may be the first they hear of
@@ -41,11 +56,13 @@ const passwordChanged = z.object({ user: z.object({ email: z.string() }) });
  * must not say otherwise.
  */
 export async function tellOfChangedPassword(returned: unknown, mailer: Mailer | undefined) {
-	const changed = passwordChanged.safeParse(returned);
+	const changed = v.safeParse(passwordChanged, returned);
 	if (!changed.success || !mailer) return;
-	const { email } = changed.data.user;
-	await mailer.send({ to: email, ...passwordChangedEmail({ email }) }).catch((error: unknown) => {
-		const kind = error instanceof Error ? error.name : "unknown";
-		console.warn(`could not send the email about a changed password: ${kind}`);
-	});
+	const { email, emailVerified } = changed.output.user;
+	await mailer
+		.send({ to: email, ...passwordChangedEmail({ email }), ...ownIf(emailVerified) })
+		.catch((error: unknown) => {
+			const kind = error instanceof Error ? error.name : "unknown";
+			console.warn(`could not send the email about a changed password: ${kind}`);
+		});
 }

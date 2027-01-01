@@ -22,6 +22,8 @@ export interface GuideOptions {
 	workspace: { id: string; name: string };
 	/** The admin who asked for it, who gets the issues. */
 	ownerId: string;
+	/** The time zone of the admin's browser, which the team takes. */
+	timeZone?: string;
 	/** Where agents connect, or null when this server has no MCP endpoint. */
 	mcpUrl: string | null;
 	/** A fresh entity id. */
@@ -48,7 +50,7 @@ function teamName(name: string): string {
 }
 
 /** The team, then its issues in the order they are listed. */
-export function guideSteps({ workspace, ownerId, mcpUrl, newId }: GuideOptions): {
+export function guideSteps({ workspace, ownerId, timeZone, mcpUrl, newId }: GuideOptions): {
 	teamKey: string;
 	mutations: MutationInput[];
 } {
@@ -61,7 +63,12 @@ export function guideSteps({ workspace, ownerId, mcpUrl, newId }: GuideOptions):
 		mutations: [
 			{
 				name: "team.create",
-				args: { id: teamId, key: teamKey, name: teamName(workspace.name) },
+				args: {
+					id: teamId,
+					key: teamKey,
+					name: teamName(workspace.name),
+					...(timeZone && { timeZone }),
+				},
 			},
 			...issues.map(
 				(issue, index): MutationInput => ({
@@ -153,7 +160,7 @@ function guideIssues(mcpUrl: string | null): GuideIssue[] {
 			description: lines(
 				"Admins connect a repository, or a whole organization, from Settings, then GitHub.",
 				"",
-				"A pull request that names an issue's key, such as in a branch called eng-12-fix-login, shows on the issue and moves it along: In Progress for a draft, In Review when opened, Done when merged.",
+				"A pull request that names an issue's key shows on the issue and moves it along: In Progress for a draft, In Review when opened. Merging it sets the issue to Done when its branch is named for the issue, such as eng-12-fix-login, or when its title or description says Fixes ENG-12, Closes ENG-12 or Resolves ENG-12. A key named any other way only links the pull request, and Part of ENG-12 in the description leaves the issue open. A commit on the default branch counts for itself: Fixes ENG-12 in its message sets the issue to Done.",
 			),
 			status: "backlog",
 			priority: 4,

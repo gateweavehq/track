@@ -5,16 +5,17 @@ import {
 	MAX_LABELS_PER_ISSUE,
 	MAX_REPEAT_EVERY,
 	MAX_TEMPLATES_PER_TEAM,
-	mutationSchema,
 	nextRepeatDay,
 	REPEAT_UNITS,
 	type RepeatUnit,
 	type TemplateRepeat,
 } from "@gateweave/track-protocol";
+import { mutationSchema } from "@gateweave/track-protocol/valibot";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { Plus, Repeat, Tag } from "lucide-react";
 import { type FormEvent, useId, useMemo, useState } from "react";
+import * as v from "valibot";
 import { LabelChips, LabelMenu } from "#/components/issues/labels";
 import { PRIORITY_META, PriorityIcon } from "#/components/issues/meta";
 import { AssigneePicker, PriorityPicker, TeamPicker } from "#/components/issues/pickers";
@@ -38,6 +39,7 @@ import { formatFullDay, formatShortDay } from "#/lib/dates";
 import { send } from "#/lib/mutations";
 import { useActiveMembers, useMembersById, useTeams, useTemplates } from "#/lib/queries";
 import { repeatLabel, sameRepeat } from "#/lib/templates";
+import { StoppedRules } from "./stopped-rules";
 
 const SELECT =
 	"flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:text-sm";
@@ -158,7 +160,8 @@ export function TemplatesSettings() {
 					}}
 					onClose={() => setDeleting(null)}
 				>
-					Issues made from it stay as they are.
+					Issues made from it stay as they are.{deleting.repeat && " Its schedule ends too."}
+					<StoppedRules use={{ kind: "template", id: deleting.id }} />
 				</ConfirmDialog>
 			)}
 		</section>
@@ -247,9 +250,9 @@ function TemplateDialog({
 			onClose();
 			return;
 		}
-		const parsed = mutationSchema.safeParse(mutation);
+		const parsed = v.safeParse(mutationSchema, mutation);
 		if (!parsed.success) {
-			setError(parsed.error.issues[0]?.message ?? "Check the template");
+			setError(parsed.issues[0]?.message ?? "Check the template");
 			return;
 		}
 		if (send(client, mutation)) onClose();

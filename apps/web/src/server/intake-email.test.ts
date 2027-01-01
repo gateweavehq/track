@@ -31,7 +31,7 @@ vi.mock("./auth", () => ({
 }));
 vi.mock("./demo/mode", () => ({ demoEnabled: () => false }));
 vi.mock("./file-quota", () => ({ releaseFileStorage: vi.fn(), reserveFileStorage: vi.fn() }));
-vi.mock("./files", () => ({ mediaType: (type: string) => type }));
+vi.mock("./files", () => ({ mediaType: (type: string) => type, removedWithWorkspace: vi.fn() }));
 vi.mock("./rate-limit", () => ({
 	limitEmailedReplies: () => limitEmailedReplies(),
 	limitEmailedRequests: vi.fn(async () => true),

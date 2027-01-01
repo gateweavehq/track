@@ -6,7 +6,7 @@ import type { MemberProfile, WebhookResult } from "../src";
 import * as schema from "../src/db/schema";
 import { ChangeSet } from "../src/log";
 import { randomBelow, revealPanel } from "../src/panels";
-import { freshWorkspace, TestClient } from "./client";
+import { freshWorkspace, holdAlarm, TestClient } from "./client";
 
 function member(id: string, role: MemberProfile["role"]): MemberProfile {
 	return { id, name: `Seat ${id}`, role, email: `${id}@example.com`, image: null };
@@ -194,6 +194,8 @@ it("webhooks get the reveal comments and no hidden position", async () => {
 		runInDurableObject(ws, (_, s) =>
 			s.storage.sql.exec("select event,payload from webhook_deliveries").toArray(),
 		);
+	// A delivery that succeeded keeps its row but not its payload, so none is sent.
+	await holdAlarm(ws);
 	const id = await open();
 	ok(await submit(id, a, secret));
 	expect(JSON.stringify(await deliveries())).not.toContain(secret);
@@ -337,8 +339,11 @@ it("notifies issue subscribers only at reveal", async () => {
 	const { ws, open, submit, mutate } = await setup();
 	const id = await open();
 	await mutate(c, { name: "issue.subscribe", args: { issueId, subscribed: true } });
+	// The seat has heard only of the opening, which holds no position text; a submission adds nothing.
+	const opened = (await ws.snapshot(c)).inbox;
+	expect(opened).toEqual([expect.objectContaining({ issueId, actorId: "system", unread: 1 })]);
 	ok(await submit(id, a, secret));
-	expect((await ws.snapshot(c)).inbox).toEqual([]);
+	expect((await ws.snapshot(c)).inbox).toEqual(opened);
 	// Only the opening comment, which holds no position text, has reached the owner so far.
 	expect((await ws.snapshot(owner)).inbox).toEqual([
 		expect.objectContaining({ issueId, actorId: "system", unread: 1 }),
@@ -372,4 +377,23 @@ it("randomBelow redraws values from the uneven top of the range", () => {
 	expect(spy).toHaveBeenCalledTimes(2);
 	spy.mockRestore();
 	for (let n = 1; n <= 5; n++) expect(randomBelow(n)).toBeLessThan(n);
+});
+
+it("tells each seat that a panel asks for their position", async () => {
+	const { ws, open } = await setup();
+	// A lone backtick in a name must not hide the seats after it as code.
+	await ws.syncMember({ ...a, name: "Seat `alice" });
+	await open();
+	const told = await runInDurableObject(ws, (_, state) => {
+		const db = drizzle(state.storage, { schema });
+		return db
+			.select()
+			.from(schema.inboxItems)
+			.all()
+			.filter((item) => item.issueId === issueId)
+			.map((item) => ({ member: item.memberId, type: item.event.type }));
+	});
+	// The people among the seats; an agent seat reads its panels through get_panel.
+	for (const seat of [a, c]) expect(told).toContainEqual({ member: seat.id, type: "mention" });
+	expect(told.map((item) => item.member)).not.toContain(reader.id);
 });

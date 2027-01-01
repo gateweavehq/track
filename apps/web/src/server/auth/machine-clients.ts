@@ -1,7 +1,8 @@
 import { isAdminRole } from "@gateweave/track-protocol";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import { and, asc, eq } from "drizzle-orm";
-import { z } from "zod";
+import * as v from "valibot";
+import { rejectArrays, serverInput } from "../../lib/server-input";
 import type { Database } from "../db";
 import { schema } from "../db";
 import { toRole } from "../roles";
@@ -9,8 +10,8 @@ import { toRole } from "../roles";
 /** Machine clients of Gateweave ID that a workspace lets read it over MCP. */
 export function machineClients({ db }: { db: Database }) {
 	const { machineClient, member } = schema;
-	const workspaceId = z.string().min(1).max(64);
-	const clientId = z.string().trim().min(1).max(100);
+	const workspaceId = v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(64));
+	const clientId = v.pipe(v.string(), v.trim(), v.minCodePoints(1), v.maxCodePoints(100));
 
 	async function requireAdmin(organizationId: string, userId: string) {
 		const row = await db
@@ -32,7 +33,7 @@ export function machineClients({ db }: { db: Database }) {
 				"/machine-clients/list",
 				{
 					method: "GET",
-					query: z.object({ organizationId: workspaceId }),
+					query: serverInput(rejectArrays(v.object({ organizationId: workspaceId }))),
 					use: [sessionMiddleware],
 				},
 				async (ctx) => {
@@ -56,7 +57,7 @@ export function machineClients({ db }: { db: Database }) {
 				"/machine-clients/add",
 				{
 					method: "POST",
-					body: z.object({ organizationId: workspaceId, clientId }),
+					body: serverInput(rejectArrays(v.object({ organizationId: workspaceId, clientId }))),
 					use: [sessionMiddleware],
 				},
 				async (ctx) => {
@@ -81,7 +82,7 @@ export function machineClients({ db }: { db: Database }) {
 				"/machine-clients/remove",
 				{
 					method: "POST",
-					body: z.object({ organizationId: workspaceId, clientId }),
+					body: serverInput(rejectArrays(v.object({ organizationId: workspaceId, clientId }))),
 					use: [sessionMiddleware],
 				},
 				async (ctx) => {

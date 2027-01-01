@@ -9,30 +9,30 @@ description: Start Gateweave Track locally (Workers, D1 and Durable Objects via 
 ## Start
 
 ```sh
-pnpm doctor       # toolchain, setup and port check, with fixes
-pnpm dev:setup    # first time only: .dev.vars + local D1 migrations
-pnpm dev          # http://localhost:4710
-pnpm dev:seed     # sample workspace "acme": 4 people, 3 teams, 34 issues
+bun run doctor       # toolchain, setup and port check, with fixes
+bun run dev:setup    # first time only: .dev.vars + local D1 migrations
+bun run dev          # http://localhost:4710
+bun run dev:seed     # sample workspace "acme": 4 people, 3 teams, 34 issues
 ```
 
-- Gateweave products use 47xx ports (site 4700, Track 4710, Agents 4720), and `pnpm dev`
+- Gateweave products use 47xx ports (site 4700, Track 4710, Agents 4720), and `bun run dev`
   fails instead of moving when 4710 is taken. Check whether a Track dev server is already
   running and reuse it. Otherwise pick another port:
-  `pnpm --filter @gateweave/track-web exec vite dev --port 4711`.
+  `bun run --cwd apps/web vite dev --port 4711`.
 - Don't run two dev servers at once. They would share the local state in
   `apps/web/.wrangler/state`.
 - Server code reloads on save. After installing a dependency, restart the server.
 
 ## Walk through the app
 
-1. Sign in at `/login` as one of the accounts `pnpm dev:seed` prints (all share the password
+1. Sign in at `/login` as one of the accounts `bun run dev:seed` prints (all share the password
    `track-demo-password`): `maya@example.com` is the owner, `sam@` an admin, `lena@` and
    `diego@` members. Pass `--url` if the server is not on port 4710.
 2. Open `/acme`. The workspace runs on the sync client: the badge in the corner shows the
    connection state and the number of unsynced edits.
 3. Edit, move and create issues. Changes should appear instantly and stay after a reload.
 4. For an empty workspace, sign up with a new email instead. For a large one, seed another
-   workspace with filler: `pnpm dev:seed --slug load --issues 5000`.
+   workspace with filler: `bun run dev:seed --slug load --issues 5000`.
 
 ## Check sync behavior
 
@@ -80,5 +80,5 @@ without a reload. Read the schema when the shape changes.
 ## Reset local data
 
 Stop the dev server first. To start over, delete `apps/web/.wrangler/state` (all local users,
-workspaces and workspace data) and run `pnpm dev:setup` again. Clear the browser's site data
+workspaces and workspace data) and run `bun run dev:setup` again. Clear the browser's site data
 for localhost to drop IndexedDB replicas.

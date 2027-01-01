@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import {
 	displayFromSearch,
@@ -10,27 +11,36 @@ import {
 describe("issuePageSearch", () => {
 	it("reads the view and the filters", () => {
 		expect(
-			issuePageSearch.parse({ view: "board", labels: ["label-bug", "label-docs"], due: "overdue" }),
+			v.parse(issuePageSearch, {
+				view: "board",
+				labels: ["label-bug", "label-docs"],
+				due: "overdue",
+			}),
 		).toEqual({
 			view: "board",
 			labels: ["label-bug", "label-docs"],
 			due: "overdue",
 		});
-		expect(issuePageSearch.parse({})).toEqual({});
+		expect(v.parse(issuePageSearch, {})).toEqual({});
 	});
 
 	it("drops malformed values instead of failing the page", () => {
 		expect(
-			issuePageSearch.parse({ view: "gantt", labels: "label-bug", due: "soon", other: "kept out" }),
+			v.parse(issuePageSearch, {
+				view: "gantt",
+				labels: "label-bug",
+				due: "soon",
+				other: "kept out",
+			}),
 		).toEqual({ view: undefined, labels: undefined, due: undefined });
-		expect(issuePageSearch.parse({ labels: [42] }).labels).toBeUndefined();
-		expect(issuePageSearch.parse({ labels: Array(51).fill("label") }).labels).toBeUndefined();
+		expect(v.parse(issuePageSearch, { labels: [42] }).labels).toBeUndefined();
+		expect(v.parse(issuePageSearch, { labels: Array(51).fill("label") }).labels).toBeUndefined();
 	});
 });
 
 describe("filters in the search params", () => {
 	it("reads every filter under its short name, and writes them back", () => {
-		const search = issuePageSearch.parse({
+		const search = v.parse(issuePageSearch, {
 			status: ["todo", "in_progress"],
 			priority: [1, 2],
 			assignee: [null, "u1"],
@@ -68,11 +78,13 @@ describe("filters in the search params", () => {
 	});
 
 	it("keeps a status key no team has, since teams name their own", () => {
-		expect(issuePageSearch.parse({ status: ["qa"] }).status).toEqual(["qa"]);
+		expect(v.parse(issuePageSearch, { status: ["qa"] }).status).toEqual(["qa"]);
 	});
 
 	it("drops a filter it cannot read", () => {
-		expect(issuePageSearch.parse({ status: ["Not a key"], priority: [9], assignee: [] })).toEqual({
+		expect(
+			v.parse(issuePageSearch, { status: ["Not a key"], priority: [9], assignee: [] }),
+		).toEqual({
 			status: undefined,
 			priority: undefined,
 			assignee: undefined,
@@ -82,7 +94,7 @@ describe("filters in the search params", () => {
 
 describe("display options in the search params", () => {
 	it("reads them under short names, and writes them back", () => {
-		const search = issuePageSearch.parse({
+		const search = v.parse(issuePageSearch, {
 			group: "assignee",
 			order: "dueDate",
 			props: ["id", "labels"],
@@ -101,7 +113,7 @@ describe("display options in the search params", () => {
 	});
 
 	it("drops what it cannot read, and the defaults", () => {
-		const search = issuePageSearch.parse({
+		const search = v.parse(issuePageSearch, {
 			group: "team",
 			order: "title",
 			props: ["nope"],
@@ -109,9 +121,9 @@ describe("display options in the search params", () => {
 			sort: "labels.asc",
 		});
 		expect(displayFromSearch(search)).toEqual({});
-		expect(displayFromSearch(issuePageSearch.parse({ group: "status", order: "manual" }))).toEqual(
-			{},
-		);
+		expect(
+			displayFromSearch(v.parse(issuePageSearch, { group: "status", order: "manual" })),
+		).toEqual({});
 	});
 
 	it("names every option when writing, so merging clears the ones that went", () => {

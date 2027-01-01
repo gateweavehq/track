@@ -416,8 +416,9 @@ function DeleteAccount({
 					<ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
 						<li>Your name, address and picture go from your workspaces.</li>
 						<li>
-							What you wrote stays with the team, under "Deleted member", and so do the files you
-							attached. Delete anything you want gone first.
+							What you wrote stays with the team, under "Deleted member". Files you attached stay
+							stored, and members of the workspace can still open their links. Delete any issue or
+							comment you want gone first; that does not delete its files.
 						</li>
 						<li>Your name stays wherever someone typed it out as plain text.</li>
 						<li>Invitations you sent that nobody has taken stop working.</li>

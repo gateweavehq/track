@@ -17,6 +17,23 @@ describe("parseCsv", () => {
 		]);
 	});
 
+	it("takes semicolons or tabs when the header line has them and no commas", () => {
+		expect(parseCsv('Title;Labels\r\nFix it;"a, b"\r\n')).toEqual([
+			["Title", "Labels"],
+			["Fix it", "a, b"],
+		]);
+		expect(parseCsv('"Title";"Note, long"\nA;B')[0]).toEqual(["Title", "Note, long"]);
+		expect(parseCsv("Title\tStatus\nA, then B\tDone")).toEqual([
+			["Title", "Status"],
+			["A, then B", "Done"],
+		]);
+		// A comma outside quotes in the header keeps the comma as the separator.
+		expect(parseCsv("Title,a;b\nx,y;z")).toEqual([
+			["Title", "a;b"],
+			["x", "y;z"],
+		]);
+	});
+
 	it("takes LF or CRLF, a last row without a line break, and skips blank rows", () => {
 		expect(parseCsv("a,b\n\n1,2\r\n3,")).toEqual([
 			["a", "b"],
@@ -350,5 +367,49 @@ describe("a Jira CSV export", () => {
 		const ids = (text: string) =>
 			readCsvImport(text).source.issues.flatMap((issue) => issue.comments.map((c) => c.sourceId));
 		expect(ids(csv.replace("Plain task", "Plain task renamed"))).toEqual(ids(csv));
+	});
+});
+
+describe("a spreadsheet from a European Excel", () => {
+	const sheet = [
+		"Number;Title;Start date;Due date;Estimate;Created",
+		"1;Order the chairs;01.02.2027;31.12.2026;2,5;2.11.2026",
+		"2;Book the room;31/12/2026;12/31/2026;3;2026-11-02",
+		"3;Send invites;01/02/2027;31.02.2027;two;11/02/2026",
+	].join("\r\n");
+
+	it("reads days before months with dots, and decimal commas", () => {
+		const [first, second] = readCsvImport(sheet).source.issues;
+		expect(first).toMatchObject({
+			startDate: "2027-02-01",
+			dueDate: "2026-12-31",
+			estimate: 3,
+			createdAt: Date.UTC(2026, 10, 2),
+		});
+		expect(second).toMatchObject({ startDate: "2026-12-31", dueDate: "2026-12-31" });
+	});
+
+	it("leaves what reads two ways or not at all, and counts it", () => {
+		const { source } = readCsvImport(sheet);
+		expect(source.issues[2]).toMatchObject({
+			startDate: null,
+			dueDate: null,
+			estimate: null,
+			createdAt: null,
+		});
+		expect(source.notes).toEqual([
+			"3 dates could not be read and stay empty. Write dates as 2026-12-31 or 31.12.2026.",
+			"1 estimate could not be read and stays empty.",
+		]);
+	});
+
+	it("keeps the ids earlier imports gave its rows", () => {
+		// As before: the time in the id is what `Date` made of the text, whatever is read now.
+		const ids = readCsvImport(sheet).source.issues.map((issue) => issue.sourceId);
+		expect(ids).toEqual([
+			`csv:1:${Date.parse("2.11.2026")}`,
+			`csv:2:${Date.parse("2026-11-02")}`,
+			`csv:3:${Date.parse("11/02/2026")}`,
+		]);
 	});
 });

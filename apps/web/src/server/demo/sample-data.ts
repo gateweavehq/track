@@ -1,4 +1,4 @@
-// Sample content for `pnpm dev:seed` and for the public demo's sandboxes: a small product
+// Sample content for `bun run dev:seed` and for the public demo's sandboxes: a small product
 // company with a few people, an agent, teams and issues in every state. Names and addresses are
 // fictional; example.com never receives mail. Pure data, no Node or Worker APIs (see sample.ts).
 import type {
@@ -52,13 +52,7 @@ export const TEAMS: Record<TeamKey, string> = {
 };
 
 export type LabelKey =
-	| "bug"
-	| "feature"
-	| "improvement"
-	| "performance"
-	| "security"
-	| "accessibility"
-	| "docs";
+	"bug" | "feature" | "improvement" | "performance" | "security" | "accessibility" | "docs";
 
 export const LABELS: Record<LabelKey, { name: string; color: string }> = {
 	bug: { name: "Bug", color: "#e5484d" },

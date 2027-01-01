@@ -1,6 +1,6 @@
-import { isAdminRole, SYSTEM_ACTOR_ID } from "@gateweave/track-protocol";
+import { isAdminRole, mentionLink, SYSTEM_ACTOR_ID } from "@gateweave/track-protocol";
 import { and, count, eq, isNull, lte, min, sql } from "drizzle-orm";
-import { z } from "zod";
+import * as v from "valibot";
 import { comments, issues, type MemberRow, members, panelSeats, panels } from "./db/schema";
 import { notify } from "./inbox";
 import { ChangeSet } from "./log";
@@ -9,27 +9,44 @@ import { MutationRejected } from "./rejected";
 import { indexComment } from "./search";
 import { activeMember, type Db, toComment } from "./state";
 import { queueDeliveries } from "./webhooks";
+import {
+	array,
+	maxChars,
+	maxItems,
+	minChars,
+	minItems,
+	safeInteger,
+	strictObject,
+	string,
+	userText,
+} from "./zod-words";
 
 export const MAX_OPEN_PANELS = 3;
 export const MAX_PANEL_SEATS = 5;
 export const MAX_POSITION_CHARS = 20_000;
 export const MAX_PANEL_DAYS = 30;
-export const openPanelInput = z.strictObject({
-	issueId: z.string().min(1),
-	seats: z
-		.array(z.string().min(1))
-		.min(1)
-		.max(MAX_PANEL_SEATS)
-		.refine((ids) => new Set(ids).size === ids.length, "Seats must be unique"),
-	deadlineAt: z.number().int(),
+// Refusals reach MCP clients as text, so these keep Zod's wording (`./zod-words`).
+const id = v.pipe(string(), minChars(1));
+export const openPanelInput = strictObject({
+	issueId: id,
+	seats: v.pipe(
+		array(id),
+		minItems(1),
+		maxItems(MAX_PANEL_SEATS),
+		v.check((ids) => new Set(ids).size === ids.length, "Seats must be unique"),
+	),
+	deadlineAt: safeInteger(),
 });
-export const getPanelInput = z.strictObject({ panelId: z.string().min(1) });
-export const submitPositionInput = getPanelInput.extend({
-	body: z.string().trim().min(1).max(MAX_POSITION_CHARS),
+export const getPanelInput = strictObject({ panelId: id });
+export const submitPositionInput = strictObject({
+	panelId: id,
+	// A position is stored as a comment's body is, so it follows the same rule (TRK-79). It is
+	// trimmed before its length is counted.
+	body: v.pipe(userText(), v.trim(), minChars(1), maxChars(MAX_POSITION_CHARS)),
 });
-export type OpenPanelInput = z.infer<typeof openPanelInput>;
-export type SubmitPositionInput = z.infer<typeof submitPositionInput>;
-export type GetPanelInput = z.infer<typeof getPanelInput>;
+export type OpenPanelInput = v.InferOutput<typeof openPanelInput>;
+export type SubmitPositionInput = v.InferOutput<typeof submitPositionInput>;
+export type GetPanelInput = v.InferOutput<typeof getPanelInput>;
 type Panel = typeof panels.$inferSelect;
 export interface PanelView extends Panel {
 	/** A deleted issue still has a key, even though the ordinary issue read omits it. */
@@ -65,6 +82,8 @@ function postComment(db: Db, changes: ChangeSet, issueId: string, id: string, bo
 		body,
 		routing: null,
 		idempotencyFingerprint: null,
+		via: null,
+		closedAt: null,
 		createdAt: changes.now,
 		updatedAt: changes.now,
 		deletedAt: null,
@@ -139,14 +158,19 @@ export function openPanel(db: Db, member: MemberRow, input: OpenPanelInput, now:
 	db.insert(panelSeats)
 		.values(input.seats.map((memberId) => ({ panelId: id, memberId })))
 		.run();
-	// Seats learn the panel id from this comment; it holds no position text.
+	// Seats learn the panel id from this comment; it holds no position text. Each seat is mentioned,
+	// so that one who does not follow the issue is told too. A backtick in a name would pair with one
+	// of the text's own and hide the mentions between them as code.
+	const seats = input.seats.map((id) =>
+		mentionLink({ id, name: (memberName(db, id) ?? id).replaceAll("`", "'") }),
+	);
 	const changes = new ChangeSet(db, SYSTEM_ACTOR_ID, now);
 	postComment(
 		db,
 		changes,
 		input.issueId,
 		crypto.randomUUID(),
-		`Panel opened (id \`${id}\`). Seats: ${input.seats.map((s) => memberName(db, s)).join(", ")}. Deadline: ${new Date(input.deadlineAt).toISOString()}. Each seat submits one position with \`submit_position\`; all positions are revealed together under aliases when the last one is in or the deadline passes.`,
+		`Panel opened (id \`${id}\`). Seats: ${seats.join(", ")}. Deadline: ${new Date(input.deadlineAt).toISOString()}. Each seat submits one position with \`submit_position\`; all positions are revealed together under aliases when the last one is in or the deadline passes.`,
 	);
 	return {
 		...publish(db, changes),

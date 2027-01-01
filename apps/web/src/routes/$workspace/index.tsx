@@ -4,6 +4,7 @@ import { CreateTeamForm } from "#/components/teams/create-team-dialog";
 import { Button } from "#/components/ui/button";
 import { isAdmin, useMyRole } from "#/components/workspace/context";
 import { Notice } from "#/components/workspace/notice";
+import { localZone } from "#/lib/cycles";
 import { useTeams } from "#/lib/queries";
 import { startGuidedTeam } from "#/lib/workspace";
 
@@ -52,7 +53,9 @@ function GuidedStart({ workspace }: { workspace: string }) {
 	async function start() {
 		setPending(true);
 		setError(null);
-		const result = await startGuidedTeam({ data: workspace }).catch((cause: unknown) => ({
+		const result = await startGuidedTeam({
+			data: { slug: workspace, timeZone: localZone() },
+		}).catch((cause: unknown) => ({
 			ok: false as const,
 			message: cause instanceof Error ? cause.message : String(cause),
 		}));

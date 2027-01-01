@@ -1,5 +1,6 @@
 import {
 	type DueFilter,
+	dayIn,
 	type Issue,
 	type IssueStatus,
 	isActiveIssue,
@@ -9,6 +10,7 @@ import {
 } from "@gateweave/track-protocol";
 import { generateKeyBetween } from "fractional-indexing";
 import { addDays, today } from "./dates";
+import { normalize } from "./normalize";
 import { type StatusMap, statusOf } from "./statuses";
 
 /** The human-readable identifier of an issue, e.g. `ENG-42`. */
@@ -134,9 +136,13 @@ export function planPlacement<F extends object>(
  * ignoring case. An empty query matches everything.
  */
 export function matchesQuery(query: string, ...fields: readonly string[]): boolean {
-	const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+	const terms = normalize(query)
+		.split(/\s+/)
+		// "ENG-1" is how the key is written; "#1" is how people type it.
+		.map((term) => term.replace(/^#+/, ""))
+		.filter(Boolean);
 	if (terms.length === 0) return true;
-	const haystack = fields.map((field) => field.toLowerCase());
+	const haystack = fields.map(normalize);
 	return terms.every((term) => haystack.some((field) => field.includes(term)));
 }
 
@@ -148,13 +154,22 @@ export function estimateLabel(points: number): string {
 	return points === 1 ? "1 point" : `${points} points`;
 }
 
-/** True when an open issue's due date has passed. Closed issues are never overdue. */
+/** Today in `timeZone`, the issue's team's, or the viewer's where it has none. */
+export function todayIn(timeZone: string | null | undefined, now = new Date()): string {
+	return timeZone ? dayIn(timeZone, now.getTime()) : today(now);
+}
+
+/**
+ * True when an open issue's due date has passed where its team counts days. Closed issues are
+ * never overdue.
+ */
 export function isIssueOverdue(
 	issue: Pick<Issue, "dueDate">,
 	closed: boolean,
 	now = new Date(),
+	timeZone?: string | null,
 ): boolean {
-	return issue.dueDate !== null && issue.dueDate < today(now) && !closed;
+	return issue.dueDate !== null && issue.dueDate < todayIn(timeZone, now) && !closed;
 }
 
 // Defined with the other filters in the protocol, since saved views store them.
@@ -175,10 +190,11 @@ export function matchesDue(
 	closed: boolean,
 	filter: DueFilter,
 	now = new Date(),
+	timeZone?: string | null,
 ): boolean {
 	if (filter === "none") return issue.dueDate === null;
-	if (filter === "overdue") return isIssueOverdue(issue, closed, now);
-	const day = today(now);
+	if (filter === "overdue") return isIssueOverdue(issue, closed, now, timeZone);
+	const day = todayIn(timeZone, now);
 	return (
 		issue.dueDate !== null && issue.dueDate >= day && issue.dueDate <= addDays(day, 6) && !closed
 	);

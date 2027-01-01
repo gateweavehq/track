@@ -6,6 +6,7 @@ import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { isAdmin, useMyRole, useWorkspace } from "#/components/workspace/context";
+import { localZone } from "#/lib/cycles";
 import { readCsvImport } from "#/lib/import/csv";
 import { parseRepository, readGitHubImport } from "#/lib/import/github";
 import { readJsonImport } from "#/lib/import/json";
@@ -22,6 +23,7 @@ import {
 } from "#/lib/import/plan";
 import { useTeams } from "#/lib/queries";
 import { restoreSource } from "#/lib/sources";
+import { restoreStatusBoards } from "#/lib/status-boards";
 import { cn } from "#/lib/utils";
 
 /** What a source's form hands over: the issues it read, and anything worth telling about them. */
@@ -368,7 +370,14 @@ function FileForm({ onLoaded }: SourceFormProps) {
 	async function read(file: File) {
 		setError(null);
 		try {
-			const text = await file.text();
+			const bytes = await file.arrayBuffer();
+			let text: string;
+			try {
+				// Strictly: another encoding would lose letters such as ş and ğ without a word.
+				text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+			} catch {
+				throw new Error('This file is not UTF-8 text. Save it as "CSV UTF-8" and choose it again.');
+			}
 			if (isJson(file, text)) {
 				onLoaded(readJsonImport(text));
 				return;
@@ -458,6 +467,7 @@ function ReviewAndRun({
 		setPlan(null);
 		void planImport(loaded.source, importTargetFrom(client.getState()), teamId, {
 			keepTeams,
+			timeZone: localZone(),
 		}).then((next) => {
 			if (current) setPlan(next);
 		});
@@ -488,6 +498,26 @@ function ReviewAndRun({
 			(input) => restoreSource({ data: { workspace: slug, input } }),
 			controller.signal,
 		);
+		// Boards the export carried, restored whole after the mutations: they belong to no issue.
+		if (!controller.signal.aborted && loaded.source.statusBoards?.length) {
+			try {
+				const answer = await restoreStatusBoards({
+					data: { workspace: slug, boardsJson: JSON.stringify(loaded.source.statusBoards) },
+				});
+				if (answer && (answer.restored > 0 || answer.dropped > 0)) {
+					result.sourceResult = [
+						result.sourceResult,
+						`${answer.restored === 1 ? "1 status board" : `${answer.restored} status boards`} restored${answer.dropped > 0 ? `, ${answer.dropped} dropped` : ""}.`,
+					]
+						.filter(Boolean)
+						.join(" ");
+				}
+			} catch {
+				result.sourceResult = [result.sourceResult, "The status boards could not be restored."]
+					.filter(Boolean)
+					.join(" ");
+			}
+		}
 		onDone(plan, result, controller.signal.aborted);
 	}
 
@@ -665,7 +695,7 @@ function ImportResult({
 				<ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
 					{failed.slice(0, 5).map((failure, index) => (
 						// Failures have no id of their own and never reorder.
-						// biome-ignore lint/suspicious/noArrayIndexKey: as above
+						// oxlint-disable-next-line react/no-array-index-key -- as above
 						<li key={index}>
 							{describeMutation(failure.mutation)}: {failure.message}
 						</li>

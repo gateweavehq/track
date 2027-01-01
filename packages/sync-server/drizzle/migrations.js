@@ -55,6 +55,10 @@ import m0053 from "./0053_holds.sql";
 import m0054 from "./0054_issue_approvals.sql";
 import m0055 from "./0055_approval_receipt_reservations.sql";
 import m0056 from "./0056_comment_routing.sql";
+import m0057 from "./0057_pull_request_revision.sql";
+import m0058 from "./0058_comment_via.sql";
+import m0059 from "./0059_yummy_hex.sql";
+import m0060 from "./0060_status_boards.sql";
 import journal from "./meta/_journal.json";
 
 export default {
@@ -117,5 +121,9 @@ export default {
 		m0054,
 		m0055,
 		m0056,
+		m0057,
+		m0058,
+		m0059,
+		m0060,
 	},
 };

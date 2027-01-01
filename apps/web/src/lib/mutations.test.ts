@@ -48,7 +48,7 @@ describe("sendBatch", () => {
 	it("tells invalid input from a tab that has stopped syncing", () => {
 		const invalid = {
 			mutateAll: () => {
-				throw Object.assign(new Error("[]"), { name: "ZodError" });
+				throw Object.assign(new Error("[]"), { name: "ValiError" });
 			},
 		} as unknown as SyncClient;
 		expect(sendBatch(invalid, [change("ENG-1")])).toBe(false);
@@ -61,7 +61,7 @@ describe("sendBatch", () => {
 		} as unknown as SyncClient;
 		expect(send(closed, change("ENG-1").mutation)).toBe(false);
 		expect(toast.error).toHaveBeenLastCalledWith("This tab has stopped syncing", {
-			description: "Reload the page to go on.",
+			description: "Copy your text, then reload the page to go on.",
 		});
 	});
 });

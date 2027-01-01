@@ -1,6 +1,8 @@
-import { mutationSchema, type Team } from "@gateweave/track-protocol";
+import { type Team } from "@gateweave/track-protocol";
+import { mutationSchema } from "@gateweave/track-protocol/valibot";
 import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { type FormEvent, useId, useMemo, useState } from "react";
+import * as v from "valibot";
 import { Button } from "#/components/ui/button";
 import {
 	Dialog,
@@ -16,10 +18,11 @@ import {
 	closeTarget,
 	dueToArchive,
 	dueToClose,
+	lastCommentAt,
 	monthsLabel,
 } from "#/lib/automations";
 import { send } from "#/lib/mutations";
-import { useTeamIssues, useTeamStatuses } from "#/lib/queries";
+import { useCommentsById, useTeamIssues, useTeamStatuses } from "#/lib/queries";
 
 const SELECT =
 	"flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-sm";
@@ -48,13 +51,21 @@ export function AutomationsDialog({ team, onClose }: { team: Team; onClose: () =
 	const [error, setError] = useState<string | null>(null);
 	const target = closeTarget(statuses);
 
+	const comments = useCommentsById();
+	const commented = useMemo(() => lastCommentAt(comments.values()), [comments]);
 	const archiving = useMemo(
-		() => (archiveAfter === null ? 0 : dueToArchive(issues, statuses, archiveAfter).length),
-		[issues, statuses, archiveAfter],
+		() =>
+			archiveAfter === null
+				? 0
+				: dueToArchive(issues, statuses, archiveAfter, Date.now(), commented).length,
+		[issues, statuses, archiveAfter, commented],
 	);
 	const closing = useMemo(
-		() => (closeAfter === null ? 0 : dueToClose(issues, statuses, closeAfter).length),
-		[issues, statuses, closeAfter],
+		() =>
+			closeAfter === null
+				? 0
+				: dueToClose(issues, statuses, closeAfter, Date.now(), commented).length,
+		[issues, statuses, closeAfter, commented],
 	);
 
 	function onSubmit(event: FormEvent) {
@@ -68,9 +79,9 @@ export function AutomationsDialog({ team, onClose }: { team: Team; onClose: () =
 			return;
 		}
 		const mutation = { name: "team.update" as const, args: { id: team.id, patch } };
-		const parsed = mutationSchema.safeParse(mutation);
+		const parsed = v.safeParse(mutationSchema, mutation);
 		if (!parsed.success) {
-			setError(parsed.error.issues[0]?.message ?? "Check the settings");
+			setError(parsed.issues[0]?.message ?? "Check the settings");
 			return;
 		}
 		if (send(client, mutation)) onClose();
@@ -84,8 +95,8 @@ export function AutomationsDialog({ team, onClose }: { team: Team; onClose: () =
 				<DialogHeader>
 					<DialogTitle>Automations for {team.name}</DialogTitle>
 					<DialogDescription>
-						Track applies these about once a day, and notes each change in the issue's history. A
-						month here is 30 days.
+						Track applies these about once a day, and notes each change in the issue's history.
+						Months are calendar months.
 					</DialogDescription>
 				</DialogHeader>
 				<form onSubmit={onSubmit} className="space-y-5">

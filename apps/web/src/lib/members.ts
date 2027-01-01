@@ -1,15 +1,16 @@
 import { isAdminRole, type MemberRole, type PersonRole } from "@gateweave/track-protocol";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
-import { z } from "zod";
+import * as v from "valibot";
 import { invitationLink } from "./invitation-link";
+import { serverInput } from "./server-input";
 
 /**
  * The invitation behind an invitation link, and who is signed in, if anyone. Works signed out,
  * so the page can say who invited whom before asking the recipient to sign in.
  */
 export const previewInvitation = createServerFn({ method: "POST" })
-	.validator(z.string().min(1).max(128))
+	.validator(serverInput(v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(128))))
 	.handler(async ({ data: invitationId }) => {
 		const { getAuth, db, emailEnabled } = await import("#/server/auth");
 		const auth = getAuth();
@@ -18,8 +19,11 @@ export const previewInvitation = createServerFn({ method: "POST" })
 			findPendingInvitation(db, invitationId),
 			auth.api.getSession({ headers: getRequestHeaders() }),
 		]);
+		const { endedWithInviter } = await import("#/server/auth/invitations");
 		return {
 			invitation,
+			/** Whether it ended because its sender may not invite any more. */
+			inviterGone: !invitation && (await endedWithInviter(db, invitationId)),
 			viewer: session
 				? { email: session.user.email, emailVerified: session.user.emailVerified }
 				: null,
@@ -44,6 +48,8 @@ export interface PendingInvitation {
 	email: string;
 	role: PersonRole;
 	expiresAt: number;
+	/** The name of whoever sent it. */
+	invitedBy: string;
 }
 
 /**
@@ -52,7 +58,7 @@ export interface PendingInvitation {
  * those who can invite. Null if the caller is not a member.
  */
 export const getWorkspaceMembers = createServerFn({ method: "GET" })
-	.validator(z.string().min(1))
+	.validator(serverInput(v.pipe(v.string(), v.minCodePoints(1))))
 	.handler(async ({ data: slug }) => {
 		const { getAuth, db, emailEnabled } = await import("#/server/auth");
 		const auth = getAuth();
@@ -72,12 +78,18 @@ export const getWorkspaceMembers = createServerFn({ method: "GET" })
 		const invitations = canInvite
 			? await auth.api.listInvitations({ query: { organizationId }, headers })
 			: [];
+		const { invitersOf } = await import("#/server/auth/invitations");
+		const inviters = canInvite ? await invitersOf(db, organizationId) : new Map<string, string>();
 		const now = Date.now();
+		const { invitationEmailsSpent } = await import("#/server/rate-limit");
+		const verified = canInvite && emailEnabled && session.user.emailVerified;
+		const spent = verified && (await invitationEmailsSpent(session.user.id));
 
 		return {
 			emailEnabled,
 			// Matches when the server emails an invitation (see sendInvitationEmail).
-			inviteByEmail: canInvite && emailEnabled && session.user.emailVerified,
+			inviteByEmail: verified && !spent,
+			invitationEmailsSpent: spent,
 			members: members
 				.filter((member) => toRole(member.role) !== "agent")
 				.map(
@@ -93,13 +105,14 @@ export const getWorkspaceMembers = createServerFn({ method: "GET" })
 				)
 				.sort((a, b) => a.name.localeCompare(b.name)),
 			invitations: invitations
-				.filter((invitation) => invitation.status === "pending")
+				.filter((invitation) => invitation.status === "pending" && inviters.has(invitation.id))
 				.map(
 					(invitation): PendingInvitation => ({
 						id: invitation.id,
 						email: invitation.email,
 						role: toPersonRole(invitation.role ?? "member"),
 						expiresAt: new Date(invitation.expiresAt).getTime(),
+						invitedBy: inviters.get(invitation.id) ?? "",
 					}),
 				)
 				.filter((invitation) => invitation.expiresAt > now)

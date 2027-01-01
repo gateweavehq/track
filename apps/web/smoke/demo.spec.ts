@@ -20,8 +20,12 @@ test("a visitor opens a demo workspace and edits it live in two tabs", async ({
 	await expect(page).toHaveURL(/\/acme-[a-z0-9]+/);
 	await expect(syncBadge(page)).toHaveText("Live");
 	// The welcome card shows once per sandbox; the demo bar stays.
-	await page.getByRole("button", { name: "Start exploring" }).click();
-	await expect(page.getByRole("link", { name: "Gateweave Cloud" })).toBeVisible();
+	const explore = page.getByRole("button", { name: "Start exploring" });
+	await explore.click();
+	// The card names Gateweave Cloud too, and stays in the page while it fades out.
+	await expect(explore).toBeHidden();
+	// Exact, so the welcome card's "Use it on Gateweave Cloud" can never collide with the bar's.
+	await expect(page.getByRole("link", { name: "Gateweave Cloud", exact: true })).toBeVisible();
 	await expect(page.getByRole("link", { name: "Deploy your own" })).toBeVisible();
 	const workspace = new URL(page.url()).pathname;
 

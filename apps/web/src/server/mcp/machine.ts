@@ -1,6 +1,14 @@
 import { eq } from "drizzle-orm";
-import { createRemoteJWKSet, decodeJwt, type JWTPayload, jwtVerify } from "jose";
-import { z } from "zod";
+import {
+	createRemoteJWKSet,
+	decodeJwt,
+	errors,
+	type JWTPayload,
+	type JWTVerifyGetKey,
+	jwtVerify,
+} from "jose";
+import * as v from "valibot";
+import { rejectArrays } from "#/lib/server-input";
 import type { Database } from "../db";
 import { schema } from "../db";
 
@@ -9,6 +17,13 @@ export const MACHINE_READ_SCOPE = "track:read";
 export class MissingReadScope extends Error {
 	constructor() {
 		super(`The token needs the ${MACHINE_READ_SCOPE} scope`);
+	}
+}
+
+/** ID's public keys could not be had, so a token can be neither accepted nor refused. */
+export class MachineKeysUnavailable extends Error {
+	constructor(cause: unknown) {
+		super("The keys that check machine tokens could not be reached", { cause });
 	}
 }
 
@@ -23,6 +38,26 @@ function keysFor(issuer: string) {
 	return keys;
 }
 
+/**
+ * The issuer's key for a token. Only a token that names no key the issuer has is the token's own
+ * fault: any other failure is the keys', which jose gives up on after 5 seconds.
+ */
+function keyFor(issuer: string): JWTVerifyGetKey {
+	return async (header, token) => {
+		try {
+			return await keysFor(issuer)(header, token);
+		} catch (error) {
+			if (
+				error instanceof errors.JWKSNoMatchingKey ||
+				error instanceof errors.JWKSMultipleMatchingKeys ||
+				error instanceof errors.JOSENotSupported
+			)
+				throw error;
+			throw new MachineKeysUnavailable(error);
+		}
+	};
+}
+
 /** Whether this bearer token says ID made it, before its signature is checked. */
 export function saysMachineIssuer(token: string, issuer: string): boolean {
 	try {
@@ -35,6 +70,7 @@ export function saysMachineIssuer(token: string, issuer: string): boolean {
 /**
  * Verifies an ID machine token against ID's public keys, issuer and this endpoint's audience.
  * Null means it is not such a token. A verified token without `track:read` is a 403, not a bad token.
+ * Throws `MachineKeysUnavailable` when the keys cannot be had.
  */
 export async function verifyMachineToken(
 	token: string,
@@ -43,13 +79,14 @@ export async function verifyMachineToken(
 ): Promise<{ clientId: string; expiresAt: number } | null> {
 	let payload: JWTPayload;
 	try {
-		({ payload } = await jwtVerify(token, keysFor(issuer), {
+		({ payload } = await jwtVerify(token, keyFor(issuer), {
 			issuer,
 			audience,
 			typ: "at+jwt",
 			requiredClaims: ["exp", "sub", "client_id"],
 		}));
-	} catch {
+	} catch (error) {
+		if (error instanceof MachineKeysUnavailable) throw error;
 		return null;
 	}
 	// ID sets the subject to the client id for this grant and issues a single-audience token.
@@ -83,12 +120,14 @@ export async function machineWorkspaces(db: Database, clientId: string) {
 		.all();
 }
 
-export const machineRowsSchema = z.array(
-	z.object({
-		workspaceId: z.string(),
-		slug: z.string(),
-		name: z.string(),
-		jurisdiction: z.string().nullable(),
-	}),
+export const machineRowsSchema = v.array(
+	rejectArrays(
+		v.object({
+			workspaceId: v.string(),
+			slug: v.string(),
+			name: v.string(),
+			jurisdiction: v.nullable(v.string()),
+		}),
+	),
 );
-export type MachineWorkspace = z.infer<typeof machineRowsSchema>[number];
+export type MachineWorkspace = v.InferOutput<typeof machineRowsSchema>[number];

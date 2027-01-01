@@ -1,0 +1,1 @@
+ALTER TABLE `agent_key` ADD `team_ids` text;

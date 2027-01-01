@@ -26,6 +26,7 @@ import { ARCHIVE_ROW_ALLOWANCE, archiveSize } from "../src/archive";
 import * as schema from "../src/db/schema";
 import { compact } from "../src/log";
 import { COMMENT_HISTORY_TRUNCATION } from "../src/mutations";
+import { findInsightSource } from "../src/queries";
 import {
 	freshWorkspace,
 	SESSION,
@@ -113,7 +114,7 @@ function cloneBytes(value: unknown): number {
 	if (value === null || value === undefined || typeof value === "boolean") return 1;
 	if (typeof value === "number") return 9;
 	if (typeof value === "string") {
-		// biome-ignore lint/suspicious/noControlCharactersInRegex: NUL is a one-byte character too.
+		// oxlint-disable-next-line no-control-regex -- NUL is a one-byte character too.
 		const wide = /[^\u0000-\u00ff]/.test(value);
 		const size = wide ? 2 * value.length : value.length;
 		// A two-byte string may be padded by a byte, to align it.
@@ -209,6 +210,47 @@ describe("connection", () => {
 			await workspace.syncMember(alice);
 			await workspace.removeMember(alice.id);
 			expect((await open(workspace, alice.id)).status).toBe(400);
+		});
+
+		// The gateway checks the membership and then asks, so a removal can arrive in between.
+		it("leaves someone who was removed as they are, whatever a request of theirs says", async () => {
+			const workspace = freshWorkspace();
+			await workspace.syncMember(owner);
+			await workspace.syncMember(alice);
+			await workspace.removeMember(alice.id);
+
+			const snapshot = await workspace.snapshotResponse(alice);
+			expect(snapshot.status).toBe(404);
+			await snapshot.body?.cancel();
+			await workspace.snapshot(alice);
+			const write = { name: "issue.create", args: {} };
+			expect(await workspace.mutate(alice, "client", "late", write)).toMatchObject({
+				ok: false,
+				reason: "forbidden",
+			});
+			expect(await workspace.refreshMember(alice)).toBe(false);
+			expect((await open(workspace, alice.id)).status).toBe(400);
+			const { members } = await workspace.directory();
+			expect(members.find((member) => member.id === alice.id)?.removedAt).toEqual(
+				expect.any(Number),
+			);
+			// Whoever stayed is a member as before, with the profile their request came with.
+			expect(await workspace.refreshMember({ ...owner, name: "Renamed" })).toBe(true);
+			expect((await workspace.directory()).members).toContainEqual(
+				expect.objectContaining({ id: owner.id, name: "Renamed", removedAt: null }),
+			);
+		});
+
+		it("takes back someone whose membership is made again", async () => {
+			const workspace = freshWorkspace();
+			await workspace.syncMember(alice);
+			await workspace.removeMember(alice.id);
+			await workspace.syncMember(alice);
+			expect(await workspace.refreshMember(alice)).toBe(true);
+			const response = await open(workspace, alice.id);
+			expect(response.status).toBe(101);
+			response.webSocket?.accept();
+			response.webSocket?.close(1000);
 		});
 
 		// Workers Logs records this request's headers, so a gateway sending the profile here would put
@@ -3261,6 +3303,62 @@ describe("insight source", () => {
 		expect(project.issues.map((issue) => issue.id)).toEqual(["issue-2"]);
 		expect(project.activities).toEqual([]);
 	});
+
+	// WEB-352: insights read a few fields of each issue. A whole issue, with its description and
+	// field stamps, made a big team's answer pass the 32 MiB limit of one call.
+	it("sends only the fields insights read, in the same few queries for 3 issues as for 60", async () => {
+		const { workspace, admin } = await withTeam();
+		const long = "A long description. ".repeat(500);
+		const measure = async () =>
+			runInDurableObject(workspace, (_, state) => {
+				const exec = vi.spyOn(state.storage.sql, "exec");
+				const source = findInsightSource(drizzle(state.storage, { schema }), { teamId: TEAM_ID });
+				const queries = exec.mock.calls.length;
+				exec.mockRestore();
+				return { source, queries, bytes: JSON.stringify(source).length };
+			});
+		for (let i = 0; i < 3; i++) {
+			await admin.apply({
+				name: "issue.create",
+				args: {
+					id: `few-${i}`,
+					teamId: TEAM_ID,
+					title: `Few ${i}`,
+					sortOrder: `a${i}`,
+					description: long,
+				},
+			});
+		}
+		const few = await measure();
+		for (let i = 3; i < 60; i++) {
+			await admin.apply({
+				name: "issue.create",
+				args: {
+					id: `few-${i}`,
+					teamId: TEAM_ID,
+					title: `Many ${i}`,
+					sortOrder: `b${i}`,
+					description: long,
+				},
+			});
+		}
+		const many = await measure();
+
+		expect(Object.keys(many.source.issues[0] ?? {}).sort()).toEqual([
+			"assigneeId",
+			"createdAt",
+			"id",
+			"intake",
+			"labelIds",
+			"projectId",
+			"status",
+			"teamId",
+		]);
+		expect(many.source.issues).toHaveLength(60);
+		expect(many.queries).toBe(few.queries);
+		// No description travels: each issue costs a couple of hundred bytes, not ten thousand.
+		expect(many.bytes / 60).toBeLessThan(400);
+	});
 });
 
 describe("comments", () => {
@@ -3895,6 +3993,25 @@ describe("server-side clients", () => {
 		expect(await ids({ limit: 1 })).toHaveLength(1);
 	});
 
+	it("finds issues by 100 statuses and 100 cycles, more than the 100 values SQL binds", async () => {
+		const { workspace, admin } = await withTeam();
+		await admin.apply({
+			name: "issue.create",
+			args: { id: "i-1", teamId: TEAM_ID, title: "Write docs", status: "todo", sortOrder: "a0" },
+		});
+		const statuses = ["todo", ...Array.from({ length: 99 }, (_, n) => `other_${n}`)];
+		const cycleIds = Array.from({ length: 100 }, (_, n) => `cycle-${n}`);
+		const ids = async (query: Parameters<Workspace["issues"]>[0]) =>
+			(await workspace.issues(query)).map((issue) => issue.id);
+
+		// Each list was a bound value per item: 100 of them with the limit and the offset is 102.
+		expect(await ids({ statuses, limit: 10 })).toEqual(["i-1"]);
+		expect(await ids({ statuses, limit: 10, offset: 1 })).toEqual([]);
+		expect(await ids({ cycleIds, limit: 10 })).toEqual([]);
+		expect(await ids({ teamId: TEAM_ID, statuses, cycleIds, text: "docs", limit: 10 })).toEqual([]);
+		expect(await ids({ teamId: TEAM_ID, statuses, text: "docs", limit: 10 })).toEqual(["i-1"]);
+	});
+
 	it("finds issues by label, and lists labels", async () => {
 		const { workspace, admin } = await withTeam();
 		await admin.apply({
@@ -4385,6 +4502,17 @@ describe("search", () => {
 		expect((await page())?.version).toBeGreaterThan(first.version);
 	});
 
+	it("finds words of other scripts, typed composed or decomposed", async () => {
+		const { workspace, admin } = await withTeam();
+		const words = ["أحمد", "ที่อยู่", "김민준", "Андрей", "ガイド"];
+		for (const [n, word] of words.entries()) await issue(admin, `w-${n}`, `Ask ${word} today`);
+
+		for (const [n, word] of words.entries()) {
+			expect(await found(workspace, word), word).toEqual([`w-${n}`]);
+			expect(await found(workspace, word.normalize("NFD")), word).toEqual([`w-${n}`]);
+		}
+	});
+
 	it("finds issues by words in their key, title, description and comments", async () => {
 		const { workspace, admin } = await withTeam();
 		await issue(admin, "i-1", "Authentication fails on Safari");
@@ -4681,12 +4809,17 @@ describe("search", () => {
 			db.run(sql`drop table outbound_excluded_issues`);
 			db.run(sql`drop index comments_routed_idx`);
 			db.run(sql`alter table comments drop column routing`);
+			db.run(sql`alter table comments drop column via`);
+			db.run(sql`alter table comments drop column closed_at`);
+			db.run(sql`alter table oplog drop column quiet`);
 			db.run(sql`alter table comments drop column idempotency_fingerprint`);
 			db.run(sql`drop table flows_transitions`);
 			db.run(sql`drop table flows_release_links`);
 			db.run(sql`drop table issue_approvals`);
 			db.run(sql`drop table hold_state`);
 			db.run(sql`drop table holds`);
+			db.run(sql`alter table teams drop column time_zone`);
+			db.run(sql`drop table status_boards`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${search.when}`);
 			await migrate(db, migrations);
 		});
@@ -4756,12 +4889,18 @@ describe("search", () => {
 			db.run(sql`drop table outbound_excluded_issues`);
 			db.run(sql`drop index comments_routed_idx`);
 			db.run(sql`alter table comments drop column routing`);
+			db.run(sql`alter table comments drop column via`);
+			db.run(sql`alter table comments drop column closed_at`);
+			db.run(sql`alter table oplog drop column quiet`);
 			db.run(sql`alter table comments drop column idempotency_fingerprint`);
 			db.run(sql`drop table flows_transitions`);
 			db.run(sql`drop table flows_release_links`);
 			db.run(sql`drop table issue_approvals`);
 			db.run(sql`drop table hold_state`);
 			db.run(sql`drop table holds`);
+			db.run(sql`alter table pull_requests drop column revision`);
+			db.run(sql`alter table teams drop column time_zone`);
+			db.run(sql`drop table status_boards`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${apart.when}`);
 			await migrate(db, migrations);
 			return db.all<{ issueId: string; inline: number; apart: number }>(sql`

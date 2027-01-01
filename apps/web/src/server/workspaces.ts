@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import type { GatewayAuditEvent, MemberRole, PersonRole } from "@gateweave/track-protocol";
 import type { MemberProfile } from "@gateweave/track-sync-server";
 import { and, eq, gt, isNull, notExists } from "drizzle-orm";
+import { inviterMayInvite } from "./auth/invitations";
 import type { Database } from "./db";
 import { schema } from "./db";
 import { configuredJurisdiction, objectsIn } from "./jurisdiction";
@@ -171,14 +172,56 @@ export async function listWorkspaces(db: Database, userId: string): Promise<Work
 	return rows.map((row) => ({ ...row, role: toRole(row.role) }));
 }
 
-/** Pushes one user's current membership (or its absence) to the workspace's Durable Object. */
-export async function syncMembership(db: Database, workspaceId: string, userId: string) {
-	const row = await membershipQuery(db)
-		.where(and(eq(schema.member.organizationId, workspaceId), eq(schema.member.userId, userId)))
-		.get();
-	const stub = row ? workspaceStub(row) : await findWorkspaceStub(db, workspaceId);
-	if (row) await stub.syncMember(toProfile(row));
-	else await stub.removeMember(userId);
+/**
+ * Pushes one user's current membership (or its absence) to the workspace's Durable Object, and says
+ * whether they are a member. D1 is read again after the push: someone who left or came back in
+ * between is pushed again, so the object ends with what D1 says whatever order the pushes land in.
+ */
+export async function syncMembership(
+	db: Database,
+	workspaceId: string,
+	userId: string,
+): Promise<boolean> {
+	const current = () =>
+		membershipQuery(db)
+			.where(and(eq(schema.member.organizationId, workspaceId), eq(schema.member.userId, userId)))
+			.get();
+	let row = await current();
+	for (;;) {
+		const stub = row ? workspaceStub(row) : await findWorkspaceStub(db, workspaceId);
+		if (row) await stub.syncMember(toProfile(row));
+		else await stub.removeMember(userId);
+		const now = await current();
+		if (Boolean(now) === Boolean(row)) return Boolean(row);
+		row = now;
+	}
+}
+
+/**
+ * Hands the workspace the profile a request came with. If the object has the person as removed,
+ * either the request is older than the removal or the news of their return never arrived: D1 is
+ * asked again, and decides. Returns whether they are a member.
+ */
+export async function refreshMembership(db: Database, membership: Membership): Promise<boolean> {
+	const { workspaceId, profile } = membership;
+	if (await workspaceStub(membership).refreshMember(profile)) return true;
+	return syncMembership(db, workspaceId, profile.id);
+}
+
+/** What the workspace answers a write by someone it does not have as a member. */
+const NOT_A_MEMBER = "Not a workspace member";
+
+/** Makes a member's write, and makes it again if the object had yet to hear that they came back. */
+export async function asMember<T extends { ok: boolean }>(
+	db: Database,
+	membership: Membership,
+	write: () => Promise<T>,
+): Promise<T> {
+	const result = await write();
+	if (result.ok || !("message" in result) || result.message !== NOT_A_MEMBER) return result;
+	return (await syncMembership(db, membership.workspaceId, membership.profile.id))
+		? write()
+		: result;
 }
 
 /** Tells a workspace of a change made in D1, for its audit log. */
@@ -191,7 +234,7 @@ export async function reportAudit(db: Database, workspaceId: string, event: Gate
 /** Pushes a user's profile to every workspace they belong to. */
 export async function syncUserEverywhere(db: Database, userId: string) {
 	const rows = await membershipQuery(db).where(eq(schema.member.userId, userId)).all();
-	await Promise.all(rows.map((row) => workspaceStub(row).syncMember(toProfile(row))));
+	await Promise.all(rows.map((row) => workspaceStub(row).refreshMember(toProfile(row))));
 }
 
 /** Closes the user's sync sockets opened with any of these sessions, in every workspace. */
@@ -221,7 +264,7 @@ export interface InvitationPreview {
 }
 
 /**
- * A pending, unexpired invitation, with what its recipient needs to decide before signing in.
+ * A pending, unexpired invitation whose sender may still invite, with what its recipient needs to decide before signing in.
  * The id is the secret here, just as it is in the invitation link.
  */
 export async function findPendingInvitation(
@@ -245,6 +288,7 @@ export async function findPendingInvitation(
 				eq(schema.invitation.id, invitationId),
 				eq(schema.invitation.status, "pending"),
 				gt(schema.invitation.expiresAt, new Date()),
+				inviterMayInvite,
 			),
 		)
 		.get();

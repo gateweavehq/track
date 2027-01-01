@@ -3,12 +3,15 @@ import {
 	addDays,
 	dayIn,
 	daysBetween,
-	type Issue,
+	type InsightIssue,
 	isClosedCategory,
 	type StatusCategory,
+	type Team,
+	teamTimeZone,
 	type WorkflowStatus,
 } from "@gateweave/track-protocol";
-import { z } from "zod";
+import * as v from "valibot";
+import { lenient } from "./server-input";
 import { type StatusMap, statusOf, teamStatuses } from "./statuses";
 
 // Insights into a team's or a project's issues, worked out from the local copy: nothing here asks the server, so they show
@@ -25,18 +28,18 @@ export type InsightRange = (typeof INSIGHT_RANGES)[number];
  * (twelve weeks unless it says), and optionally only the issues with a label or an assignee
  * (`none` for unassigned ones). Anything it does not understand is dropped, not refused.
  */
-export const insightSearch = z.object({
-	weeks: z.literal(INSIGHT_RANGES).optional().catch(undefined),
-	label: z.string().min(1).max(64).optional().catch(undefined),
-	assignee: z.string().min(1).max(64).optional().catch(undefined),
+export const insightSearch = v.object({
+	weeks: lenient(v.picklist(INSIGHT_RANGES)),
+	label: lenient(v.pipe(v.string(), v.minLength(1), v.maxLength(64))),
+	assignee: lenient(v.pipe(v.string(), v.minLength(1), v.maxLength(64))),
 });
-export type InsightSearch = z.infer<typeof insightSearch>;
+export type InsightSearch = v.InferOutput<typeof insightSearch>;
 
 /** The assignee filter's value for issues assigned to no one. */
 export const UNASSIGNED = "none";
 
 /** Whether an issue is among those an insights page's filters keep. */
-export function matchesInsightSearch(issue: Issue, search: InsightSearch): boolean {
+export function matchesInsightSearch(issue: InsightIssue, search: InsightSearch): boolean {
 	if (search.label !== undefined && !issue.labelIds.includes(search.label)) return false;
 	if (search.assignee === undefined) return true;
 	return search.assignee === UNASSIGNED
@@ -82,7 +85,7 @@ export interface TeamInsights extends Insights {
 }
 
 interface InsightOptions {
-	issues: Iterable<Issue>;
+	issues: Iterable<InsightIssue>;
 	activities: Iterable<Activity>;
 	statuses: StatusMap;
 	timeZone: string;
@@ -147,9 +150,9 @@ function insightsOf({
 	timeZone,
 	now,
 	weeks: count,
-}: InsightOptions): Insights & { openIssues: Issue[] } {
+}: InsightOptions): Insights & { openIssues: InsightIssue[] } {
 	// History names statuses by key, which each team has its own of.
-	const categoryOf = (issue: Issue, status: string): StatusCategory =>
+	const categoryOf = (issue: InsightIssue, status: string): StatusCategory =>
 		statusOf(statuses, { teamId: issue.teamId, status }).category;
 	const first = addDays(weekStart(dayIn(timeZone, now)), -7 * (count - 1));
 	const weeks: InsightWeek[] = Array.from({ length: count }, (_, index) => ({
@@ -176,7 +179,7 @@ function insightsOf({
 	}
 
 	const cycleTimes: number[] = [];
-	const open: Issue[] = [];
+	const open: InsightIssue[] = [];
 	for (const issue of scope) {
 		const created = weekOf(issue.createdAt);
 		if (created) created.created += 1;
@@ -233,6 +236,23 @@ function insightsOf({
 	};
 }
 
+/**
+ * The one time zone the teams of these issues count days in, or null where they differ or a team
+ * has none. A project has no zone of its own. Requests still in intake do not count, as in the
+ * insights themselves; an archived issue's slim row has no `intake`, as none is a request.
+ */
+export function sharedZone(
+	issues: Iterable<Pick<InsightIssue, "teamId"> & Partial<Pick<InsightIssue, "intake">>>,
+	teams: ReadonlyMap<string, Pick<Team, "cycles" | "timeZone">>,
+): string | null {
+	const zones = new Set<string | null>();
+	for (const { teamId, intake } of issues) {
+		if (!intake) zones.add(teamTimeZone(teams.get(teamId)));
+	}
+	const [zone = null] = zones;
+	return zones.size === 1 ? zone : null;
+}
+
 /** The Monday on or before `day`. */
 export function weekStart(day: string): string {
 	const [year = 1970, month = 1, date = 1] = day.split("-").map(Number);
@@ -255,8 +275,8 @@ export function formatDays(days: number): string {
 }
 
 function countBy<T>(
-	issues: readonly Issue[],
-	keys: (issue: Issue) => readonly T[],
+	issues: readonly InsightIssue[],
+	keys: (issue: InsightIssue) => readonly T[],
 ): Map<T, number> {
 	const counts = new Map<T, number>();
 	for (const issue of issues) {

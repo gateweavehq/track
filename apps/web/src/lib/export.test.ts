@@ -433,6 +433,23 @@ describe("workspaceToJson", () => {
 		expect(JSON.parse(text).teams[0]).toMatchObject({ id: "t1", key: "ENG", name: "Engineering" });
 	});
 
+	it("carries status boards only in a whole-workspace export, never in a team's", () => {
+		const boards = [
+			{
+				key: "nightly",
+				title: "Nightly import",
+				asOf: 1,
+				sections: [{ title: "Steps", rows: [{ state: "ok" as const, title: "r" }] }],
+				updatedAt: 1,
+			},
+		];
+		const withBoards = { ...full, statusBoards: boards };
+		const whole = JSON.parse(workspaceToJson(withBoards));
+		expect(whole.statusBoards).toEqual(boards);
+		const oneTeam = JSON.parse(workspaceToJson(withBoards, "t1"));
+		expect(oneTeam).not.toHaveProperty("statusBoards");
+	});
+
 	it("is a tab-indented document of the protocol's shapes", () => {
 		const text = workspaceToJson(full, null, new Date("2026-10-30T13:00:00Z"));
 		expect(text).toContain('\n\t"format": "gateweave-track-export"');

@@ -1,4 +1,4 @@
-import { addDays, atHour, CLOSED_CATEGORIES, dayIn } from "@gateweave/track-protocol";
+import { addDays, atHour, CLOSED_CATEGORIES, dayIn, teamTimeZone } from "@gateweave/track-protocol";
 import { and, eq, gte, isNotNull, isNull, notInArray } from "drizzle-orm";
 import * as schema from "./db/schema";
 import { remindAssignees } from "./inbox";
@@ -8,7 +8,7 @@ import type { ChangeEvent } from "./webhooks";
 
 /**
  * Due-date reminders. On the day an open issue is due, from {@link REMINDER_HOUR} in its team's
- * time zone (the one its cycles follow, or UTC), Track tells its assignee. An issue reminds once
+ * time zone (or UTC where it has none), Track tells its assignee. An issue reminds once
  * per due date: moving the date reminds again on the new one, and a day that passed without a
  * reminder, as when the date was set after it, reminds nobody. The alarm plans the next reminder
  * as it plans cycle boundaries.
@@ -75,6 +75,7 @@ function pending(db: Db, now: number): Reminder[] {
 			memberId: schema.issues.assigneeId,
 			dueOn: schema.issues.dueDate,
 			cycles: schema.teams.cycles,
+			timeZone: schema.teams.timeZone,
 			reminded: schema.dueReminders.dueOn,
 		})
 		.from(schema.issues)
@@ -97,9 +98,9 @@ function pending(db: Db, now: number): Reminder[] {
 		)
 		.all();
 	const reminders: Reminder[] = [];
-	for (const { issueId, memberId, dueOn, cycles, reminded } of rows) {
+	for (const { issueId, memberId, dueOn, cycles, timeZone, reminded } of rows) {
 		if (memberId === null || dueOn === null || reminded === dueOn) continue;
-		const zone = cycles?.timeZone ?? "UTC";
+		const zone = teamTimeZone({ cycles, timeZone }) ?? "UTC";
 		const today = dayIn(zone, now);
 		if (dueOn < today) continue;
 		reminders.push({ issueId, memberId, dueOn, at: atHour(zone, dueOn, REMINDER_HOUR), today });

@@ -1,18 +1,22 @@
+import { env, waitUntil } from "cloudflare:workers";
 import type { MutationInput } from "@gateweave/track-protocol";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import type { IssueQuery } from "@gateweave/track-sync-server";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { createDpopReplayStore, DPOP_SIGNING_ALGORITHMS } from "better-auth/oauth2";
 import type { JWTPayload } from "jose";
+import * as v from "valibot";
 import { db, externalMcpResource, getAuth, idIssuer, mcpResource } from "../auth";
 import { findAgentByKey, isAgentKey } from "../auth/agents";
 import { MCP_SCOPE } from "../auth/config";
 import { hasConsent } from "../auth/grants";
 import { readText } from "../body";
 import { type UploadAsker, uploadAddress } from "../files";
-import { findMembership, listWorkspaces, workspaceStub } from "../workspaces";
+import { asMember, findMembership, listWorkspaces, workspaceStub } from "../workspaces";
+import { figuresFor } from "./figures";
 import {
 	MACHINE_READ_SCOPE,
+	MachineKeysUnavailable,
 	type MachineWorkspace,
 	MissingReadScope,
 	machineRowsSchema,
@@ -21,7 +25,9 @@ import {
 	verifyMachineToken,
 } from "./machine";
 import { protectResource } from "./protect";
+import { redactDirectory } from "./redact";
 import { agentRunGroup } from "./run-group";
+import { limitToTeams } from "./team-limit";
 import {
 	createTrackServer,
 	type TrackAccess,
@@ -78,16 +84,18 @@ const protectedHandler = mcpResource ? protect(mcpResource) : null;
 
 function protect(resource: string) {
 	const origin = new URL(resource).origin;
+	const figures = figuresFor(env, waitUntil);
 	const mcpHandler = createMcpHandler(async ({ authInfo }) => {
 		const machineClientId = authInfo?.extra?.machineClientId;
 		if (typeof machineClientId === "string") {
-			const rows = machineRowsSchema.parse(
+			const rows = v.parse(
+				machineRowsSchema,
 				JSON.parse(
 					typeof authInfo?.extra?.machineRows === "string" ? authInfo.extra.machineRows : "[]",
 				),
 			);
 			if (rows.length === 0) throw new Error("Machine client is not allowed in any workspace");
-			return createTrackServer(machineAccessFor(machineClientId, rows, origin));
+			return createTrackServer(machineAccessFor(machineClientId, rows, origin), { figures });
 		}
 		const userId = authInfo?.extra?.userId;
 		// protectResource only lets verified tokens through, and they always carry both, as do
@@ -96,8 +104,15 @@ function protect(resource: string) {
 			throw new Error("MCP request without verified credentials");
 		}
 		const { workspaceId, slug, keyId, undoGroup } = authInfo.extra ?? {};
+		const teamIds = authInfo.extra?.teamIds;
 		const only =
-			typeof workspaceId === "string" && typeof slug === "string" ? { workspaceId, slug } : null;
+			typeof workspaceId === "string" && typeof slug === "string"
+				? {
+						workspaceId,
+						slug,
+						teamIds: Array.isArray(teamIds) ? (teamIds as string[]) : null,
+					}
+				: null;
 		// What an upload address is later checked against: the agent's key, or the one approval the
 		// OAuth client's access rests on, with the expiry of the credential verified for this call.
 		// A credential with no verified expiry gets one in the past, so its addresses never work.
@@ -123,6 +138,7 @@ function protect(resource: string) {
 				asker,
 				typeof undoGroup === "string" ? undoGroup : undefined,
 			),
+			{ figures },
 		);
 	});
 
@@ -158,6 +174,7 @@ function protect(resource: string) {
 					workspaceId: agent.workspaceId,
 					slug: agent.slug,
 					keyId: agent.keyId,
+					teamIds: agent.teamIds,
 					undoGroup: await agentRunGroup(request, agent),
 				},
 			},
@@ -248,6 +265,16 @@ function protect(resource: string) {
 						{ status: 403 },
 					);
 				}
+				// Not a 401: that would tell the client its token is bad.
+				if (error instanceof MachineKeysUnavailable) {
+					console.error("mcp: machine token keys could not be reached", {
+						cause: error.cause instanceof Error ? error.cause.name : typeof error.cause,
+					});
+					return Response.json(
+						{ jsonrpc: "2.0", error: { code: -32000, message: error.message }, id: null },
+						{ status: 503, headers: { "Retry-After": "60" } },
+					);
+				}
 				throw error;
 			}
 		}
@@ -287,7 +314,7 @@ export function accessFor(
 	userId: string,
 	oauthClientId: string,
 	origin: string,
-	only: { workspaceId: string; slug: string } | null,
+	only: { workspaceId: string; slug: string; teamIds?: readonly string[] | null } | null,
 	asker: () => Promise<UploadAsker>,
 	undoGroup?: string,
 ): TrackAccess {
@@ -304,14 +331,16 @@ export function accessFor(
 			const membership = await findMembership(db, slug, userId);
 			if (!membership || (only && membership.workspaceId !== only.workspaceId)) return null;
 			const stub = workspaceStub(membership);
+			// An empty list is a limit to nothing, never no limit.
+			const teamIds = only?.teamIds ?? undefined;
 			const access: WorkspaceAccess = {
 				slug,
 				me: membership.profile,
 				directory: () => stub.directory(),
 				issues: (query: IssueQuery) => stub.issues(query),
 				issuePage: (query, version) => stub.issuePage(query, version),
-				changes: (since, limit) => stub.changes(since, limit),
-				waiting: (limit, after) => stub.waiting(membership.profile.id, limit, after),
+				changes: (since, limit) => stub.changes(since, limit, teamIds),
+				waiting: (limit, after) => stub.waiting(membership.profile.id, limit, after, teamIds),
 				issue: (id) => stub.issue(id),
 				issueByKey: (teamKey, number) => stub.issueByKey(teamKey, number),
 				comments: (issueId) => stub.comments(issueId),
@@ -332,9 +361,20 @@ export function accessFor(
 				submitPosition: (input) => stub.submitPosition(membership.profile, input),
 				getPanel: (input) => stub.getPanel(membership.profile, input),
 				mutate: (mutation: MutationInput) =>
-					stub.mutate(membership.profile, clientId, uuidv7(), mutation, undoGroup),
+					asMember(db, membership, async () =>
+						stub.mutate(membership.profile, clientId, uuidv7(), mutation, undoGroup, "mcp"),
+					),
+				fileReport: (mutation: MutationInput) =>
+					asMember(db, membership, async () =>
+						stub.fileRequestOnce(membership.profile, clientId, uuidv7(), mutation),
+					),
 			};
-			return access;
+			return teamIds
+				? limitToTeams(access, teamIds, {
+						projectTeams: async () => stub.projectTeams(),
+						commentTeam: async (id) => stub.commentTeam(id),
+					})
+				: access;
 		},
 	};
 }
@@ -396,7 +436,8 @@ function machineAccessFor(clientId: string, rows: MachineWorkspace[], origin: st
 			const access: WorkspaceAccess = {
 				slug,
 				me: profile,
-				directory: () => stub.directory(),
+				// A machine reader is not a member, and reads no one's address.
+				directory: async () => redactDirectory(await stub.directory()),
 				// Only members can receive requests. The synthetic machine ID is for display only.
 				waiting: async (_limit, after) =>
 					after === undefined ? { items: [], nextCursor: null } : null,

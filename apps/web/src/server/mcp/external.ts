@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import type { Directory } from "@gateweave/track-sync-server";
 import { type CallToolResult, createMcpHandler } from "@modelcontextprotocol/server";
@@ -14,6 +13,7 @@ import type { UploadAsker } from "../files";
 import { allowExternalMcpCall, allowExternalMcpRefusalAudit } from "../rate-limit";
 import { accessFor } from "./index";
 import { protectResource } from "./protect";
+import { redactDirectory } from "./redact";
 import { createTrackServer, type TrackAccess, type WorkspaceAccess } from "./tools";
 
 const EXTERNAL_MCP_PATH = "/mcp/external";
@@ -311,16 +311,6 @@ function externalWorkspace(workspace: WorkspaceAccess): WorkspaceAccess {
 	return {
 		...workspace,
 		directory: async () => redactDirectory(await workspace.directory()),
-	};
-}
-
-function redactDirectory(directory: Directory): Directory {
-	return {
-		...directory,
-		members: directory.members.map((member) => ({
-			...member,
-			email: `member-${createHash("sha256").update(member.id).digest("hex").slice(0, 12)}@redacted.invalid`,
-		})),
 	};
 }
 

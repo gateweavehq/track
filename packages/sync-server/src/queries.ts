@@ -4,6 +4,7 @@ import {
 	type CommentRouting,
 	type Cycle,
 	compareStatuses,
+	type InsightIssue,
 	type Issue,
 	type IssueRelation,
 	type IssueStatus,
@@ -20,6 +21,7 @@ import {
 import {
 	and,
 	asc,
+	type Column,
 	count,
 	desc,
 	eq,
@@ -39,6 +41,9 @@ import {
 	matchExpression,
 	matches,
 	RANK,
+	RUN_SCRIPT,
+	runTokens,
+	withoutRunTokens,
 } from "./search";
 import {
 	type Db,
@@ -58,11 +63,14 @@ import {
 	toTeam,
 	toTemplate,
 } from "./state";
+import { type RequestDecision, requestDecisions } from "./waiting";
 
 // Reads for server-side clients, which ask for a slice of the workspace instead of a replica.
 
 export interface IssueQuery {
 	teamId?: string | undefined;
+	/** Only issues of these teams, as a reader limited to teams gets. None means no issues. */
+	teamIds?: readonly string[] | undefined;
 	statuses?: readonly IssueStatus[] | undefined;
 	/** A member's id, or null for unassigned issues. */
 	assigneeId?: string | null | undefined;
@@ -172,6 +180,11 @@ export function findIssuePage(db: Db, query: IssueQuery): IssuePage {
 	};
 }
 
+/** Whether the column holds one of these values, given as one bound JSON array. */
+export function isOneOf(column: Column, values: readonly string[]): SQL {
+	return sql`${column} in (select value from json_each(${JSON.stringify([...new Set(values)])}))`;
+}
+
 function findIssueRows(
 	db: Db,
 	query: IssueQuery,
@@ -180,7 +193,10 @@ function findIssueRows(
 ): schema.IssueRow[] {
 	const filters: SQL[] = [isNull(schema.issues.deletedAt)];
 	if (query.teamId !== undefined) filters.push(eq(schema.issues.teamId, query.teamId));
-	if (query.statuses?.length) filters.push(inArray(schema.issues.status, [...query.statuses]));
+	if (query.teamIds !== undefined) filters.push(isOneOf(schema.issues.teamId, query.teamIds));
+	// Each list is one bound value: SQL in a Durable Object takes at most 100, and 100 statuses
+	// with 100 cycles, the limit and the offset are more.
+	if (query.statuses?.length) filters.push(isOneOf(schema.issues.status, query.statuses));
 	if (query.assigneeId === null) filters.push(isNull(schema.issues.assigneeId));
 	else if (query.assigneeId !== undefined) {
 		filters.push(eq(schema.issues.assigneeId, query.assigneeId));
@@ -188,7 +204,7 @@ function findIssueRows(
 	if (query.projectId !== undefined) filters.push(eq(schema.issues.projectId, query.projectId));
 	if (query.cycleIds !== undefined) {
 		filters.push(
-			query.cycleIds.length > 0 ? inArray(schema.issues.cycleId, [...query.cycleIds]) : sql`0`,
+			query.cycleIds.length > 0 ? isOneOf(schema.issues.cycleId, query.cycleIds) : sql`0`,
 		);
 	}
 	if (query.parentId !== undefined) filters.push(eq(schema.issues.parentId, query.parentId));
@@ -219,6 +235,51 @@ function findIssueRows(
 	// Text without a single word, such as "?!", has nothing to match.
 	const expression = matchExpression(text);
 	if (!expression) return [];
+
+	// A word of Chinese, Japanese, Thai, Burmese or Arabic rarely starts the run the index made of
+	// it, and FTS5 knows no inside-match: for these the words are looked for inside the raw text
+	// instead. The scan is bounded by the workspace's size — this Durable Object holds only its own
+	// workspace — and by the filters above; a token is sought in the title, the description and the
+	// comments, and every token must be found. The query's other words, such as a key or a Latin word,
+	// are found as in any other search. No bm25 here: most recently updated first.
+	const tokens = runTokens(text);
+	if (tokens.some((token) => RUN_SCRIPT.test(token))) {
+		const inside = tokens.filter((token) => RUN_SCRIPT.test(token));
+		const others = withoutRunTokens(text);
+		const otherWords = matchExpression(others);
+		if (otherWords) {
+			const withComments = JSON.stringify([...commentMatches(db, others).keys()]);
+			const indexed = db
+				.select({ id: issueSearchDocs.issueId })
+				.from(issueSearch)
+				.innerJoin(issueSearchDocs, eq(issueSearchDocs.id, issueSearch.rowid))
+				.where(matches(otherWords));
+			filters.push(
+				sql`(${inArray(schema.issues.id, indexed)} or ${schema.issues.id} in (select value from json_each(${withComments})))`,
+			);
+		}
+		const holds = inside.map(
+			(token) => sql`(
+				instr(lower(${schema.issues.title}), lower(${token})) > 0
+				or instr(lower(coalesce(${schema.issues.description}, '')), lower(${token})) > 0
+				or exists (
+					select 1 from ${schema.comments}
+					where ${schema.comments.issueId} = ${schema.issues.id}
+						and ${schema.comments.deletedAt} is null
+						and instr(lower(${schema.comments.body}), lower(${token})) > 0
+				)
+			)`,
+		);
+		return db
+			.select()
+			.from(schema.issues)
+			.where(and(...filters, ...holds))
+			.orderBy(desc(schema.issues.updatedAt), schema.issues.id)
+			.limit(limit)
+			.offset(offset)
+			.all();
+	}
+
 	const found = db
 		.select({ issue: schema.issues })
 		.from(issueSearch)
@@ -267,6 +328,33 @@ function findIssueRows(
 		if (found.length === limit) break;
 	}
 	return found;
+}
+
+/**
+ * The id of a request still waiting in a team's intake with this title, ignoring ASCII case and
+ * the title's outer spaces; the oldest if there are several. Every waiting request is looked at,
+ * however many there are: the index on team and number narrows the rows to the team's.
+ */
+export function findWaitingRequestByTitle(
+	db: Db,
+	teamId: string,
+	title: string,
+): string | undefined {
+	return db
+		.select({ id: schema.issues.id })
+		.from(schema.issues)
+		.where(
+			and(
+				eq(schema.issues.teamId, teamId),
+				eq(schema.issues.intake, true),
+				isNull(schema.issues.archivedAt),
+				isNull(schema.issues.deletedAt),
+				sql`trim(${schema.issues.title}) = ${title.trim()} collate nocase`,
+			),
+		)
+		.orderBy(asc(schema.issues.createdAt), schema.issues.id)
+		.limit(1)
+		.get()?.id;
 }
 
 export function findIssueById(db: Db, id: string): Issue | undefined {
@@ -318,17 +406,27 @@ export type InsightScope = { teamId: string } | { projectId: string };
 export function findInsightSource(
 	db: Db,
 	scope: InsightScope,
-): { issues: Issue[]; activities: Activity[] } {
+): { issues: InsightIssue[]; activities: Activity[] } {
 	const inScope =
 		"teamId" in scope
 			? eq(schema.issues.teamId, scope.teamId)
 			: eq(schema.issues.projectId, scope.projectId);
-	const issues = db
-		.select()
+	// Only the fields insights read, in one query: no description, no field stamps, and no
+	// protection lookup per issue (WEB-352).
+	const issues: InsightIssue[] = db
+		.select({
+			id: schema.issues.id,
+			teamId: schema.issues.teamId,
+			projectId: schema.issues.projectId,
+			status: schema.issues.status,
+			assigneeId: schema.issues.assigneeId,
+			labelIds: schema.issues.labelIds,
+			createdAt: schema.issues.createdAt,
+			intake: schema.issues.intake,
+		})
 		.from(schema.issues)
 		.where(and(inScope, isNull(schema.issues.deletedAt)))
-		.all()
-		.map((row) => toIssue(row, isOutboundExcluded(db, row.id)));
+		.all();
 	const activities = db
 		.select({ activity: schema.activities })
 		.from(schema.activities)
@@ -346,15 +444,32 @@ export function findInsightSource(
 }
 
 /** A live issue's comments, oldest first. Empty for a deleted or unknown issue. */
-export function findComments(db: Db, issueId: string): (Comment & { routing?: CommentRouting })[] {
+export type CommentWithRouting = Comment & {
+	routing?: CommentRouting;
+	/** For a request that asks for a reply: where it stands and what closed it. */
+	decision?: RequestDecision;
+};
+
+export function findComments(db: Db, issueId: string): CommentWithRouting[] {
 	if (!findIssueById(db, issueId)) return [];
-	return db
+	const rows = db
 		.select()
 		.from(schema.comments)
 		.where(and(eq(schema.comments.issueId, issueId), isNull(schema.comments.deletedAt)))
 		.orderBy(asc(schema.comments.createdAt), asc(schema.comments.id))
-		.all()
-		.map((row) => ({ ...toComment(row), ...(row.routing && { routing: row.routing }) }));
+		.all();
+	const decisions = requestDecisions(
+		db,
+		rows.filter((row) => row.routing?.requires_reply).map((row) => row.id),
+	);
+	return rows.map((row) => {
+		const decision = decisions.get(row.id);
+		return {
+			...toComment({ ...row, via: null }),
+			...(row.routing && { routing: row.routing }),
+			...(row.routing?.requires_reply && decision && { decision }),
+		};
+	});
 }
 
 /** A live project's updates, the latest first. */
@@ -397,6 +512,33 @@ export function findRelations(db: Db, issueId: string): IssueRelation[] {
 		.orderBy(asc(schema.relations.createdAt), asc(schema.relations.id))
 		.all()
 		.map(toRelation);
+}
+
+/** The teams that have a live issue in each project, by project id. */
+export function findProjectTeams(db: Db): Map<string, string[]> {
+	// A Map: a project's id is the caller's own and may be "constructor" or "__proto__".
+	const teams = new Map<string, string[]>();
+	for (const { projectId, teamId } of db
+		.selectDistinct({ projectId: schema.issues.projectId, teamId: schema.issues.teamId })
+		.from(schema.issues)
+		.where(and(isNotNull(schema.issues.projectId), isNull(schema.issues.deletedAt)))
+		.all()) {
+		if (projectId === null) continue;
+		const found = teams.get(projectId);
+		if (found) found.push(teamId);
+		else teams.set(projectId, [teamId]);
+	}
+	return teams;
+}
+
+/** The team of the issue a comment is on, deleted or not; undefined for no such comment. */
+export function findCommentTeam(db: Db, commentId: string): string | undefined {
+	return db
+		.select({ teamId: schema.issues.teamId })
+		.from(schema.comments)
+		.innerJoin(schema.issues, eq(schema.issues.id, schema.comments.issueId))
+		.where(eq(schema.comments.id, commentId))
+		.get()?.teamId;
 }
 
 /** The largest sort order in use, so a new issue can go after every other one. */

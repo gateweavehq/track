@@ -236,6 +236,7 @@ const pullRequest = {
 		merged_at: null,
 		head: { ref: "eng-1-fix-login" },
 		user: { login: "octocat" },
+		author_association: "MEMBER",
 		created_at: "2026-10-31T09:00:00Z",
 	},
 };
@@ -268,6 +269,58 @@ describe("installing the GitHub App", () => {
 		expect(await elsewhere.text()).toContain("not yours");
 
 		expect(await connections()).toEqual([]);
+	});
+
+	it("sends the admin back to settings when GitHub is down, slow or has used the code", async () => {
+		let answer: ((url: URL) => Promise<Response> | undefined) | undefined;
+		const main = track;
+		const broken = await startTrack(origin, {
+			outbound: async (_request, url) => answer?.(url),
+		});
+		track = broken;
+		try {
+			const admin = await signUp("Noor", "noor@track.test", "owner");
+			const created = await authApi(
+				"/organization/create",
+				{ name: "Down", slug: "down" },
+				admin.cookie,
+			);
+			const workspace = ((await created.json()) as { id: string }).id;
+			const attempt = async () => {
+				const response = await connect(admin.cookie, 91, {
+					installState: state(admin.id, { workspace }),
+				});
+				return { status: response.status, text: await response.text() };
+			};
+			const exchange = (response: () => Promise<Response>) => (url: URL) =>
+				url.pathname === "/login/oauth/access_token" ? response() : undefined;
+
+			for (const status of [429, 503]) {
+				answer = exchange(async () => new Response("later", { status }));
+				const result = await attempt();
+				expect(result.status).toBe(502);
+				expect(result.text).toContain("Start again from");
+				expect(result.text).not.toContain("Try again");
+			}
+			// A reload spends the code a second time.
+			answer = exchange(async () => Response.json({ error: "bad_verification_code" }));
+			const spent = await attempt();
+			expect(spent.status).toBe(403);
+			expect(spent.text).toContain("Start again from");
+			expect(spent.text).not.toContain("not yours");
+
+			// Never answers while the admin waits.
+			answer = (url) =>
+				url.host === "api.github.com"
+					? new Promise((resolve) => setTimeout(() => resolve(Response.json({})), 20_000))
+					: undefined;
+			const started = Date.now();
+			expect((await attempt()).status).toBe(502);
+			expect(Date.now() - started).toBeLessThan(18_000);
+		} finally {
+			track = main;
+			await broken.dispose();
+		}
 	});
 
 	it("says an installation that waits for approval needs it first", async () => {

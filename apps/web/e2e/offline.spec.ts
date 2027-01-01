@@ -86,3 +86,32 @@ test("signing out forgets the workspace on this device", async ({ page, context,
 	await expect(cold.getByRole("button", { name })).toBeHidden();
 	await expect(syncBadge(cold)).toBeHidden();
 });
+
+test("a sign-out that did not work says so and keeps the workspace on this device", async ({
+	page,
+}) => {
+	const { name } = await startWorkspace(page);
+	const title = unique("Still here");
+	await createIssue(page, title);
+	await expect(syncBadge(page)).toHaveText("Live");
+
+	// No answer, and an answer that is an error.
+	for (const answer of ["none", "error"]) {
+		await page.route(
+			"**/api/auth/sign-out",
+			(route) => (answer === "none" ? route.abort() : route.fulfill({ status: 500, body: "" })),
+			{ times: 1 },
+		);
+		await page.getByRole("button", { name }).click();
+		await page.getByRole("menuitem", { name: "Sign out" }).click();
+		await expect(page.getByText("Could not sign out").first()).toBeVisible();
+		await expect(issueRow(page, title)).toBeVisible();
+		// The replica is still open and still syncs.
+		await expect(syncBadge(page)).toHaveText("Live");
+		await page.reload();
+	}
+
+	await page.getByRole("button", { name }).click();
+	await page.getByRole("menuitem", { name: "Sign out" }).click();
+	await expect(page).toHaveURL(/\/login/);
+});

@@ -8,12 +8,15 @@ import { VerifyEmailButton } from "#/components/verify-email";
 import { authClient } from "#/lib/auth-client";
 import { formatRelative } from "#/lib/dates";
 import type { LegalLinks as LegalLinksType } from "#/lib/legal";
+import { loadFresh } from "#/lib/load-fresh";
 import { forgetEverything } from "#/lib/replica";
 import { useDocumentTitle } from "#/lib/title";
 import type { InvitationPreview } from "#/server/workspaces";
 
 export interface InvitationPreviewResult {
 	invitation: InvitationPreview | null;
+	/** Whether it ended because its sender may not invite any more. */
+	inviterGone: boolean;
 	viewer: { email: string; emailVerified: boolean } | null;
 	verificationRequired: boolean;
 }
@@ -22,7 +25,6 @@ export function InvitationResult({
 	invitationId,
 	preview,
 	legal,
-	linkError,
 	returnTo,
 	handoffFailed = false,
 	onFinished,
@@ -30,7 +32,6 @@ export function InvitationResult({
 	invitationId: string;
 	preview: InvitationPreviewResult;
 	legal: LegalLinksType | undefined;
-	linkError?: string | undefined;
 	returnTo: string;
 	handoffFailed?: boolean;
 	onFinished?: () => void;
@@ -42,8 +43,9 @@ export function InvitationResult({
 		return (
 			<InvitationCard legal={legal} title="This invitation is no longer valid">
 				<p className="text-sm text-muted-foreground">
-					It may have expired, been revoked or already been used. Ask whoever invited you for a new
-					link.
+					{preview.inviterGone
+						? "The person who invited you can no longer invite people to this workspace. Ask someone there for a new invitation."
+						: "It may have expired, been revoked or already been used. Ask whoever invited you for a new link."}
 				</p>
 				<Button asChild variant="outline" className="w-full">
 					<Link to="/">Go to Gateweave Track</Link>
@@ -58,7 +60,6 @@ export function InvitationResult({
 			viewer={viewer}
 			verificationRequired={verificationRequired}
 			legal={legal}
-			linkError={linkError}
 			returnTo={returnTo}
 			handoffFailed={handoffFailed}
 			onFinished={onFinished}
@@ -72,7 +73,6 @@ function ValidInvitation({
 	viewer,
 	verificationRequired,
 	legal,
-	linkError,
 	returnTo,
 	handoffFailed,
 	onFinished,
@@ -82,7 +82,6 @@ function ValidInvitation({
 	viewer: { email: string; emailVerified: boolean } | null;
 	verificationRequired: boolean;
 	legal: LegalLinksType | undefined;
-	linkError?: string | undefined;
 	returnTo: string;
 	handoffFailed: boolean;
 	onFinished?: () => void;
@@ -115,11 +114,13 @@ function ValidInvitation({
 			}
 			// Replicas are cached per user; leave nothing behind for the next account.
 			await forgetEverything();
-			await router.invalidate();
-			await router.navigate({
-				to: "/login",
-				search: { redirect: returnTo, email: invitation.email },
-			});
+			// A full load, so nothing the router kept for the last account shows to the next one.
+			loadFresh(
+				router.buildLocation({
+					to: "/login",
+					search: { redirect: returnTo, email: invitation.email },
+				}).href,
+			);
 		} catch {
 			toast.error("Could not switch account", {
 				description: "Check your connection and try again.",
@@ -175,7 +176,6 @@ function ValidInvitation({
 				{intro}
 				{handoffWarning}
 				<p className="text-sm">
-					{linkError ? "That link has expired or was already used. " : ""}
 					To join, confirm that {invitation.email} is yours. We email it a link that brings you back
 					here.
 				</p>

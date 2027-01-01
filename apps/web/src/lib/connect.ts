@@ -1,7 +1,8 @@
 import { SOURCE_THRESHOLDS } from "@gateweave/track-protocol";
 import { createIsomorphicFn, createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
-import { z } from "zod";
+import * as v from "valibot";
+import { rejectArrays, serverInput } from "./server-input";
 
 export type { Approval, ConnectOffer } from "#/server/connect";
 
@@ -12,11 +13,11 @@ export const rawConnectQuery = createIsomorphicFn()
 	.server(() => new URL(getRequest().url).search)
 	.client(() => window.location.search);
 
-const query = z.string().max(8192);
+const query = v.pipe(v.string(), v.maxCodePoints(8192));
 
 /** What the page shows: the request, checked, and the workspaces the person may add an agent to. */
 export const getConnectOffer = createServerFn({ method: "GET" })
-	.validator(query)
+	.validator(serverInput(query))
 	.handler(async ({ data }) => {
 		const { connectOffer } = await import("#/server/connect");
 		return connectOffer(data, getRequest());
@@ -24,7 +25,7 @@ export const getConnectOffer = createServerFn({ method: "GET" })
 
 /** The teams of a workspace the person is an owner or admin of, for the choice of one. */
 export const getConnectTeams = createServerFn({ method: "GET" })
-	.validator(z.string().min(1).max(64))
+	.validator(serverInput(v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(64))))
 	.handler(async ({ data }) => {
 		const { connectTeams } = await import("#/server/connect");
 		return connectTeams(data, getRequest());
@@ -36,13 +37,17 @@ export const getConnectTeams = createServerFn({ method: "GET" })
  */
 export const approveAgentConnection = createServerFn({ method: "POST" })
 	.validator(
-		z.object({
-			query,
-			decision: z.enum(["allow", "cancel"]),
-			workspace: z.string().min(1).max(64),
-			teamId: z.string().min(1).max(64).nullable(),
-			name: z.string().max(200),
-		}),
+		serverInput(
+			rejectArrays(
+				v.object({
+					query,
+					decision: v.picklist(["allow", "cancel"]),
+					workspace: v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(64)),
+					teamId: v.nullable(v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(64))),
+					name: v.pipe(v.string(), v.maxCodePoints(200)),
+				}),
+			),
+		),
 	)
 	.handler(async ({ data }) => {
 		const { decideConnection } = await import("#/server/connect");
@@ -50,14 +55,14 @@ export const approveAgentConnection = createServerFn({ method: "POST" })
 	});
 
 export const getSourceConnectOffer = createServerFn({ method: "GET" })
-	.validator(query)
+	.validator(serverInput(query))
 	.handler(async ({ data }) => {
 		const { sourceConnectOffer } = await import("#/server/connect");
 		return sourceConnectOffer(data, getRequest());
 	});
 
 export const getSourceConnectChoices = createServerFn({ method: "GET" })
-	.validator(z.string().min(1).max(64))
+	.validator(serverInput(v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(64))))
 	.handler(async ({ data }) => {
 		const { sourceConnectChoices } = await import("#/server/connect");
 		return sourceConnectChoices(data, getRequest());
@@ -65,15 +70,19 @@ export const getSourceConnectChoices = createServerFn({ method: "GET" })
 
 export const approveSourceConnection = createServerFn({ method: "POST" })
 	.validator(
-		z.object({
-			query,
-			decision: z.enum(["allow", "cancel"]),
-			workspace: z.string().min(1).max(64),
-			teamId: z.string().max(64),
-			lowestSeverity: z.enum(SOURCE_THRESHOLDS),
-			closeWhenCleared: z.boolean(),
-			assigneeId: z.string().min(1).max(64).nullable(),
-		}),
+		serverInput(
+			rejectArrays(
+				v.object({
+					query,
+					decision: v.picklist(["allow", "cancel"]),
+					workspace: v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(64)),
+					teamId: v.pipe(v.string(), v.maxCodePoints(64)),
+					lowestSeverity: v.picklist(SOURCE_THRESHOLDS),
+					closeWhenCleared: v.boolean(),
+					assigneeId: v.nullable(v.pipe(v.string(), v.minCodePoints(1), v.maxCodePoints(64))),
+				}),
+			),
+		),
 	)
 	.handler(async ({ data }) => {
 		const { decideSourceConnection } = await import("#/server/connect");

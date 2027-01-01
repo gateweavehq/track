@@ -192,6 +192,8 @@ test("a completed cycle requires an explicit replacement in a rule", async ({ pa
 	await expect(page.getByRole("link", { name: "Engineering cycles" })).toBeHidden();
 
 	await page.goto(rules);
+	// The page opens with what this browser has stored; the edit must see the cycle as ended.
+	await expect(syncBadge(page)).toHaveText("Live");
 	await page.getByRole("button", { name: "Edit", exact: true }).click();
 	const edit = page.getByRole("dialog", { name: "Edit Plan new work" });
 	const cycle = edit.getByRole("combobox", { name: "Cycle" });

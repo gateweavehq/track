@@ -193,12 +193,25 @@ describe("matchesQuery", () => {
 		expect(matchesQuery("LOGIN", "ENG-4", "Fix login redirect")).toBe(true);
 	});
 
+	it("finds a name typed without its marks, and with them", () => {
+		expect(matchesQuery("istanbul", "İstanbul turu")).toBe(true);
+		expect(matchesQuery("cicek", "Çiçek")).toBe(true);
+		expect(matchesQuery("çiçek", "Çiçek")).toBe(true);
+		expect(matchesQuery("ışık", "IŞIK")).toBe(true);
+	});
+
 	it("requires all terms", () => {
 		expect(matchesQuery("login signup", "ENG-4", "Fix login redirect")).toBe(false);
 	});
 
 	it("matches everything when the query is blank", () => {
 		expect(matchesQuery("   ", "anything")).toBe(true);
+	});
+
+	it("takes #12 for the issue's number, as people write it", () => {
+		expect(matchesQuery("#12", "ENG-12", "Some title")).toBe(true);
+		expect(matchesQuery("##12", "ENG-12", "Some title")).toBe(true);
+		expect(matchesQuery("#12", "ENG-34", "Some title")).toBe(false);
 	});
 });
 

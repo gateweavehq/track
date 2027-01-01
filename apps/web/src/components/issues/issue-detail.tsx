@@ -1,9 +1,18 @@
 import type { ActiveIssue, Team } from "@gateweave/track-protocol";
-import { isClosedCategory } from "@gateweave/track-protocol";
+import { isClosedCategory, teamTimeZone } from "@gateweave/track-protocol";
 import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { Link, useCanGoBack, useNavigate, useRouter } from "@tanstack/react-router";
 import { ChevronRight, Gauge, Layers, ListTree, Pencil, Trash } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import {
+	createContext,
+	type ReactNode,
+	useCallback,
+	useContext,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import { CycleIcon } from "#/components/cycles/meta";
 import { useReadOnView } from "#/components/inbox/hooks";
 import { SubscribeButton } from "#/components/inbox/subscribe-button";
@@ -43,7 +52,7 @@ import { AttachButton, useAttachFiles } from "./attach-files";
 import { CopyIssueLinkButton } from "./copy-issue-link-button";
 import { DateField } from "./date-field";
 import { FlowsReview } from "./flows-review";
-import { IntakeNotice } from "./intake";
+import { IntakeNotice, RequesterNote } from "./intake";
 import { IssueActivity } from "./issue-activity";
 import { ParentPicker } from "./issue-picker";
 import { IssueProposals } from "./issue-proposals";
@@ -72,6 +81,7 @@ export function IssueDetail({ issue, team }: { issue: ActiveIssue; team: Team })
 	const canGoBack = useCanGoBack();
 	const update = useUpdateIssue();
 	const issueStatus = useIssueStatus(issue);
+	const timeZone = teamTimeZone(team);
 	const members = useMembersById();
 	const rules = useRulesById();
 	const [menu, setMenu] = useState<IssueField | null>(null);
@@ -142,6 +152,7 @@ export function IssueDetail({ issue, team }: { issue: ActiveIssue; team: Team })
 			<div className="flex flex-1 flex-col lg:flex-row">
 				<article className="min-w-0 space-y-4 px-6 py-8 lg:flex-1 lg:px-12">
 					<IntakeNotice issue={issue} team={team} />
+					<RequesterNote issue={issue} />
 					{parent && parentKey && (
 						<Link
 							to="/$workspace/issue/$issueKey"
@@ -314,7 +325,13 @@ export function IssueDetail({ issue, team }: { issue: ActiveIssue; team: Team })
 								label="Due date"
 								value={issue.dueDate}
 								min={issue.startDate}
-								overdue={isIssueOverdue(issue, isClosedCategory(issueStatus.category))}
+								overdue={isIssueOverdue(
+									issue,
+									isClosedCategory(issueStatus.category),
+									new Date(),
+									timeZone,
+								)}
+								timeZone={timeZone}
 								inputRef={dueDateRef}
 								onChange={(dueDate) => update(issue, { dueDate })}
 							/>
@@ -373,11 +390,19 @@ export function IssueDetail({ issue, team }: { issue: ActiveIssue; team: Team })
 	);
 }
 
+/** The id of the label of the property a button changes, so that the button is named by it too. */
+const PropertyLabel = createContext<string | undefined>(undefined);
+
 function Property({ label, children }: { label: string; children: ReactNode }) {
+	const labelId = useId();
 	return (
 		<div className="flex items-center gap-2">
-			<span className="w-20 shrink-0 px-2 text-xs text-muted-foreground">{label}</span>
-			<div className="min-w-0 flex-1">{children}</div>
+			<span id={labelId} className="w-20 shrink-0 px-2 text-xs text-muted-foreground">
+				{label}
+			</span>
+			<div className="min-w-0 flex-1">
+				<PropertyLabel.Provider value={labelId}>{children}</PropertyLabel.Provider>
+			</div>
 		</div>
 	);
 }
@@ -390,11 +415,16 @@ function PropertyButton({
 	children: ReactNode;
 	className?: string;
 }) {
+	const labelId = useContext(PropertyLabel);
+	const ownId = useId();
 	return (
 		<Button
 			variant="ghost"
 			size="sm"
 			className={cn("h-8 w-full justify-start gap-2 px-2 font-normal", className)}
+			// Its value, then the property it changes: "Backlog Status", not "Backlog" alone.
+			id={ownId}
+			aria-labelledby={labelId ? `${ownId} ${labelId}` : undefined}
 			{...props}
 		>
 			{children}
@@ -526,7 +556,7 @@ function DescriptionField({ issue }: { issue: ActiveIssue }) {
 	if (!editing && field.value.trim()) {
 		return (
 			<div className="group/description relative">
-				{/* biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: a click in the text is a shortcut; the edit button is the way for keyboards */}
+				{/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- a click in the text is a shortcut; the edit button is the way for keyboards */}
 				<div
 					className="cursor-text pr-8"
 					onClick={(event) => {
@@ -623,7 +653,8 @@ function DeleteIssueDialog({
 				<DialogHeader>
 					<DialogTitle>Delete {key}?</DialogTitle>
 					<DialogDescription>
-						“{issue.title}” will be deleted for everyone in the workspace.
+						“{issue.title}” will be deleted for everyone in the workspace. Attached files stay
+						stored, and members of the workspace can still open their links.
 					</DialogDescription>
 				</DialogHeader>
 				<DialogFooter className="gap-2">

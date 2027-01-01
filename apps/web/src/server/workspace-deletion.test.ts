@@ -24,6 +24,7 @@ const { env, destroy, listFiles, deleteFiles } = vi.hoisted(() => {
 });
 vi.mock("cloudflare:workers", () => ({ env }));
 
+const DAY = 24 * 60 * 60 * 1000;
 const { workspaceDeletion, workspaceLocation, organization } = schema;
 let mf: Miniflare;
 let db: Database;
@@ -111,13 +112,34 @@ it("keeps the note when the files fail, and tries the whole deletion again", asy
 	await noted("files-fail");
 	listFiles.mockRejectedValueOnce(new Error("bucket down"));
 
-	await retryWorkspaceDeletions(db);
+	await expect(retryWorkspaceDeletions(db)).rejects.toThrow("1 of 1 deletions failed");
 	expect(destroy.mock.calls).toEqual([["", "files-fail"]]);
 	expect((await note("files-fail"))?.lastTriedAt).toEqual(expect.any(Number));
 
 	await retryWorkspaceDeletions(db);
 	expect(destroy.mock.calls).toHaveLength(2);
 	expect(await note("files-fail")).toBeUndefined();
+});
+
+it("finishes the others when one fails, then fails the run", async () => {
+	await noted("broken", 1);
+	await noted("fine", 2);
+	destroy.mockRejectedValueOnce(new Error("unreachable"));
+
+	await expect(retryWorkspaceDeletions(db)).rejects.toThrow("1 of 2 deletions failed");
+	expect(await note("broken")).toBeDefined();
+	expect(await note("fine")).toBeUndefined();
+});
+
+it("fails the run when the deletions can't be read", async () => {
+	const unreadable = Object.create(db, {
+		select: {
+			value: () => {
+				throw new Error("no reads");
+			},
+		},
+	}) as Database;
+	await expect(retryWorkspaceDeletions(unreadable)).rejects.toThrow("no reads");
 });
 
 it("takes a location row whose workspace is gone as a deletion, and leaves the others", async () => {
@@ -199,7 +221,8 @@ it("finishes two a run, those never tried first, and the rest on the next", asyn
 	await noted("second", 2);
 	await noted("third", 3);
 
-	await retryWorkspaceDeletions(db);
+	// "tried-before" failed long ago and has no turn yet, so the step is not fine.
+	await expect(retryWorkspaceDeletions(db)).rejects.toThrow("1 for over a day");
 	expect(destroy.mock.calls.map(([, id]) => id)).toEqual(["first", "second"]);
 
 	await retryWorkspaceDeletions(db);
@@ -210,4 +233,11 @@ it("finishes two a run, those never tried first, and the rest on the next", asyn
 		"tried-before",
 	]);
 	expect(await note("tried-before")).toBeUndefined();
+});
+
+it("stays fine with a deletion asked for today, tried or not", async () => {
+	await noted("today", Date.now() - 60_000, Date.now() - 30_000);
+	await noted("first", Date.now() - 2 * DAY);
+	await noted("second", Date.now() - 2 * DAY);
+	await expect(retryWorkspaceDeletions(db)).resolves.toBeUndefined();
 });

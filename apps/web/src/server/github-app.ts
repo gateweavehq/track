@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
 import { isAdminRole } from "@gateweave/track-protocol";
 import { and, eq } from "drizzle-orm";
-import { z } from "zod";
+import * as v from "valibot";
+import { rejectArrays } from "#/lib/server-input";
 import { db, getAuth } from "./auth";
 import { readText } from "./body";
 import { schema } from "./db";
@@ -34,6 +35,9 @@ const STATE_MS = 60 * 60 * 1000;
 
 const GITHUB = "https://github.com";
 const GITHUB_API = "https://api.github.com";
+
+/** The admin waits on the page while GitHub is asked: this long for all the calls together. */
+const GITHUB_TIMEOUT_MS = 10_000;
 
 /** The app's settings, or null where the deployment has no app, or takes no deliveries. */
 export function githubApp() {
@@ -137,8 +141,20 @@ async function callback(
 	}
 
 	const controlled = await controlledInstallation(app, code, installationId);
+	// The code works once, so reloading this page cannot help: the admin sets out again.
 	if (controlled === undefined) {
-		return page(502, "GitHub could not be reached", "Try again in a moment.");
+		return page(
+			502,
+			"GitHub could not be reached",
+			"Start again from your workspace's GitHub settings in some minutes.",
+		);
+	}
+	if (controlled === "no_token") {
+		return page(
+			403,
+			"GitHub did not take this sign-in",
+			"Each sign-in from GitHub works once. Start again from your workspace's GitHub settings, which show whether the installation is connected.",
+		);
 	}
 	if (controlled === "unreachable") {
 		return page(
@@ -203,53 +219,80 @@ async function callback(
 	return new Response(null, { status: 302, headers: { Location: back } });
 }
 
-const tokenResponse = z.object({ access_token: z.string().min(1) });
-const installationAccount = z.object({
-	login: z.string().min(1),
-	id: z.number().int(),
-	type: z.string(),
-});
-const installationsResponse = z.object({
-	installations: z.array(
-		z.object({
-			id: z.number().int(),
-			// Kept loose here: an installation the person cannot control may have any account.
-			account: z.unknown(),
-		}),
-	),
-});
-const userResponse = z.object({ id: z.number().int() });
-const membershipResponse = z.object({
-	state: z.string(),
-	role: z.string(),
-	organization: z.object({ id: z.number().int() }),
-});
+const tokenResponse = rejectArrays(
+	v.object({ access_token: v.pipe(v.string(), v.minCodePoints(1)) }),
+);
+const tokenError = rejectArrays(v.object({ error: v.string() }));
+const installationAccount = rejectArrays(
+	v.object({
+		login: v.pipe(v.string(), v.minCodePoints(1)),
+		id: v.pipe(v.number(), v.safeInteger()),
+		type: v.string(),
+	}),
+);
+export const installationsResponse = rejectArrays(
+	v.object({
+		installations: v.array(
+			rejectArrays(
+				v.object({
+					id: v.pipe(v.number(), v.safeInteger()),
+					// Kept loose here: an installation the person cannot control may have any account.
+					account: v.unknown(),
+				}),
+			),
+		),
+	}),
+);
+const userResponse = rejectArrays(v.object({ id: v.pipe(v.number(), v.safeInteger()) }));
+const membershipResponse = rejectArrays(
+	v.object({
+		state: v.string(),
+		role: v.string(),
+		organization: rejectArrays(v.object({ id: v.pipe(v.number(), v.safeInteger()) })),
+	}),
+);
 
 /**
  * The installation as the person controls it on GitHub, asked with their user token, bought with
  * the code. Being able to reach it is not enough: GitHub lists an organization's installation for
  * anyone who can read one of its repositories, so the person must be an active admin of the
- * organization it is installed on, or be the user it is installed for. "unreachable" when the
- * token does not list it (or GitHub does not take the code), "not_admin" when the person does not
- * control its account, undefined when GitHub could not be asked.
+ * organization it is installed on, or be the user it is installed for. "no_token" when GitHub
+ * does not take the code, "unreachable" when the token does not list the installation,
+ * "not_admin" when the person does not control its account, undefined when GitHub could not be
+ * asked.
  */
 async function controlledInstallation(
 	app: NonNullable<ReturnType<typeof githubApp>>,
 	code: string,
 	installationId: string,
-): Promise<{ account: string } | "unreachable" | "not_admin" | undefined> {
+): Promise<{ account: string } | "no_token" | "unreachable" | "not_admin" | undefined> {
+	const signal = AbortSignal.timeout(GITHUB_TIMEOUT_MS);
 	try {
 		const exchanged = await fetch(`${GITHUB}/login/oauth/access_token`, {
 			method: "POST",
 			headers: { Accept: "application/json", "Content-Type": "application/json" },
 			body: JSON.stringify({ client_id: app.clientId, client_secret: app.clientSecret, code }),
+			signal,
 		});
-		const token = tokenResponse.safeParse(exchanged.ok ? await exchanged.json() : null);
-		// A code that GitHub does not take is one nobody can vouch for.
-		if (!token.success) return "unreachable";
+		if (exchanged.status === 429 || exchanged.status >= 500) {
+			console.error("GitHub did not exchange a code", { status: exchanged.status });
+			return undefined;
+		}
+		const answered: unknown = exchanged.ok ? await exchanged.json() : null;
+		const token = v.safeParse(tokenResponse, answered);
+		// A code that GitHub does not take is one nobody can vouch for. The error's name says
+		// whether it is the code or the app's own credentials.
+		if (!token.success) {
+			const refused = v.safeParse(tokenError, answered);
+			console.error("GitHub gave no token for a code", {
+				status: exchanged.status,
+				error: refused.success ? refused.output.error : undefined,
+			});
+			return "no_token";
+		}
 		const headers = {
 			Accept: "application/vnd.github+json",
-			Authorization: `Bearer ${token.data.access_token}`,
+			Authorization: `Bearer ${token.output.access_token}`,
 			"User-Agent": "Gateweave Track",
 			"X-GitHub-Api-Version": "2022-11-28",
 		};
@@ -257,33 +300,34 @@ async function controlledInstallation(
 		for (let page = 1; page <= 10 && listed === undefined; page += 1) {
 			const response = await fetch(`${GITHUB_API}/user/installations?per_page=100&page=${page}`, {
 				headers,
+				signal,
 			});
 			if (!response.ok) return undefined;
-			const parsed = installationsResponse.safeParse(await response.json());
+			const parsed = v.safeParse(installationsResponse, await response.json());
 			if (!parsed.success) return undefined;
-			const found = parsed.data.installations.find(({ id }) => String(id) === installationId);
+			const found = parsed.output.installations.find(({ id }) => String(id) === installationId);
 			if (found) listed = found.account ?? null;
-			else if (parsed.data.installations.length < 100) return "unreachable";
+			else if (parsed.output.installations.length < 100) return "unreachable";
 		}
 		if (listed === undefined) return "unreachable";
 		// An installation on an enterprise, or with no account, is not one Track connects.
-		const account = installationAccount.safeParse(listed);
+		const account = v.safeParse(installationAccount, listed);
 		if (!account.success) return "not_admin";
-		const { login, id, type } = account.data;
+		const { login, id, type } = account.output;
 
 		if (type === "User") {
-			const response = await fetch(`${GITHUB_API}/user`, { headers });
+			const response = await fetch(`${GITHUB_API}/user`, { headers, signal });
 			if (!response.ok) return undefined;
-			const user = userResponse.safeParse(await response.json());
+			const user = v.safeParse(userResponse, await response.json());
 			if (!user.success) return undefined;
-			return user.data.id === id ? { account: login } : "not_admin";
+			return user.output.id === id ? { account: login } : "not_admin";
 		}
 		if (type !== "Organization") return "not_admin";
 		// Needs the app's "Members: read" organization permission. GitHub answers 404 to someone
 		// who is not a member.
 		const response = await fetch(
 			`${GITHUB_API}/user/memberships/orgs/${encodeURIComponent(login)}`,
-			{ headers },
+			{ headers, signal },
 		);
 		if (response.status === 404) return "not_admin";
 		if (!response.ok) {
@@ -292,9 +336,9 @@ async function controlledInstallation(
 			});
 			return undefined;
 		}
-		const membership = membershipResponse.safeParse(await response.json());
+		const membership = v.safeParse(membershipResponse, await response.json());
 		if (!membership.success) return undefined;
-		const { state, role, organization } = membership.data;
+		const { state, role, organization } = membership.output;
 		return state === "active" && role === "admin" && organization.id === id
 			? { account: login }
 			: "not_admin";
@@ -306,10 +350,12 @@ async function controlledInstallation(
 	}
 }
 
-const aboutInstallation = z.object({
-	action: z.string().optional(),
-	installation: z.object({ id: z.number().int() }),
-});
+const aboutInstallation = rejectArrays(
+	v.object({
+		action: v.optional(v.string()),
+		installation: rejectArrays(v.object({ id: v.pipe(v.number(), v.safeInteger()) })),
+	}),
+);
 
 /**
  * A delivery of the app's, for whichever workspace has its installation. What the body says of
@@ -324,10 +370,10 @@ async function deliver(request: Request): Promise<Response> {
 	}
 	const body = await readText(request, MAX_GITHUB_BODY);
 	if (body === null) return answer(413, "Delivery too large");
-	let about: z.infer<typeof aboutInstallation> | null = null;
+	let about: v.InferOutput<typeof aboutInstallation> | null = null;
 	try {
-		const parsed = aboutInstallation.safeParse(JSON.parse(body));
-		about = parsed.success ? parsed.data : null;
+		const parsed = v.safeParse(aboutInstallation, JSON.parse(body));
+		about = parsed.success ? parsed.output : null;
 	} catch {
 		about = null;
 	}

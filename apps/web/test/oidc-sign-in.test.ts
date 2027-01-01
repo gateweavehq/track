@@ -143,7 +143,7 @@ async function sessionIdsOf(track: Track, userId: string) {
 	const { results } = await track.db
 		.prepare("SELECT oidc_sid FROM session WHERE user_id = ?")
 		.bind(userId)
-		.all();
+		.all<{ oidc_sid: string | null }>();
 	return results.map((row: { oidc_sid: string | null }) => row.oidc_sid);
 }
 
@@ -309,6 +309,29 @@ describe("signing in through a provider", () => {
 			const user = await sessionOf(track, password);
 			expect((await sessionOf(track, cookie))?.user.id).toBe(user?.user.id);
 			expect((await providerAccount(track, "sub-links"))?.user_id).toBe(user?.user.id);
+		});
+
+		it("is left alone when it has another of the provider's accounts", async () => {
+			const email = "second@oidc.test";
+			const first = { sub: "sub-first", email };
+			const { cookie: before } = await signIn(track, provider, first);
+			const userId = (await sessionOf(track, before))?.user.id ?? "";
+			const rows = async () =>
+				(await track.db.prepare("SELECT * FROM account WHERE user_id = ?").bind(userId).all())
+					.results;
+			const accounts = await rows();
+			const sessions = await sessionIdsOf(track, userId);
+
+			const { cookie, location } = await signIn(track, provider, { sub: "sub-second", email });
+
+			expect(location.pathname).toBe("/login");
+			expect(location.searchParams.get("error")).toBe("unable_to_link_account");
+			expect(await isSignedIn(track, cookie)).toBe(false);
+			expect(await providerAccount(track, "sub-second")).toBeNull();
+			expect(await rows()).toEqual(accounts);
+			expect(await sessionIdsOf(track, userId)).toEqual(sessions);
+			const again = await signIn(track, provider, first);
+			expect((await sessionOf(track, again.cookie))?.user.id).toBe(userId);
 		});
 
 		it("is left alone when the provider has not verified it", async () => {

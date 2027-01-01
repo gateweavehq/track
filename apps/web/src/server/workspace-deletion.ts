@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, sql } from "drizzle-orm";
+import { and, asc, eq, exists, isNotNull, lt, sql } from "drizzle-orm";
 import type { Database } from "./db";
 import { schema } from "./db";
 import { destroyWorkspace } from "./workspaces";
@@ -12,10 +12,17 @@ import { destroyWorkspace } from "./workspaces";
  * that fails goes to the back, so the others still get a turn.
  */
 const DELETIONS_PER_RUN = 2;
+/** A deletion still failing this long after it was asked for fails the step on every run. */
+const STUCK_AFTER_MS = 24 * 60 * 60 * 1000;
 
 const { workspaceDeletion, organization } = schema;
 
 // The note itself is written with the deletion, by `beforeDeleteOrganization` in auth/config.ts.
+
+/** A note named a workspace that exists. The note is gone, so there is nothing left to do. */
+class WorkspaceStillThere extends Error {
+	override name = "WorkspaceStillThere";
+}
 
 /**
  * Deletes what a deleted workspace left: its object, an old copy and its files, then its note.
@@ -45,7 +52,9 @@ export async function finishWorkspaceDeletion(db: Database, workspaceId: string)
 				),
 			)
 			.run();
-		throw new Error("the workspace is still there, so its note went and nothing was deleted");
+		throw new WorkspaceStillThere(
+			"the workspace is still there, so its note went and nothing was deleted",
+		);
 	}
 	try {
 		await destroyWorkspace(db, workspaceId);
@@ -65,34 +74,42 @@ export async function finishWorkspaceDeletion(db: Database, workspaceId: string)
  * From the daily run: notes the deletions nothing noted, then finishes a few. A location row whose
  * workspace is gone is one: deleted before these notes, deleted by hand, or noted by a move that
  * ran into the deletion. Location rows are written only for workspaces that exist. Only ids reach
- * the log.
+ * the log. One that fails leaves the others their turn, then fails the run's step.
  */
 export async function retryWorkspaceDeletions(db: Database): Promise<void> {
-	try {
-		await db
-			.insert(workspaceDeletion)
-			.select(sql`
-				SELECT workspace_id, ${Date.now()}, NULL FROM workspace_location
-				WHERE NOT EXISTS (SELECT 1 FROM organization WHERE organization.id = workspace_location.workspace_id)
-			`)
-			.onConflictDoNothing()
-			.run();
-		const due = await db
-			.select({ workspaceId: workspaceDeletion.workspaceId })
-			.from(workspaceDeletion)
-			.orderBy(asc(workspaceDeletion.lastTriedAt), asc(workspaceDeletion.deletedAt))
-			.limit(DELETIONS_PER_RUN)
-			.all();
-		for (const { workspaceId } of due) {
-			try {
-				await finishWorkspaceDeletion(db, workspaceId);
-				console.log(`deletion: workspace ${workspaceId} is deleted`);
-			} catch (error) {
-				console.error(`deletion: workspace ${workspaceId} will be tried again`, error);
-			}
+	await db
+		.insert(workspaceDeletion)
+		.select(sql`
+			SELECT workspace_id, ${Date.now()}, NULL FROM workspace_location
+			WHERE NOT EXISTS (SELECT 1 FROM organization WHERE organization.id = workspace_location.workspace_id)
+		`)
+		.onConflictDoNothing()
+		.run();
+	const due = await db
+		.select({ workspaceId: workspaceDeletion.workspaceId })
+		.from(workspaceDeletion)
+		.orderBy(asc(workspaceDeletion.lastTriedAt), asc(workspaceDeletion.deletedAt))
+		.limit(DELETIONS_PER_RUN)
+		.all();
+	let failed = 0;
+	for (const { workspaceId } of due) {
+		try {
+			await finishWorkspaceDeletion(db, workspaceId);
+			console.log(`deletion: workspace ${workspaceId} is deleted`);
+		} catch (error) {
+			console.error(`deletion: workspace ${workspaceId} will be tried again`, error);
+			if (!(error instanceof WorkspaceStillThere)) failed++;
 		}
-	} catch (error) {
-		// The rest of the daily run goes on; the notes wait for the next.
-		console.error("deletion: the daily run couldn't read the deletions", error);
+	}
+	// Also one this run had no turn for, so the step does not flip between days.
+	const stuck = await db.$count(
+		workspaceDeletion,
+		and(
+			lt(workspaceDeletion.deletedAt, Date.now() - STUCK_AFTER_MS),
+			isNotNull(workspaceDeletion.lastTriedAt),
+		),
+	);
+	if (failed + stuck > 0) {
+		throw new Error(`${failed} of ${due.length} deletions failed, ${stuck} for over a day`);
 	}
 }

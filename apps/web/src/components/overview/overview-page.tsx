@@ -6,9 +6,10 @@ import { ExternalLink } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Markdown } from "#/components/markdown";
 import { MemberAvatar } from "#/components/members/member-avatar";
+import { StatusBoardsSection, useStatusBoards } from "#/components/overview/status-boards";
 import { Button } from "#/components/ui/button";
 import { Textarea } from "#/components/ui/textarea";
-import { useWorkspace } from "#/components/workspace/context";
+import { isAdmin, useWorkspace } from "#/components/workspace/context";
 import { actorName } from "#/lib/actors";
 import { formatDateTime, formatRelative } from "#/lib/dates";
 import { commentPreview } from "#/lib/inbox";
@@ -93,7 +94,7 @@ function useWaiting<Answer extends { more: boolean }>(
 	}, [askAgain]);
 
 	const asked = last?.workspace === workspace;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: asked again whenever comments change or a retry is due.
+	// oxlint-disable react-hooks/exhaustive-deps -- asked again whenever comments change or a retry is due.
 	useEffect(() => {
 		let current = true;
 		changedAt.current ??= Date.now();
@@ -117,6 +118,7 @@ function useWaiting<Answer extends { more: boolean }>(
 			clearTimeout(timer);
 		};
 	}, [workspace, comments, tries, ask]);
+	// oxlint-enable react-hooks/exhaustive-deps
 
 	const state = useMemo<WaitingState<Answer>>(() => {
 		if (!last || last.workspace !== workspace) return { status: "loading" };
@@ -134,7 +136,7 @@ function useMinuteClock(changed: unknown): number {
 		const timer = setInterval(() => setTick((n) => n + 1), 60_000);
 		return () => clearInterval(timer);
 	}, []);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the clock is read again when the data changes or a minute has passed.
+	// oxlint-disable-next-line react-hooks/exhaustive-deps -- the clock is read again when the data changes or a minute has passed.
 	return useMemo(() => Date.now(), [changed, tick]);
 }
 
@@ -144,7 +146,8 @@ function useMinuteClock(changed: unknown): number {
  * is to answer.
  */
 export function OverviewPage() {
-	const { slug } = useWorkspace();
+	const { slug, role } = useWorkspace();
+	const boardsState = useStatusBoards(slug);
 	const issues = useIssuesById();
 	const teams = useTeamsById();
 	const statuses = useStatuses();
@@ -167,6 +170,7 @@ export function OverviewPage() {
 	const askAgainBoth = useCallback(() => {
 		askAgain();
 		between.askAgain();
+		// oxlint-disable-next-line react-hooks/exhaustive-deps -- `between` is a new object each render; its askAgain is stable.
 	}, [askAgain, between.askAgain]);
 	const client = useSyncClient();
 	// The reference to the question is what takes it off the list, here and for agents.
@@ -219,6 +223,10 @@ export function OverviewPage() {
 			</header>
 			<OverviewSections
 				workspace={slug}
+				boardsAdmin={isAdmin(role)}
+				boards={boardsState.boards}
+				boardsFailed={boardsState.failed}
+				onBoardsChanged={boardsState.refresh}
 				state={state}
 				waiting={waiting}
 				betweenState={between.state}
@@ -239,6 +247,10 @@ export function OverviewPage() {
 /** The page's sections. Pure apart from "Show all", so a test can render it without a replica. */
 export function OverviewSections({
 	workspace,
+	boardsAdmin = false,
+	boards = null,
+	boardsFailed = false,
+	onBoardsChanged = () => {},
 	state,
 	waiting,
 	betweenState,
@@ -253,6 +265,10 @@ export function OverviewSections({
 	onAnswer,
 }: {
 	workspace: string;
+	boardsAdmin?: boolean;
+	boards?: import("@gateweave/track-protocol").StatusBoard[] | null;
+	boardsFailed?: boolean;
+	onBoardsChanged?: () => void;
 	state: WaitingState;
 	waiting: { items: NeedsYou[]; missing: WaitingRequest[] };
 	betweenState: WaitingState<BetweenAgentsRequests>;
@@ -335,6 +351,15 @@ export function OverviewSections({
 					</Link>
 				)}
 			</section>
+
+			<StatusBoardsSection
+				workspace={workspace}
+				admin={boardsAdmin}
+				boards={boards}
+				failed={boardsFailed}
+				now={now}
+				onChanged={onBoardsChanged}
+			/>
 
 			<BetweenAgentsSection
 				workspace={workspace}

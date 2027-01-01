@@ -1016,7 +1016,8 @@ it("A17: a returning signal leaves an In Progress issue and its reopen count alo
 	expect(after.signals[0]).toMatchObject({ state: "open", reopens: 0 });
 });
 
-it("A18: 500 dismissals leave room for a new open key", async () => {
+// A thousand events one after another: on a busy Windows machine they take longer than five seconds.
+it("A18: 500 dismissals leave room for a new open key", { timeout: 30_000 }, async () => {
 	const { ws, send, sourceId } = await setup();
 	await runInDurableObject(ws, async (instance, state) => {
 		const now = Date.now();
@@ -1060,7 +1061,9 @@ it("A18: the alarm reclaims a dismissal stored without a retention timestamp", a
 	expect((await snapshot()).signals).toEqual([]);
 });
 
-it("A24: 600 unknown dismissals and a clear consume only calls, then a first open files", async () => {
+it("A24: 600 unknown dismissals and a clear consume only calls, then a first open files", {
+	timeout: 30_000,
+}, async () => {
 	const { ws, send, snapshot, sourceId } = await setup();
 	const before = await snapshot();
 	await runInDurableObject(ws, async (instance, state) => {

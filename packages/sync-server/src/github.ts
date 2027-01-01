@@ -333,8 +333,10 @@ const pullRequestPayload = z.object({
 		state: z.enum(["open", "closed"]),
 		draft: z.boolean().optional(),
 		merged_at: z.string().nullable().optional(),
-		head: z.object({ ref: z.string() }),
+		head: z.object({ ref: z.string(), sha: z.string().optional() }),
 		user: z.object({ login: z.string() }).nullable(),
+		/** The author's relation to the repository, as GitHub reports it on every pull request. */
+		author_association: z.string().max(40).optional(),
 		created_at: z.string(),
 	}),
 });
@@ -354,6 +356,14 @@ const pushPayload = z.object({
 	),
 });
 type PushPayload = z.infer<typeof pushPayload>;
+
+/**
+ * Authors whose open pull requests move the issues they name (TRK-219). On a public repository
+ * anybody can open one, from a fork, with a title that names our issues; their pull request only
+ * links. GitHub reports bots such as Dependabot as CONTRIBUTOR or NONE, so theirs only link too. A
+ * merge needs write access, so a merged pull request closes what it closes whoever opened it.
+ */
+const MOVING_AUTHORS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 /** Actions that change what a pull request's state means for its issues. */
 const STATE_ACTIONS = new Set(["opened", "reopened", "ready_for_review", "converted_to_draft"]);
@@ -428,6 +438,9 @@ class GitHubEvents {
 		if (!existing && references.size === 0) return;
 
 		const state = pullRequestState(pr);
+		// A merged pull request never opens again, so this delivery left GitHub before the merge and
+		// came after it: what it says is old, and it changes nothing (WEB-363).
+		if (existing?.state === "merged" && state !== "merged") return;
 		const row: schema.PullRequestRow = {
 			id,
 			repository: repository.full_name,
@@ -437,6 +450,9 @@ class GitHubEvents {
 			url: pr.html_url,
 			state,
 			branch: cleanText(pr.head.ref),
+			// A new commit reports itself with its own SHA; a delivery that carries none keeps
+			// what an earlier one stored rather than forgetting it.
+			revision: pr.head.sha ?? existing?.revision ?? null,
 			author: pr.user ? cleanText(pr.user.login) : null,
 			issueIds: [...references.keys()],
 			closingIssueIds: [...references].filter(([, ref]) => ref.closing).map(([key]) => key),
@@ -460,6 +476,9 @@ class GitHubEvents {
 		const linked = new Set(existing?.issueIds);
 		const closed = new Set(existing?.closingIssueIds);
 		const moved = STATE_ACTIONS.has(action) || (action === "closed" && state === "merged");
+		// A delivery without the field is treated as a stranger's: it links and moves nothing.
+		const ours = MOVING_AUTHORS.has(pr.author_association ?? "");
+		if (!ours && state !== "merged") return;
 		for (const [issueId, reference] of references) {
 			if (!reference.about && !reference.closing) continue;
 			// An edit or a new commit says nothing new about issues that were already linked, and
@@ -636,6 +655,7 @@ function samePullRequest(a: schema.PullRequestRow, b: schema.PullRequestRow): bo
 		a.title === b.title &&
 		a.state === b.state &&
 		a.branch === b.branch &&
+		a.revision === b.revision &&
 		a.repository === b.repository &&
 		a.url === b.url &&
 		a.author === b.author &&

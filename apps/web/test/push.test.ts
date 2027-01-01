@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { fromBase64Url, toBase64Url } from "../src/lib/push-services";
+import { serverFunctions } from "./server-functions";
 import { startTrack } from "./track-worker";
 
 // Push notifications (TRK-126) in the built Worker. The workspace's Durable Object decides what is
@@ -181,7 +182,53 @@ async function decrypt(device: Browser, body: Uint8Array<ArrayBuffer>): Promise<
 	return JSON.parse(new TextDecoder().decode(plain.slice(0, -1)));
 }
 
+/** Saves a subscription as the app does, through the server function, signed in with `cookie`. */
+function save(cookie: string, path: string, device: Browser) {
+	const serverFn = serverFunctions(origin, track.fetch, () => client);
+	return serverFn<boolean>(
+		"savePushSubscription",
+		"POST",
+		{
+			endpoint: `https://${PUSH_HOST}${path}`,
+			keys: { p256dh: toBase64Url(device.publicKey), auth: toBase64Url(device.auth) },
+		},
+		{ cookie },
+	);
+}
+
+async function person(name: string) {
+	const response = await authApi("/sign-up/email", {
+		name,
+		email: `${name}@track.test`,
+		password: "a-long-test-password",
+	});
+	const { user } = (await response.json()) as { user: { id: string } };
+	const cookie = response.headers
+		.getSetCookie()
+		.map((each) => each.split(";")[0])
+		.join("; ");
+	return { id: user.id, cookie };
+}
+
 describe("push notifications", () => {
+	it("leave a browser with its person unless its own subscription is sent", async () => {
+		const first = await person("ada");
+		const second = await person("bo");
+		const shared = await browser();
+		const owner = () =>
+			track.db.prepare("SELECT user_id FROM push_subscription").first<string>("user_id");
+
+		expect((await save(first.cookie, "/fcm/send/shared", shared)).result).toBe(true);
+		expect((await save(second.cookie, "/fcm/send/shared", await browser())).result).toBe(false);
+		expect(await owner()).toBe(first.id);
+		// The same person again, with new keys.
+		const renewed = await browser();
+		expect((await save(first.cookie, "/fcm/send/shared", renewed)).result).toBe(true);
+		// Someone else signed in on that browser holds its subscription.
+		expect((await save(second.cookie, "/fcm/send/shared", renewed)).result).toBe(true);
+		expect(await owner()).toBe(second.id);
+	});
+
 	it("reach each of a member's browsers, encrypted to it and signed by the server", async () => {
 		const phone = await browser();
 		const laptop = await browser();

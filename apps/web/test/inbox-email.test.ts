@@ -100,7 +100,9 @@ describe("inbox email", () => {
 		// Opening the link asks first, so a link scanner changes nothing.
 		const page = await track.fetch(unsubscribe ?? "");
 		expect(page.status).toBe(200);
-		expect(await page.text()).toContain('<form method="post">');
+		const asked = await page.text();
+		expect(asked).toContain('<form method="post">');
+		expect(asked).toContain("Push notifications from this workspace stop too.");
 		expect(await settings()).toMatchObject({ assigned: "email", comment: "email" });
 
 		// A forged or altered link changes nothing.
@@ -117,10 +119,41 @@ describe("inbox email", () => {
 			body: "List-Unsubscribe=One-Click",
 		});
 		expect(done.status).toBe(200);
-		expect(await done.text()).toContain("Inbox emails are off");
+		const told = await done.text();
+		expect(told).toContain("Inbox emails are off");
+		expect(told).toContain("Push notifications from this workspace stop too.");
 		expect(await settings()).toMatchObject({ assigned: "inbox", comment: "inbox" });
 		expect(track.outbound).toEqual([]);
 	});
+});
+
+it("sends a member's digests apart from the cap, and says a requester's email was skipped over it", async () => {
+	await track.db.prepare("UPDATE user SET email_verified = 1 WHERE id = ?").bind(owner.id).run();
+	// Workspace news for a member neither needs nor spends what others can ask to be mailed.
+	const answers: unknown[] = [];
+	for (let n = 0; n < 6; n++) {
+		answers.push(await track.rpc(workspaceId, "sendInboxDigest", digest()));
+	}
+	expect(answers).toEqual([null, null, null, null, null, null]);
+
+	const decisions: unknown[] = [];
+	for (let n = 0; n < 6; n++) {
+		decisions.push(
+			await track.rpc(workspaceId, "sendRequesterNotice", {
+				workspaceId,
+				email: "sam@customer.test",
+				accepted: true,
+				reply: null,
+				request: { title: "Export to PDF" },
+				team: "Engineering",
+				replyKey: "a".repeat(26),
+			}),
+		);
+	}
+	expect(decisions).toEqual([null, null, null, null, null, "skipped"]);
+	expect((await track.emails()).filter((email) => email.to === "sam@customer.test")).toHaveLength(
+		5,
+	);
 });
 
 async function settings() {

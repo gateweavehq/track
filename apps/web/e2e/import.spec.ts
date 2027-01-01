@@ -183,6 +183,21 @@ test("a CSV file without titles is explained, not imported", async ({ page }) =>
 	);
 });
 
+test("a file that is not UTF-8 is explained, not imported", async ({ page }) => {
+	const { slug } = await startWorkspace(page);
+	await page.goto(`/${slug}/settings/import`);
+	await page.getByRole("button", { name: "File", exact: true }).click();
+	await page.locator('input[type="file"]').setInputFiles({
+		name: "windows-1254.csv",
+		mimeType: "text/csv",
+		// "Title", then "İş" as Excel writes it in Windows-1254.
+		buffer: Buffer.from([...Buffer.from("Title\n"), 0xdd, 0xfe, 0x0a]),
+	});
+	await expect(page.getByRole("alert")).toHaveText(
+		'This file is not UTF-8 text. Save it as "CSV UTF-8" and choose it again.',
+	);
+});
+
 // GitHub and Linear are stood in for at the browser's edge, so the tests need neither, nor a token.
 test("an admin imports a GitHub repository's issues and comments", async ({ page }) => {
 	const { slug } = await startWorkspace(page);

@@ -1,10 +1,11 @@
 import {
-	AUTOMATION_MONTH_MS,
 	isClosedCategory,
 	liveStatuses,
+	monthsBefore,
+	monthsPassed,
 	SYSTEM_ACTOR_ID,
 } from "@gateweave/track-protocol";
-import { and, asc, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { recordActivity } from "./activity";
 import { syncArchive } from "./archive";
 import * as schema from "./db/schema";
@@ -25,6 +26,11 @@ export const AUTOMATION_BATCH = 200;
 const AUTOMATION_RETRY_MS = 60 * 1000;
 /** The stamp of a status the automations wrote, so an older offline edit conflicts with it. */
 const AUTOMATION_CLIENT_ID = "automation";
+/**
+ * How much later than `monthsBefore(now)` an issue whose months have passed can have been touched:
+ * 31 January plus a month is 28 February, a month before which is 28 January.
+ */
+const MONTH_END_MS = 3 * 24 * 60 * 60 * 1000;
 const DUE_KEY = "automations_due";
 
 /** The statuses whose issues count as not started, which closing applies to. */
@@ -159,6 +165,9 @@ function archiveUntouched(
 /**
  * The team's live, unarchived issues in these statuses that no one touched for the months.
  * Requests in intake wait for a person to decide on them, so automations leave them alone.
+ *
+ * SQL takes in a few days too many and `monthsPassed` decides. It reads on past the issues that
+ * are not due yet, so that they never fill the batch in place of ones that are.
  */
 function untouched(
 	db: Db,
@@ -168,7 +177,7 @@ function untouched(
 	limit: number,
 	statuses: string[],
 ): schema.IssueRow[] {
-	return db
+	const candidates = db
 		.select()
 		.from(schema.issues)
 		.where(
@@ -178,12 +187,48 @@ function untouched(
 				isNull(schema.issues.archivedAt),
 				eq(schema.issues.intake, false),
 				inArray(schema.issues.status, statuses),
-				lt(schema.issues.updatedAt, now - months * AUTOMATION_MONTH_MS),
+				lt(schema.issues.updatedAt, monthsBefore(now, months) + MONTH_END_MS),
 			),
 		)
 		.orderBy(asc(schema.issues.updatedAt), asc(schema.issues.id))
-		.limit(limit)
+		.limit(AUTOMATION_BATCH)
+		.$dynamic();
+	const due: schema.IssueRow[] = [];
+	for (let offset = 0; due.length < limit; offset += AUTOMATION_BATCH) {
+		const page = candidates.offset(offset).all();
+		// A comment touches its issue too: one still discussed is not untouched.
+		const commented = lastCommentAt(
+			db,
+			page.map((issue) => issue.id),
+		);
+		due.push(
+			...page.filter((issue) =>
+				monthsPassed(Math.max(issue.updatedAt, commented.get(issue.id) ?? 0), months, now),
+			),
+		);
+		if (page.length < AUTOMATION_BATCH) break;
+	}
+	return due.slice(0, limit);
+}
+
+/** When each of these issues last got a live comment, in one query whatever their number. */
+function lastCommentAt(db: Db, issueIds: string[]): Map<string, number> {
+	if (issueIds.length === 0) return new Map();
+	const rows = db
+		.select({
+			issueId: schema.comments.issueId,
+			at: sql<number>`max(${schema.comments.createdAt})`,
+		})
+		.from(schema.comments)
+		.where(
+			and(
+				isNull(schema.comments.deletedAt),
+				sql`${schema.comments.issueId} IN (SELECT value FROM json_each(${JSON.stringify(issueIds)}))`,
+			),
+		)
+		.groupBy(schema.comments.issueId)
 		.all();
+	return new Map(rows.map((row) => [row.issueId, Number(row.at)]));
 }
 
 function setDue(db: Db, at: number): void {

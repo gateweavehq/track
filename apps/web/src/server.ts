@@ -10,6 +10,7 @@ import { demoEnabled } from "./server/demo/mode";
 import { retryErasures } from "./server/erasure";
 import { handleEvent } from "./server/events";
 import { handleFileRequest, isFileRequest } from "./server/files";
+import { finishAnswer } from "./server/finish-answer";
 import { handleFlowsRequest, isFlowsRequest } from "./server/flows-pilot";
 import { handleGitHubRequest, isGitHubRequest } from "./server/github";
 import { handleGitHubAppRequest, isGitHubAppRequest } from "./server/github-app";
@@ -20,18 +21,22 @@ import {
 	refuseProductionTurnstileTestKeys,
 } from "./server/intake-form";
 import { handleIntakeKeysRequest, isIntakeKeysRequest } from "./server/intake-keys";
+import { handleJobsHealth, runDailyStep } from "./server/jobs";
 import { handleMcpRequest, isMcpRequest, mcpProtectedMetadata } from "./server/mcp";
 import {
 	externalMcpMetadata,
 	handleExternalMcpRequest,
 	isExternalMcpRequest,
 } from "./server/mcp/external";
+import { retryMemberships } from "./server/membership-sync";
 import { moveWorkspaces } from "./server/move";
 import { newNonce, withSecurityHeaders } from "./server/security-headers";
+import { handleStatusBoard, statusBoardPath } from "./server/status-boards";
 import { handleSyncRequest, isSyncRequest } from "./server/sync";
 import { handleUnsubscribeRequest, isUnsubscribeRequest } from "./server/unsubscribe";
 import { handleWorkRunRequest, isWorkRunRequest } from "./server/work-runs";
 import { retryWorkspaceDeletions } from "./server/workspace-deletion";
+import { retryRelinks } from "./server/workspace-relink";
 
 export { Backup } from "./server/backup";
 export { RateLimiter } from "./server/rate-limit";
@@ -57,11 +62,30 @@ function notSetUp() {
 }
 
 async function route(request: Request, nonce: string): Promise<Response> {
-	if (!isSetUp()) return notSetUp();
 	const url = new URL(request.url);
+	if (url.pathname === "/robots.txt" && (request.method === "GET" || request.method === "HEAD")) {
+		return new Response(request.method === "HEAD" ? null : "User-agent: *\nAllow: /\n", {
+			headers: { "Content-Type": "text/plain; charset=utf-8" },
+		});
+	}
+	// Before the set-up check: a status page asks even a deployment without a database, and gets 503.
+	if (url.pathname === "/health/jobs" && request.method === "GET") {
+		return env.DB
+			? handleJobsHealth(db, demoEnabled(), {
+					email: Boolean(env.EMAIL && env.EMAIL_FROM),
+					push: Boolean(env.PUSH_VAPID_KEY) && !demoEnabled(),
+				})
+			: Response.json(
+					{ ok: false, jobs: [] },
+					{ status: 503, headers: { "cache-control": "public, max-age=60" } },
+				);
+	}
+	if (!isSetUp()) return notSetUp();
 	if (url.pathname === approvalReceiptJwksPath) {
 		return handleApprovalReceiptJwks(request, env.TRACK_APPROVAL_RECEIPT_KEYS);
 	}
+	const statusBoardMatch = statusBoardPath.exec(url.pathname);
+	if (statusBoardMatch?.[1]) return handleStatusBoard(request, statusBoardMatch[1]);
 	if (url.pathname === "/api/events") return handleEvent(request);
 	if (url.pathname === "/changes") return handleChanges(request);
 	if (isWorkRunRequest(url)) return handleWorkRunRequest(request);
@@ -76,7 +100,8 @@ async function route(request: Request, nonce: string): Promise<Response> {
 	const externalMetadata = externalMcpMetadata(request);
 	if (externalMetadata) return externalMetadata;
 	// Uploads stream to R2 as they arrive, without TanStack Start reading the body first.
-	if (isFileRequest(url)) return handleFileRequest(request);
+	// Finished even when the visitor leaves, so a cut-off upload still gives its reservation back.
+	if (isFileRequest(url)) return finishAnswer(handleFileRequest(request));
 	// GitHub signs the raw body, so it reaches the workspace unread.
 	if (isGitHubAppRequest(url)) return handleGitHubAppRequest(request);
 	if (isGitHubRequest(url)) return handleGitHubRequest(request);
@@ -87,7 +112,7 @@ async function route(request: Request, nonce: string): Promise<Response> {
 	// Another server finishing, or taking back, a connection it asked an admin to approve.
 	if (isConnectRequest(url)) return handleConnectRequest(request);
 	if (OAUTH_DISCOVERY.test(url.pathname)) return handleAuthRequest(request);
-	return handler.fetch(request, { context: { nonce } });
+	return finishAnswer(handler.fetch(request, { context: { nonce } }));
 }
 
 export default {
@@ -97,7 +122,11 @@ export default {
 		const response = await route(request, nonce);
 		// Vite's dev server adds inline scripts of its own for hot reload, which have no nonce.
 		if (import.meta.env.DEV) return response;
-		return withSecurityHeaders(request, response, { nonce, oidcIssuer: env.OIDC_ISSUER });
+		return withSecurityHeaders(request, response, {
+			nonce,
+			oidcIssuer: env.OIDC_ISSUER,
+			staging: env.GATEWEAVE_ENVIRONMENT === "staging",
+		});
 	},
 	// Email Routing sends mail for teams' intake addresses here (INTAKE_EMAIL_DOMAIN).
 	async email(message) {
@@ -114,19 +143,32 @@ export default {
 	},
 	// Every deployment clears what is past its time once a day. The demo's Cron Trigger runs every 10
 	// minutes instead, and deletes its visitors first, the promise it has to keep.
+	// Each step has its own catch, so one that throws leaves the others to run, and keeps its last run
+	// for GET /health/jobs.
 	async scheduled() {
 		if (demoEnabled()) {
-			const { cleanUpDemo } = await import("./server/demo/cleanup");
-			await cleanUpDemo();
+			await runDailyStep(db, "demo-cleanup", async () => {
+				const { cleanUpDemo } = await import("./server/demo/cleanup");
+				const { failed } = await cleanUpDemo();
+				if (failed > 0) throw new Error(`${failed} workspaces could not be deleted`);
+			});
 		}
-		await retryErasures(db);
+		// What workspaces have yet to hear about people who left. Both run, and either fails the step.
+		await runDailyStep(db, "erasures", async () => {
+			const results = await Promise.allSettled([
+				retryErasures(db),
+				retryMemberships(db),
+				retryRelinks(db),
+			]);
+			for (const result of results) if (result.status === "rejected") throw result.reason;
+		});
 		// Connection rows have their own cleanup, including changes in the workspace object.
-		await sweepAllConnections();
-		await pruneExpired(db);
+		await runDailyStep(db, "connections", () => sweepAllConnections());
+		await runDailyStep(db, "prune", () => pruneExpired(db));
 		// What a deleted workspace left, if its request couldn't finish it. Before the moves, which
 		// can use up the run's subrequests.
-		await retryWorkspaceDeletions(db);
+		await runDailyStep(db, "workspace-deletions", () => retryWorkspaceDeletions(db));
 		// Last, as a workspace it moves is paused for a few seconds.
-		await moveWorkspaces(db);
+		await runDailyStep(db, "moves", () => moveWorkspaces(db));
 	},
 } satisfies ExportedHandler<Cloudflare.Env>;

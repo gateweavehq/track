@@ -1,11 +1,8 @@
-import {
-	SOURCE_PRODUCTS,
-	SOURCE_THRESHOLDS,
-	type Source,
-	sourceSettingsSchema,
-} from "@gateweave/track-protocol";
+import { SOURCE_PRODUCTS, SOURCE_THRESHOLDS, type Source } from "@gateweave/track-protocol";
+import { sourceSettings } from "@gateweave/track-protocol/valibot";
 import { type FormEvent, useId, useState } from "react";
 import { toast } from "sonner";
+import * as v from "valibot";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { useTeams } from "#/lib/queries";
@@ -41,7 +38,7 @@ export function SourceForm({
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		const fields = new FormData(event.currentTarget);
-		const settings = sourceSettingsSchema.safeParse({
+		const settings = v.safeParse(sourceSettings, {
 			name: fields.get("name"),
 			product: fields.get("product"),
 			teamId: fields.get("teamId"),
@@ -55,10 +52,10 @@ export function SourceForm({
 					.filter(Boolean),
 		});
 		if (!settings.success) {
-			toast.error(settings.error.issues[0]?.message ?? "Invalid source settings");
+			toast.error(settings.issues?.[0]?.message ?? "Invalid source settings");
 			return;
 		}
-		const { linkOrigins, ...input } = settings.data;
+		const { linkOrigins, ...input } = settings.output;
 		const saved = await run(
 			source
 				? {

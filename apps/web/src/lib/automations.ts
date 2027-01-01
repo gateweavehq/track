@@ -1,7 +1,7 @@
 import {
-	AUTOMATION_MONTH_MS,
 	type Issue,
 	isClosedCategory,
+	monthsPassed,
 	type WorkflowStatus,
 } from "@gateweave/track-protocol";
 
@@ -26,16 +26,34 @@ export function closeTarget(statuses: readonly WorkflowStatus[]): WorkflowStatus
 	return statuses.find((status) => status.category === "canceled");
 }
 
-/** The unarchived issues in these statuses that nobody touched for the months. */
+/** When each issue last got a comment, from the comments of the local copy. */
+export function lastCommentAt(
+	comments: Iterable<{ issueId: string; createdAt: number }>,
+): Map<string, number> {
+	const last = new Map<string, number>();
+	for (const comment of comments) {
+		if (comment.createdAt > (last.get(comment.issueId) ?? 0))
+			last.set(comment.issueId, comment.createdAt);
+	}
+	return last;
+}
+
+/**
+ * The unarchived issues in these statuses that nobody touched for the months. A comment touches
+ * its issue, as on the server: one still discussed is not untouched.
+ */
 function untouched(
 	issues: readonly Issue[],
 	keys: ReadonlySet<string>,
 	months: number,
 	now: number,
+	commented: ReadonlyMap<string, number>,
 ): Issue[] {
-	const before = now - months * AUTOMATION_MONTH_MS;
 	return issues.filter(
-		(issue) => issue.archivedAt === null && keys.has(issue.status) && issue.updatedAt < before,
+		(issue) =>
+			issue.archivedAt === null &&
+			keys.has(issue.status) &&
+			monthsPassed(Math.max(issue.updatedAt, commented.get(issue.id) ?? 0), months, now),
 	);
 }
 
@@ -45,9 +63,10 @@ export function dueToArchive(
 	statuses: readonly WorkflowStatus[],
 	months: number,
 	now = Date.now(),
+	commented: ReadonlyMap<string, number> = new Map(),
 ): Issue[] {
 	const closed = statuses.filter((status) => isClosedCategory(status.category));
-	return untouched(issues, new Set(closed.map((status) => status.key)), months, now);
+	return untouched(issues, new Set(closed.map((status) => status.key)), months, now, commented);
 }
 
 /** The team's issues nobody started that closing after the months would take now. */
@@ -56,10 +75,11 @@ export function dueToClose(
 	statuses: readonly WorkflowStatus[],
 	months: number,
 	now = Date.now(),
+	commented: ReadonlyMap<string, number> = new Map(),
 ): Issue[] {
 	if (!closeTarget(statuses)) return [];
 	const waiting = statuses.filter(
 		(status) => status.category === "backlog" || status.category === "unstarted",
 	);
-	return untouched(issues, new Set(waiting.map((status) => status.key)), months, now);
+	return untouched(issues, new Set(waiting.map((status) => status.key)), months, now, commented);
 }

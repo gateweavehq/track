@@ -11,9 +11,11 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "#/components/ui/dialog";
+import { ConfirmDialog } from "#/components/workspace/confirm-dialog";
 import { useWorkspace } from "#/components/workspace/context";
 import { getIntakeOptions, intakeFormUrl } from "#/lib/intake";
 import { intakeAddress } from "#/lib/intake-email";
+import { NOBODY_FOLLOWS, nobodyFollowsIntake } from "#/lib/intake-followers";
 import { readIntakeKeys } from "#/lib/intake-keys";
 import { useTeams } from "#/lib/queries";
 
@@ -144,6 +146,11 @@ export function IntakeChannelsDialog({
 						team accepts or declines each one. Turning one on makes you follow the intake, so you
 						hear of what comes in. Anyone can follow it or stop from its page.
 					</DialogDescription>
+					{nobodyFollowsIntake(team) && (
+						<p role="status" className="text-sm text-amber-700 dark:text-amber-400">
+							{NOBODY_FOLLOWS} Follow it from the intake page.
+						</p>
+					)}
 				</DialogHeader>
 				<Channel
 					title="Request form"
@@ -153,6 +160,7 @@ export function IntakeChannelsDialog({
 					on={team.intakeForm}
 					offText="The form is off."
 					renewLabel="New link"
+					thing="form link"
 					unavailable={
 						options?.forms === false &&
 						"This server takes no requests through forms until its admin sets Turnstile's keys (TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY). See the self-hosting guide."
@@ -167,6 +175,7 @@ export function IntakeChannelsDialog({
 					on={team.intakeEmail}
 					offText="The address is off."
 					renewLabel="New address"
+					thing="intake address"
 					unavailable={
 						options !== null &&
 						domain === null &&
@@ -187,6 +196,7 @@ function Channel({
 	on,
 	offText,
 	renewLabel,
+	thing,
 	unavailable,
 	onTurn,
 }: {
@@ -197,10 +207,13 @@ function Channel({
 	on: boolean;
 	offText: string;
 	renewLabel: string;
+	/** What is retired by a new one or by turning this off. */
+	thing: string;
 	unavailable: ReactNode;
 	onTurn: (on: boolean) => void;
 }) {
 	const heading = useId();
+	const [asking, setAsking] = useState<"renew" | "off" | null>(null);
 
 	async function copy() {
 		if (!value) return;
@@ -225,10 +238,10 @@ function Channel({
 					{on ? (
 						<>
 							{/* Keyed, so no button turns into another and fades between their colors. */}
-							<Button key="renew" variant="ghost" size="sm" onClick={() => onTurn(true)}>
+							<Button key="renew" variant="ghost" size="sm" onClick={() => setAsking("renew")}>
 								{renewLabel}
 							</Button>
-							<Button key="off" variant="outline" size="sm" onClick={() => onTurn(false)}>
+							<Button key="off" variant="outline" size="sm" onClick={() => setAsking("off")}>
 								Turn off
 							</Button>
 						</>
@@ -267,6 +280,16 @@ function Channel({
 				<p className="text-xs text-muted-foreground">
 					A new one retires this one, as turning it off does.
 				</p>
+			)}
+			{asking && (
+				<ConfirmDialog
+					title={asking === "off" ? `Turn off the ${thing}?` : `Replace the ${thing}?`}
+					confirmLabel={asking === "off" ? "Turn off" : renewLabel}
+					onConfirm={() => onTurn(asking === "renew")}
+					onClose={() => setAsking(null)}
+				>
+					The current {thing} stops working at once and never comes back.
+				</ConfirmDialog>
 			)}
 		</section>
 	);

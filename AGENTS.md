@@ -1,180 +1,79 @@
 # AGENTS.md
 
-Guidance for AI coding agents (and humans) working in this repository. It is the single source
-of truth for how the project is built; `CLAUDE.md` and other tool-specific files only add to it.
+Gateweave Track is an open-source, realtime issue tracker that runs as one Cloudflare Worker: each
+workspace has its own Durable Object, and browsers keep a replica in IndexedDB synced over
+WebSockets. Read [docs/architecture.md](docs/architecture.md) before changing sync, auth or storage.
 
-## The project
-
-Gateweave Track is an open-source, realtime issue tracker that runs entirely on Cloudflare. It is
-the first product of [Gateweave](https://gateweave.com). Each workspace lives in its own Durable
-Object; browsers keep a local replica in IndexedDB and sync over WebSockets. Everything ships as one
-Worker.
-
-Read [docs/architecture.md](docs/architecture.md) before changing sync, auth or storage, and
-[docs/roadmap.md](docs/roadmap.md) for where the project is going.
-
-## Repository map
-
-Read the [repository map](docs/agent-workflows.md#repository-map) when locating a component.
-
-Wrangler commands that use the build output (`deploy`, `versions upload`, `preview`) must run
-from the repository root, where the build leaves its pointer next to `wrangler.jsonc`. Use
-`pnpm wrangler …`, which does that.
+More in [docs/agent-workflows.md](docs/agent-workflows.md): the
+[repository map](docs/agent-workflows.md#repository-map), [code style](docs/agent-workflows.md#code-style),
+[testing](docs/agent-workflows.md#testing) and the [invariants in full](docs/agent-workflows.md#invariants).
+Plans are in [docs/roadmap.md](docs/roadmap.md).
 
 ## Commands
 
-Requirements: Node.js 24 (see `.node-version`; 22+ works) and pnpm 12. Run from the repository
-root unless noted.
+Node.js 26 (`.node-version`; 22+ works) and Bun 1.5 ([docs/bun.md](docs/bun.md)), from the root.
+All commands: [commands reference](docs/agent-workflows.md#commands).
 
-Use the [commands reference](docs/agent-workflows.md#commands) for setup and repository checks.
+```sh
+bun install && bun run dev:setup   # once
+bun run dev                        # http://localhost:4710; `bun run dev:seed` adds sample data
+bun run format                     # fixes most lint and format findings
+bun run check                      # lint, format, migrations and shared parts
+bun run typecheck
+bun run test                       # one package: bun run --cwd packages/sync-client test
+bun run verify                     # check, typecheck, test, build
+bun run test:e2e                   # browser tests; not in verify, CI runs them
+bun run test:perf                  # performance budgets; not in verify, CI runs them
+```
 
-Gateweave's public demo is the `demo` environment in `wrangler.jsonc`: `pnpm --filter
-@gateweave/track-web deploy:demo` and `db:migrate:demo` mirror the staging scripts, and a
-release runs them after production. Its code
-(`apps/web/src/server/demo/`) must stay inert unless `TRACK_DEMO` is `"1"`; see
-`docs/architecture.md`. The sample data for `pnpm dev:seed` and the demo lives there too.
+Use `bun run wrangler …` for Wrangler: commands that use the build output must run from the root.
 
-Scope a command to one package with `pnpm --filter <name> <script>`, for example
-`pnpm --filter @gateweave/track-sync-client test`. Run `pnpm verify` before you consider a change
-done.
+## Change, release, go back
 
-## Invariants
+- `main` is protected: a pull request with a green `check`, squash or rebase merged. Branch from
+  `main` as `feat/…`, `fix/…`, `docs/…` or `chore/…`, and fill in the pull request template.
+- A green build of `main` deploys to staging.
+- A maintainer releases: merges the version's `CHANGELOG.md` entry, then publishes a GitHub release
+  of that commit. That deploys production, then the demo. Other pull requests leave the changelog alone.
+- To go back, revert on `main` and release again. Applied migrations stay, and releases from before
+  secrets were sealed cannot read sealed rows ([docs/self-hosting.md](docs/self-hosting.md)).
 
-These are load-bearing. Breaking one breaks users' data or security, usually silently.
+## What waits for the owner
 
-1. **The server is authoritative.** Clients predict; the Durable Object decides. Never let a
-   client-supplied value bypass validation in `packages/sync-server/src/mutations.ts`.
-2. **A mutation exists in three places**: its schema in `packages/protocol/src/mutations.ts`, its
-   handler in `packages/sync-server/src/mutations.ts`, and its prediction in
-   `packages/sync-client/src/optimistic.ts`. Change all three together, with tests. Follow
-   `.claude/skills/add-mutation/SKILL.md`.
-3. **The protocol is a contract.** Any breaking change to a message or entity shape bumps
-   `PROTOCOL_VERSION` in `packages/protocol/src/messages.ts`. That discards client caches, while
-   unsent mutations and their original ids survive protocol and storage upgrades. The server
-   validates them on resend; a stored row the client cannot parse is reported to the person.
-4. **Versions are gapless and mutations are idempotent.** Every op gets the next workspace
-   version; a mutation id applies once. Keep both properties when touching `log.ts` or
-   `applyMutation`.
-5. **Durable Object handlers stay synchronous.** Mutations run inside
-   `ctx.storage.transactionSync` with Drizzle's sync API (`.get()`, `.all()`, `.run()`). Never
-   `await` in the middle of a write.
-6. **The Durable Object has no public route.** Before changing a gateway, connection, backup,
-   move, or other object entry point, read and preserve all of the
-   [gateway invariants](docs/agent-workflows.md#gateway-invariants). Only those entry points reach
-   the object. Member paths check D1 membership. Each non-member path follows its own admission
-   rule, checked by the gateway or the object as listed there.
-   The events gateway (`POST /api/events`) checks the bearer key hash in D1 and the active source
-   in its workspace object, which also refuses a revoked key. It reads no cookies. The admin
-   settings gateway seals the source so a key made during removal cannot write, deletes its D1
-   keys, then removes its signals and source through the object. Issues stay in the workspace.
-   Non-members get the same not-found response as a missing workspace. `MEMBER_HEADER` carries
-   only the member id because Workers Logs records it. Only a gateway sets `member`.
-7. **Server code never reaches the browser bundle.** In server functions, import server modules
-   dynamically inside the handler, as `apps/web/src/lib/session.ts` does.
-8. **Migrations are append-only.** Generate them with Drizzle Kit and commit them. Never edit a
-   migration that has been merged. When another branch's migration lands first, regenerate
-   yours after it rather than renaming it. Follow `.claude/skills/schema-change/SKILL.md`.
-9. **Secrets stay local.** Never commit `.dev.vars` or print its contents.
-10. **Admin rights are granted, never assumed.** `agent` is a role as well as `member`, so what
-    only owners and admins may do is decided with `isAdminRole` from `packages/protocol`, never
-    by comparing a role with `member`.
-11. **A statement's text holds no value.** Everything that asks D1 goes through `createDb`, which
-    logs a failed statement's text and throws an error without it ("When a query of D1 fails" in
-    `docs/architecture.md`). So values are bound: no `sql.raw` with anything but the code's own
-    words. Never read a database error's message to decide an answer, and never show or log
-    Drizzle's own error. A trigger that refuses with new words is added to `REFUSALS` in
-    `apps/web/src/server/db/query-failure.ts`.
+- Publishing a release: it changes production and the public demo.
+- Signing the CLA, voting and moderating: agents never do them.
+- Large features and sync protocol changes start with an issue.
 
-## Code style
+## Traps
 
-- TypeScript is strict, with `noUncheckedIndexedAccess`. Avoid `any` and non-null assertions.
-- Biome formats: tabs, 100 columns, double quotes. Don't hand-format; run `pnpm format`.
-- Validate untrusted input at the boundary with zod. Inside, trust the types.
-- Prefer `#private` fields, named exports and small modules. Default exports only where a
-  framework requires them.
-- Comments explain why, not what. Match the tone and density of the file you are editing.
-- Generated files are not edited by hand: `routeTree.gen.ts`, `worker-configuration.d.ts`,
-  `apps/web/src/server/db/auth-schema.ts` (`pnpm --filter @gateweave/track-web auth:schema`), and
-  everything under `drizzle/` and `migrations/` except the hand-written `migrations.d.ts` and
-  custom migrations (`drizzle-kit generate --custom`, such as `0003_issue_search.sql`).
-- Dependencies are pinned to exact versions. Shared ones go in the `catalog:` of
-  `pnpm-workspace.yaml`. `drizzle-orm` stays on 0.45 while 1.0 is a release candidate.
-  Moving later is its own change: Wrangler reads 1.0's folder per migration through
-  `migrations_pattern`, but the names each D1 has recorded and the tests' migration loader would
-  have to follow.
-- UI code copied into the repository (components, blocks, hooks) must come from an MIT or
-  Apache-2.0 source, such as shadcn/ui, Magic UI or SmoothUI. Note the source and keep its
-  copyright notice in a comment at the top of the file. Paid or restricted kits (Aceternity UI,
-  shadcn.io blocks, shadcnstudio Pro) cannot ship in an AGPL repository.
+- The Durable Object decides, clients only predict: validate in `packages/sync-server/src/mutations.ts`.
+- A mutation lives in protocol, server and client prediction: change all three, or the replica drifts.
+- A breaking message or entity shape bumps `PROTOCOL_VERSION`, or clients keep a stale cache.
+  `bun run check` compares the shapes with `packages/protocol/shape.json` and says when one
+  changed without a bump; after the bump, `node scripts/check-migrations.mjs --write-shape`.
+- Every op gets the next version and a mutation id applies once: keep both, or replicas diverge.
+- Durable Object writes stay synchronous in `transactionSync`: an `await` splits the write.
+- The Durable Object has no public route. Before touching an entry point, read the
+  [gateway invariants](docs/agent-workflows.md#gateway-invariants).
+- The events gateway (`POST /api/events`) checks the bearer key hash in D1 and the active source in
+  its workspace object, so a revoked key stops. The admin settings gateway seals the source so a key
+  made during removal cannot write, deletes its D1 keys, then removes its signals and source.
+- Server functions import server modules inside the handler, or server code reaches the browser.
+- Never edit a merged migration: databases already ran it.
+- Never commit or print `.dev.vars`: it holds secrets.
+- Decide admin rights with `isAdminRole`: `agent` is a role too, so "not `member`" grants too much.
+- Bind SQL values and never show, log or branch on database error text: it can carry data.
+- Other Gateweave products copy `apps/web/src/components/ui`: list a new file in `shared-parts.json`,
+  or `bun run check` fails ([shared code](docs/agent-workflows.md#code-shared-with-other-products)).
+- Never loosen a performance budget to pass: find what got slower.
 
-## Testing
+## How we build
 
-- Test behavior through public APIs, not internals.
-- `packages/sync-server` tests run inside workerd (`@cloudflare/vitest-plugin`) against a real
-  Durable Object over real WebSockets.
-- `packages/sync-client` tests run in Node against the same Durable Object, hosted by Wrangler's
-  local runtime behind a stand-in gateway (`test/worker`). Network, IndexedDB and tabs are real
-  or close to it; see `test/harness.ts`.
-- `apps/web` has unit tests in `src/` and Worker tests in `test/`. The Worker tests build the app
-  and run it in workerd through Miniflare, with every outbound request failing as a deployed
-  Worker's request to its own hostname does; see `test/track-worker.ts`.
-- `apps/web/e2e` has browser tests: Playwright drives Chromium against the production build
-  (`vite preview`, port 4711, its own empty local database), because the service worker exists
-  only there. They cover what the other suites cannot: sign-up, realtime across tabs and people,
-  and working offline. `pnpm test:e2e` builds (`e2e/build.mjs`, which pins `BETTER_AUTH_URL` so
-  `/mcp` is on for tests that play an agent) and runs them; the first time, run
-  `pnpm --filter @gateweave/track-web exec playwright install chromium`. They are not part of
-  `pnpm verify`; CI runs them as the `e2e` job. Every test signs up its own user and workspace.
-  Go offline with `network.goOffline()` (`e2e/network.ts`), which also closes open sockets.
-  `e2e/provider.mjs` stands in for an OpenID Connect provider, on the app's port plus 40.
-  To run them in two checkouts at once, give each its own port with `TRACK_E2E_PORT` (4712 to
-  4719), set for the build and for Playwright alike.
-- `apps/web/perf` holds the performance budgets. Playwright (its own config, the same server on
-  port 4711) fills a workspace with 2,000 issues, then times a reload from the local copy (the
-  app's `track:issue-list-shown` mark) and an edit reaching a second browser, five runs each.
-  `pnpm test:perf` fails when a median goes over its budget in `perf/budgets.ts`, and writes the
-  numbers to the job summary. In CI the local server keeps its state in memory (`TRACK_E2E_STATE_DIR`), since the
-  runner's disk stalls and production's storage is not that disk. CI runs it as the `perf` job; it is not part of `pnpm verify`.
-  Never loosen a budget to pass; find what got slower. `perf/machine-probe.mjs` runs beside the
-  browsers and notes when the machine itself stalled, and each number says so, which tells a busy
-  machine from a slower app.
-- `apps/web/smoke` holds the smoke tests, for a live deployment rather than a local build:
-  `TRACK_SMOKE_URL=https://track.example.com pnpm test:smoke`. They load the sign-in page and
-  install the service worker, and check that accounts are looked up and that the sync gateway and
-  `/mcp` turn away strangers. On the demo, they also open a sandbox and edit it live in two tabs.
-  They sign in to nothing and change nothing outside the demo. Gateweave Cloud's deploys run them
-  after staging, production and the demo; a failure on production stops the demo's deploy.
-- Every bug fix gets a test that fails without the fix. Never weaken or skip a test to make a
-  change pass.
-
-## Git and pull requests
-
-- `main` is protected: changes land through pull requests with a green `check`, squash or rebase
-  merged. Branch from `main` as `feat/…`, `fix/…`, `docs/…` or `chore/…`.
-- Commit messages follow [Conventional Commits](https://www.conventionalcommits.org), with a
-  scope when it helps: `fix(sync-server): reject updates to deleted issues`. Explain why in the
-  body.
-- Commits, pull requests, comments and release notes carry no AI attribution: no
-  `Co-authored-by` trailer naming an AI, no "Generated with" line and no session link. If your
-  tool adds them, take them out before you push, and out of the message of a squash merge,
-  which GitHub fills from the commits. History already merged stays as it is.
-- Fill in the pull request template. A CLA bot asks first-time contributors to sign once.
-- Follow `.claude/skills/open-pull-request/SKILL.md` for the full flow.
-- Pull requests leave `CHANGELOG.md` alone, so parallel branches do not conflict there. A
-  maintainer adds each version's entry when releasing: merge it to `main`, then publish a GitHub
-  release of that commit with the same notes. Publishing deploys Gateweave Cloud's production,
-  then the public demo.
-- A `CHANGELOG.md` entry for an outside pull request — not from the owner, not from a bot — ends
-  with `thanks @login`, unless the contributor asked not to be thanked on the pull request.
-
-## Playbooks
-
-Each folder in `.claude/skills/` holds a `SKILL.md` for a recurring task. They are plain Markdown,
-so any agent can follow them:
-
-| Skill               | Use it to                                                        |
-| ------------------- | ---------------------------------------------------------------- |
-| `add-mutation`      | Add or change a sync mutation across protocol, server and client |
-| `schema-change`     | Change a D1 or Durable Object schema with a migration            |
-| `run-locally`       | Start the app and check a change in a real browser               |
-| `open-pull-request` | Take a change from a branch to a merged-ready pull request       |
+- Commits, pull requests and comments carry no AI attribution: no `Co-authored-by` trailer naming an AI and no "Generated with" line.
+- No session links either, also in release notes and squash messages.
+- Conventional Commits, with the reason in the body.
+- Every bug fix has a test that fails without it. Never weaken or skip a test.
+- Run `bun run verify` before calling a change done, and report failures as they are.
+- Check a UI change in a browser. Look up current library APIs: the stack moves fast.
+- Recurring tasks have playbooks in `.claude/skills/`: `add-mutation`, `schema-change`,
+  `run-locally`, `open-pull-request`.

@@ -9,7 +9,7 @@ import {
 	type WebhookInput,
 	type WebhookPayload,
 } from "@gateweave/track-protocol";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { Webhook as Verifier } from "standardwebhooks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,8 +17,13 @@ import type { MemberProfile, WebhookResult, WorkspaceLink } from "../src";
 import { advanceCycles } from "../src/cycles";
 import * as schema from "../src/db/schema";
 import { fromBase64, sealedKeyId, toBase64, webhookSealer } from "../src/webhook-secrets";
-import { RETRY_DELAYS_MS } from "../src/webhooks";
-import { freshWorkspace, type Workspace } from "./client";
+import {
+	claimDue,
+	MAX_WEBHOOK_SENDS_PER_HOUR,
+	pruneDeliveries,
+	RETRY_DELAYS_MS,
+} from "../src/webhooks";
+import { freshWorkspace, holdAlarm, type Workspace } from "./client";
 import { webhookSecretSettings } from "./worker";
 
 const owner: MemberProfile = {
@@ -159,13 +164,34 @@ async function deliver(workspace: Workspace) {
 	);
 }
 
-/** Makes every waiting retry due, rather than waiting for its backoff. */
+/** The bodies the workspace's deliveries hold, which no answer of the object shows. */
+function storedBodies(workspace: Workspace): Promise<string[]> {
+	return runInDurableObject(workspace, (_, state) =>
+		drizzle(state.storage, { schema })
+			.select({ payload: schema.webhookDeliveries.payload })
+			.from(schema.webhookDeliveries)
+			.all()
+			.map((row) => row.payload),
+	);
+}
+
+/**
+ * Makes every waiting delivery due, rather than waiting for its backoff or the time it was queued
+ * for. One on its way stays claimed: made due again, another run of the alarm would send it twice.
+ */
 async function skipBackoff(workspace: Workspace) {
 	await runInDurableObject(workspace, (_, state) => {
+		const d = schema.webhookDeliveries;
 		drizzle(state.storage, { schema })
-			.update(schema.webhookDeliveries)
+			.update(d)
 			.set({ nextAttemptAt: 0 })
-			.where(eq(schema.webhookDeliveries.status, "pending"))
+			.where(
+				and(
+					eq(d.status, "pending"),
+					// Queued for later, or waiting out a retry. A claim is neither.
+					inArray(sql<number>`${d.nextAttemptAt} - ${d.updatedAt}`, [0, ...RETRY_DELAYS_MS]),
+				),
+			)
 			.run();
 	});
 }
@@ -778,6 +804,49 @@ describe("delivery", () => {
 		]);
 	});
 
+	// AGT-388: an agent's inbox delivers a request to the members it waits on, and reads them here.
+	it("sends a comment's routing as list_changes gives it, and none for an ordinary comment", async () => {
+		const received = receiver();
+		const workspace = await workspaceWithTeams();
+		await createIssue(workspace, owner, "issue-1");
+		await createHook(workspace, {
+			events: ["comment.created", "comment.updated", "comment.deleted"],
+		});
+		const routing = {
+			type: "question" as const,
+			waiting_on: [owner.id],
+			requires_reply: true,
+			due_at: "2030-01-01T00:00:00.000Z",
+		};
+
+		await mutate(workspace, alice, {
+			name: "comment.create",
+			args: { id: "asked", issueId: "issue-1", body: "Who owns this?", routing },
+		});
+		await mutate(workspace, alice, {
+			name: "comment.update",
+			args: { id: "asked", body: "Who owns this one?" },
+		});
+		await mutate(workspace, alice, { name: "comment.delete", args: { id: "asked" } });
+		await mutate(workspace, alice, {
+			name: "comment.create",
+			args: { id: "plain", issueId: "issue-1", body: "On it" },
+		});
+		await deliver(workspace);
+
+		const sent = payloads(received).flatMap((each) =>
+			"comment" in each.data ? [{ type: each.type, comment: each.data.comment }] : [],
+		);
+		expect(sent.map((each) => [each.type, each.comment.id])).toEqual([
+			["comment.created", "asked"],
+			["comment.updated", "asked"],
+			["comment.deleted", "asked"],
+			["comment.created", "plain"],
+		]);
+		for (const each of sent.slice(0, 3)) expect(each.comment.routing).toEqual(routing);
+		expect(sent[3]?.comment).not.toHaveProperty("routing");
+	});
+
 	it("sends project updates with their project, only to webhooks for every team", async () => {
 		const received = receiver();
 		const workspace = await workspaceWithTeams();
@@ -873,6 +942,24 @@ describe("delivery", () => {
 		]);
 	});
 
+	it("counts an attempt as it is claimed, so one that never comes back still counts", async () => {
+		const workspace = await workspaceWithTeams();
+		const alarm = await holdAlarm(workspace);
+		await createHook(workspace);
+		await createIssue(workspace, owner, "issue-1");
+		// The claim alone, as when the object is reset before the send comes back.
+		const stored = await runInDurableObject(workspace, (_, state) => {
+			const db = drizzle(state.storage, { schema });
+			expect(claimDue(db, Date.now())).toHaveLength(1);
+			return db
+				.select({ attempts: schema.webhookDeliveries.attempts })
+				.from(schema.webhookDeliveries)
+				.all();
+		});
+		expect(stored).toEqual([{ attempts: 1 }]);
+		alarm.mockRestore();
+	});
+
 	it("delivers on a retry once the receiver is back", async () => {
 		receiver((count) => (count === 1 ? 500 : 200));
 		const workspace = await workspaceWithTeams();
@@ -886,6 +973,63 @@ describe("delivery", () => {
 		expect(await deliveries(workspace)).toMatchObject([
 			{ status: "delivered", attempts: 2, responseStatus: 200, error: null },
 		]);
+	});
+
+	it("keeps a delivery's body only while it may still be sent", async () => {
+		const received = receiver((count) => (count === 1 ? 500 : 200));
+		const workspace = await workspaceWithTeams();
+		await createHook(workspace);
+		await createIssue(workspace, owner, "issue-1");
+
+		await deliver(workspace);
+		// The retry needs it.
+		expect(await storedBodies(workspace)).toEqual([received[0]?.body]);
+
+		await skipBackoff(workspace);
+		await deliver(workspace);
+		expect(received[1]?.body).toBe(received[0]?.body);
+		expect(await deliveries(workspace)).toMatchObject([
+			{ status: "delivered", event: "issue.created", attempts: 2, responseStatus: 200 },
+		]);
+		expect(await storedBodies(workspace)).toEqual([""]);
+	});
+
+	it("keeps no body of a delivery it gave up on", async () => {
+		receiver(() => 503);
+		const workspace = await workspaceWithTeams();
+		await createHook(workspace);
+		await createIssue(workspace, owner, "issue-1");
+		for (const _ of [...RETRY_DELAYS_MS, "the first try"]) {
+			await skipBackoff(workspace);
+			await deliver(workspace);
+		}
+		expect(await deliveries(workspace)).toMatchObject([
+			{ status: "failed", error: "The receiver answered 503" },
+		]);
+		expect(await storedBodies(workspace)).toEqual([""]);
+	});
+
+	it("takes the bodies out of deliveries that finished before it did so", async () => {
+		const received = receiver(() => 500);
+		const workspace = await workspaceWithTeams();
+		await createHook(workspace);
+		await createIssue(workspace, owner, "issue-1");
+		await deliver(workspace);
+		await runInDurableObject(workspace, (_, state) => {
+			const db = drizzle(state.storage, { schema });
+			const [waiting] = db.select().from(schema.webhookDeliveries).all();
+			if (!waiting) throw new Error("Nothing was queued");
+			const finished = { ...waiting, nextAttemptAt: null, updatedAt: Date.now() };
+			db.insert(schema.webhookDeliveries)
+				.values([
+					{ ...finished, id: "old-delivered", status: "delivered" },
+					{ ...finished, id: "old-failed", status: "failed" },
+				])
+				.run();
+			pruneDeliveries(db, Date.now());
+		});
+		expect((await storedBodies(workspace)).sort()).toEqual(["", "", received[0]?.body]);
+		expect(await deliveries(workspace)).toHaveLength(3);
 	});
 
 	it("counts an unreachable receiver as a failure", async () => {
@@ -999,6 +1143,7 @@ describe("filters", () => {
 		expect(await deliveries(workspace)).toMatchObject([
 			{ status: "failed", error: "Webhook paused" },
 		]);
+		expect(await storedBodies(workspace)).toEqual([""]);
 	});
 
 	it("drops what was waiting about a team the webhook no longer hears", async () => {
@@ -1022,6 +1167,23 @@ describe("filters", () => {
 			{ status: "delivered" },
 			{ status: "failed", error: "The webhook no longer hears that team", attempts: 1 },
 		]);
+	});
+
+	it("does not send twice what is on its way while a backoff is skipped", async () => {
+		const received = receiver();
+		const workspace = await workspaceWithTeams();
+		await createHook(workspace);
+		await createIssue(workspace, owner, "issue-1");
+		// The object's own alarm has claimed it, and the receiver has yet to answer.
+		await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalled(), { interval: 1 });
+
+		await skipBackoff(workspace);
+		// Another run of the alarm, as a later change would set one.
+		await runInDurableObject(workspace, (_, state) => state.storage.setAlarm(Date.now() + 60_000));
+		await runDurableObjectAlarm(workspace);
+		await deliver(workspace);
+
+		expect(received).toHaveLength(1);
 	});
 
 	it("drops what was waiting of an event the webhook no longer listens to", async () => {
@@ -1992,6 +2154,43 @@ describe("sealing signing secrets", () => {
 		);
 	});
 
+	it("notes the webhook step when the sealing secret cannot be read, not for a dead receiver", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		receiver(() => 500);
+		const workspace = await workspaceWithTeams();
+		await createHook(workspace);
+		const notes: boolean[] = [];
+		const watch = (target: Workspace) =>
+			runInDurableObject(target, (instance) => {
+				const hook = instance as unknown as {
+					noteAlarmStep(step: string, failing: boolean): Promise<void>;
+				};
+				vi.spyOn(hook, "noteAlarmStep").mockImplementation(async (step, failing) => {
+					if (step === "webhooks") notes.push(failing);
+				});
+			});
+		const runDue = async (target: Workspace) => {
+			await runInDurableObject(target, (_, state) => {
+				drizzle(state.storage, { schema }).run(
+					sql`update webhook_deliveries set next_attempt_at = 0 where status = 'pending'`,
+				);
+				return state.storage.setAlarm(Date.now() + 60_000);
+			});
+			await runDurableObjectAlarm(target);
+		};
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		await watch(workspace);
+		await createIssue(workspace, owner, "issue-dead-receiver");
+		for (let i = 0; i < 3; i++) await runDue(workspace);
+		expect(notes).toEqual([]);
+
+		webhookSecretSettings.SECRETS_KEY = "YQ==";
+		const broken = await restart(workspace);
+		await watch(broken);
+		for (let i = 0; i < 3; i++) await runDue(broken);
+		await vi.waitFor(() => expect(notes).toContain(true));
+	});
+
 	it("refuses to seal for an unnamed workspace object", async () => {
 		await expect(webhookSealer({ SECRETS_KEY: KEY_A }, undefined)).rejects.toThrow(
 			"named workspace",
@@ -2133,5 +2332,59 @@ describe("taking back a connection", () => {
 		);
 		expect(log).toHaveLength(2);
 		expect(log.every((event) => event.actorId === null)).toBe(true);
+	});
+});
+
+describe("the sends a workspace has in an hour", () => {
+	const spend = (workspace: Workspace, sent: number, since = Date.now()) =>
+		runInDurableObject(workspace, (_, state) =>
+			state.storage.kv.put("webhook_sends", { since, sent }),
+		);
+
+	it("puts off what is over, drops nothing, and sends it in the next hour", async () => {
+		const received = receiver();
+		const workspace = await workspaceWithTeams();
+		await createHook(workspace);
+		await spend(workspace, MAX_WEBHOOK_SENDS_PER_HOUR);
+		const before = Date.now();
+		await createIssue(workspace, owner, "issue-1");
+		await vi.waitFor(async () => {
+			await runDurableObjectAlarm(workspace);
+			expect((await deliveries(workspace))[0]?.error).toMatch(/^Waiting: /);
+		});
+
+		expect(received).toHaveLength(0);
+		const [waiting] = await deliveries(workspace);
+		expect(waiting).toMatchObject({ status: "pending", attempts: 0 });
+		expect(waiting?.nextAttemptAt).toBeGreaterThan(before + 59 * 60 * 1000);
+
+		await spend(workspace, MAX_WEBHOOK_SENDS_PER_HOUR, Date.now() - 60 * 60 * 1000);
+		// The hour is over: what was put off is due.
+		await runInDurableObject(workspace, (_, state) => {
+			drizzle(state.storage, { schema })
+				.update(schema.webhookDeliveries)
+				.set({ nextAttemptAt: 0 })
+				.run();
+		});
+		await deliver(workspace);
+		expect(received).toHaveLength(1);
+		expect(await deliveries(workspace)).toMatchObject([{ status: "delivered", error: null }]);
+	});
+
+	it("sends up to the number and no further", async () => {
+		const workspace = await workspaceWithTeams();
+		const alarm = await holdAlarm(workspace);
+		await createHook(workspace);
+		await createIssue(workspace, owner, "issue-1");
+		await createIssue(workspace, owner, "issue-2");
+
+		await runInDurableObject(workspace, (_, state) => {
+			const db = drizzle(state.storage, { schema });
+			const { kv } = state.storage;
+			kv.put("webhook_sends", { since: Date.now(), sent: MAX_WEBHOOK_SENDS_PER_HOUR - 1 });
+			expect(claimDue(db, Date.now(), kv)).toHaveLength(1);
+			expect(claimDue(db, Date.now(), kv)).toHaveLength(0);
+		});
+		alarm.mockRestore();
 	});
 });

@@ -198,12 +198,18 @@ describe("following a team's intake", () => {
 			db.run(sql`drop table outbound_excluded_issues`);
 			db.run(sql`drop index comments_routed_idx`);
 			db.run(sql`alter table comments drop column routing`);
+			db.run(sql`alter table comments drop column via`);
+			db.run(sql`alter table comments drop column closed_at`);
+			db.run(sql`alter table oplog drop column quiet`);
 			db.run(sql`alter table comments drop column idempotency_fingerprint`);
 			db.run(sql`drop table flows_transitions`);
 			db.run(sql`drop table flows_release_links`);
 			db.run(sql`drop table issue_approvals`);
 			db.run(sql`drop table hold_state`);
 			db.run(sql`drop table holds`);
+			db.run(sql`alter table pull_requests drop column revision`);
+			db.run(sql`alter table teams drop column time_zone`);
+			db.run(sql`drop table status_boards`);
 			db.run(sql`delete from __drizzle_migrations where created_at >= ${followed.when}`);
 			await migrate(db, migrations);
 		});

@@ -52,6 +52,7 @@ import {
 	useProjectsById,
 	useStatuses,
 	useTeamsById,
+	useTeamZone,
 } from "#/lib/queries";
 import { nextSort, type SortColumn, sortIssues, type TableSort } from "#/lib/table";
 import { cn } from "#/lib/utils";
@@ -447,6 +448,7 @@ const TableRow = memo(function TableRow({
 	const { slug } = useWorkspace();
 	const update = useUpdateIssue();
 	const issueStatus = useIssueStatus(issue);
+	const timeZone = useTeamZone(issue.teamId);
 	const key = issueKey(team, issue);
 
 	const cell = (column: TableColumn): ReactNode => {
@@ -476,7 +478,7 @@ const TableRow = memo(function TableRow({
 								"border-muted-foreground/60",
 								!checking &&
 									!checked &&
-									"opacity-0 focus-visible:opacity-100 group-hover:opacity-100",
+									"opacity-0 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100",
 							)}
 						/>
 						<Link
@@ -609,7 +611,14 @@ const TableRow = memo(function TableRow({
 							label="Due date"
 							value={issue.dueDate}
 							min={issue.startDate}
-							overdue={isIssueOverdue(issue, isClosedCategory(issueStatus.category))}
+							overdue={isIssueOverdue(
+								issue,
+								isClosedCategory(issueStatus.category),
+								new Date(),
+								timeZone,
+							)}
+							timeZone={timeZone}
+							compact
 							onChange={(dueDate) => update(issue, { dueDate })}
 						/>
 					</div>

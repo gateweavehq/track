@@ -1,4 +1,5 @@
 import type { Signal, SyncedIssue, Team } from "@gateweave/track-protocol";
+import * as v from "valibot";
 import { expect, it } from "vitest";
 import {
 	overviewExecutors,
@@ -152,11 +153,11 @@ it("WEB-84: offers the repositories of runs on the page, alphabetically, once ea
 });
 
 it("WEB-84: the address keeps a repository in the server's spelling and drops a malformed one", () => {
-	expect(runsOverviewSearch.parse({ repository: "Acme/Site" })).toEqual({
+	expect(v.parse(runsOverviewSearch, { repository: "Acme/Site" })).toEqual({
 		repository: "acme/site",
 	});
-	expect(runsOverviewSearch.parse({ repository: "not a repository" })).toEqual({});
-	expect(runsOverviewSearch.parse({ executor: "cloud", repository: 7 })).toEqual({
+	expect(v.parse(runsOverviewSearch, { repository: "not a repository" })).toEqual({});
+	expect(v.parse(runsOverviewSearch, { executor: "cloud", repository: 7 })).toEqual({
 		executor: "cloud",
 	});
 });

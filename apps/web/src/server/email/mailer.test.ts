@@ -62,6 +62,31 @@ describe("createMailer", () => {
 		logged.mockRestore();
 	});
 
+	it("says whether an email went out, and nothing of one refused for its address", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const notes: boolean[] = [];
+		let code: string | null = "E_RATE_LIMIT_EXCEEDED";
+		const send = vi.fn(async () => {
+			if (code) throw Object.assign(new Error("No"), { code });
+		});
+		const mailer = createMailer(
+			{ send } as unknown as SendEmail,
+			"track@example.com",
+			async (works) => {
+				notes.push(works);
+			},
+		);
+
+		await expect(mailer?.send(email)).rejects.toThrow("No");
+		expect(notes).toEqual([false]);
+		code = "E_RECIPIENT_SUPPRESSED";
+		await expect(mailer?.send(email)).rejects.toThrow("No");
+		expect(notes).toEqual([false]);
+		code = null;
+		await mailer?.send(email);
+		expect(notes).toEqual([false, true]);
+	});
+
 	it("logs a failure with no code as unknown", async () => {
 		const send = vi.fn(async () => {
 			throw new Error("Something else");

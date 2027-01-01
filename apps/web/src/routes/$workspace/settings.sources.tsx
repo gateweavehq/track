@@ -9,6 +9,7 @@ import {
 	selectClass,
 	shownKey,
 } from "#/components/settings/source-form";
+import { KeyList, type SourceKey } from "#/components/settings/source-keys";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { isAdmin, useMyRole } from "#/components/workspace/context";
@@ -24,8 +25,6 @@ export const Route = createFileRoute("/$workspace/settings/sources")({
 	},
 	component: SourcesPage,
 });
-
-type SourceKey = { id: string; start: string; sourceId: string };
 
 function SourcesPage() {
 	const { workspace } = Route.useParams();
@@ -74,6 +73,12 @@ function SourceSettings() {
 					Add source
 				</Button>
 			</header>
+			<p className="text-sm text-muted-foreground">
+				No person is told when a source reports an alert: its issue reaches no inbox, email or
+				phone. Only webhooks and the agent set as its assignee hear of it, so look at the team's
+				issues to see what came in. Feedback goes to the team's intake, and whoever follows that is
+				told.
+			</p>
 			{secret && (
 				<section className="space-y-2 rounded-md border p-4">
 					<label htmlFor="source-secret">
@@ -186,23 +191,5 @@ function SourceRow({ source, keys, run }: { source: Source; keys: SourceKey[]; r
 				Make key
 			</Button>
 		</section>
-	);
-}
-
-function KeyList({ keys, run }: { keys: SourceKey[]; run: Run }) {
-	return (
-		<ul>
-			{keys.map((key) => (
-				<li key={key.id} className="flex items-center gap-3">
-					<code>{key.start}…</code>
-					<Button
-						variant="ghost"
-						onClick={() => run({ kind: "revokeKey", id: key.sourceId, keyId: key.id })}
-					>
-						Revoke
-					</Button>
-				</li>
-			))}
-		</ul>
 	);
 }

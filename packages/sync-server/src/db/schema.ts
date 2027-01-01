@@ -10,6 +10,7 @@ import {
 	type AuditDetail,
 	type AuditTargetType,
 	type CommentRouting,
+	type CommentVia,
 	type CycleSettings,
 	ENTITY_NAMES,
 	type InboxEvent,
@@ -65,6 +66,8 @@ export const teams = sqliteTable(
 		key: text("key").notNull().unique(),
 		name: text("name").notNull(),
 		cycles: text("cycles", { mode: "json" }).$type<CycleSettings>(),
+		/** The team's IANA time zone; null where nobody has set one. */
+		timeZone: text("time_zone"),
 		archiveAfterMonths: integer("archive_after_months"),
 		closeAfterMonths: integer("close_after_months"),
 		/** The secret in the link to the team's public request form, sealed where the deployment
@@ -235,6 +238,10 @@ export const comments = sqliteTable(
 		body: text("body").notNull(),
 		/** Immutable delivery metadata. Old comments and ordinary chat have none. */
 		routing: text("routing", { mode: "json" }).$type<CommentRouting>(),
+		/** How it was written; null before this was recorded, and for the server's and imports'. */
+		via: text("via").$type<CommentVia>(),
+		/** When an answer or a replacement first closed this request, for replicas. */
+		closedAt: integer("closed_at"),
 		// The body hash at creation. Subsequent edits do not change it.
 		idempotencyFingerprint: text("idempotency_fingerprint"),
 		createdAt: integer("created_at").notNull(),
@@ -497,6 +504,8 @@ export const oplog = sqliteTable("oplog", {
 	actorId: text("actor_id"),
 	/** The only member a private op is for; null for ops every member gets. */
 	audience: text("audience"),
+	/** A row sent again for replicas alone: not a change for the public change feed. */
+	quiet: integer("quiet", { mode: "boolean" }),
 	at: integer("at").notNull(),
 });
 
@@ -564,6 +573,8 @@ export const pullRequests = sqliteTable("pull_requests", {
 	url: text("url").notNull(),
 	state: text("state", { enum: PULL_REQUEST_STATES }).notNull(),
 	branch: text("branch").notNull(),
+	/** The head commit's SHA, so a review can name the exact revision it judged. Null on rows written before this column. */
+	revision: text("revision"),
 	author: text("author"),
 	issueIds: text("issue_ids", { mode: "json" }).$type<string[]>().notNull(),
 	closingIssueIds: text("closing_issue_ids", { mode: "json" }).$type<string[]>().notNull(),
@@ -601,7 +612,7 @@ export const webhookDeliveries = sqliteTable(
 			.notNull()
 			.references(() => webhooks.id),
 		event: text("event").$type<WebhookDelivery["event"]>().notNull(),
-		/** The exact body, which the signature covers. */
+		/** The exact body, which the signature covers. Empty once the delivery is finished. */
 		payload: text("payload").notNull(),
 		status: text("status", { enum: ["pending", "delivered", "failed"] }).notNull(),
 		attempts: integer("attempts").notNull().default(0),
@@ -1009,3 +1020,17 @@ export const flowsTransitions = sqliteTable(
 		uniqueIndex("flows_transition_sequence_idx").on(t.releaseKey, t.sequence),
 	],
 );
+
+/**
+ * One outside program's board of what it is doing (AGT-363), posted whole and replaced whole.
+ * The key is the program's own name for the board, so a post never names another program's board.
+ * Sections and their rows travel as one JSON document: a board is written and read whole, never
+ * a row at a time.
+ */
+export const statusBoards = sqliteTable("status_boards", {
+	key: text("key").primaryKey(),
+	title: text("title").notNull(),
+	asOf: integer("as_of").notNull(),
+	sections: text("sections", { mode: "json" }).notNull(),
+	updatedAt: integer("updated_at").notNull(),
+});

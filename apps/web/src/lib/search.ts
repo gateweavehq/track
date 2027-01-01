@@ -5,6 +5,7 @@ import {
 	type Team,
 } from "@gateweave/track-protocol";
 import { lastTouched } from "./issues";
+import { normalize } from "./normalize";
 
 /*
  * Full-text search over the browser's replica. The Durable Object indexes the same text for the
@@ -29,11 +30,6 @@ export interface SearchTables {
 	/** Archived issues are found by key and title: their description and comments stay on the server. */
 	issues: ReadonlyMap<string, SyncedIssue>;
 	comments: ReadonlyMap<string, Comment>;
-}
-
-/** Lowercase, without diacritics: "Résumé" and "İstanbul" become "resume" and "istanbul". */
-export function normalize(text: string): string {
-	return text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("ı", "i");
 }
 
 /** Maximal runs of letters and digits, after normalizing. */
@@ -80,8 +76,18 @@ function commentsByIssue(comments: ReadonlyMap<string, Comment>): Map<string, Co
 	return groups;
 }
 
+/**
+ * Scripts written without spaces between words — Chinese, Japanese, Thai, Burmese — or whose
+ * letters join inside a word, as Arabic's do. There a word is a run of the script, and a typed
+ * word rarely starts it: it is looked for inside the run, not only at its start.
+ */
+const RUN_SCRIPT =
+	/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Myanmar}\p{Script=Arabic}]/u;
+
 function hasPrefix(tokens: readonly string[], prefix: string): boolean {
-	for (const token of tokens) if (token.startsWith(prefix)) return true;
+	const inside = RUN_SCRIPT.test(prefix);
+	for (const token of tokens)
+		if (inside ? token.includes(prefix) : token.startsWith(prefix)) return true;
 	return false;
 }
 

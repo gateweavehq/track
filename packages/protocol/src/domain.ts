@@ -1,13 +1,15 @@
+import type { CommentRouting } from "./mutations";
 /**
  * Domain entities as they exist on the wire and in the client store.
  * Server-only bookkeeping (field versions, soft-delete markers) never leaves the server.
  */
 
-import type { IssueDisplay } from "./display";
-import type { IssueFilters } from "./filters";
+import type { IssueDisplay } from "./display-schema";
+import type { IssueFilters } from "./filters-schema";
 import type { TemplateRepeat } from "./repeat";
 import type { Rule, RuleLog } from "./rules";
-import type { Signal, SignalState, Source } from "./sources";
+import type { SignalState } from "./source-limits";
+import type { Signal, Source } from "./sources";
 import type { WorkflowStatus } from "./statuses";
 
 /** The key of one of a team's statuses: see `WorkflowStatus`. */
@@ -93,8 +95,14 @@ export interface Team {
 	/** How the team's cycles run, or null when the team does not work in cycles. */
 	cycles: CycleSettings | null;
 	/**
+	 * The IANA time zone the team's days are counted in: reminders, what is overdue, and weeks.
+	 * Cycles run in the same one. Absent or null where nobody has set one; read it with
+	 * `teamTimeZone`.
+	 */
+	timeZone?: string | null;
+	/**
 	 * Archives the team's closed issues once no one has touched them for this many months
-	 * (`AUTOMATION_MONTH_MS` each), or null for never.
+	 * (calendar months), or null for never.
 	 */
 	archiveAfterMonths: number | null;
 	/**
@@ -124,8 +132,6 @@ export interface Team {
 	updatedAt: number;
 }
 
-/** A month, for a team's automations: thirty days. */
-export const AUTOMATION_MONTH_MS = 30 * 24 * 60 * 60 * 1000;
 /** The longest wait a team's automation takes, in months. */
 export const MAX_AUTOMATION_MONTHS = 24;
 
@@ -210,6 +216,15 @@ export interface Issue {
 	 */
 	outboundExcluded: boolean;
 }
+
+/**
+ * The fields of an issue that insights read. The server sends insights only these: a whole issue
+ * carries its description, and a big team's issues would pass the 32 MiB limit of one call.
+ */
+export type InsightIssue = Pick<
+	Issue,
+	"id" | "teamId" | "projectId" | "status" | "assigneeId" | "labelIds" | "createdAt" | "intake"
+>;
 
 /**
  * What replicas keep of an archived issue: enough for links and relations by key, the archive
@@ -325,6 +340,23 @@ export interface Comment {
 	createdAt: number;
 	/** Later than `createdAt` once the comment has been edited. */
 	updatedAt: number;
+	/**
+	 * How it was written: typed in the app by a person, or through MCP. Absent on comments from
+	 * before this was recorded and on those the server or an import wrote.
+	 */
+	via?: CommentVia;
+	/** Where a routed comment that came through MCP stands. */
+	routingState?: CommentRoutingState;
+}
+
+export type CommentVia = "app" | "mcp";
+
+export interface CommentRoutingState {
+	type: CommentRouting["type"];
+	/** Member ids. */
+	waiting_on: string[];
+	/** Whether it asks for a reply that nobody has given yet. */
+	open: boolean;
 }
 
 /**
@@ -493,6 +525,11 @@ export interface PullRequest {
 	url: string;
 	state: PullRequestState;
 	branch: string;
+	/**
+	 * The head commit's SHA as the last delivery reported it. A review verdict can name the exact
+	 * revision it judged; null only on rows written before the field existed.
+	 */
+	revision: string | null;
 	/** The GitHub login of whoever opened it. */
 	author: string | null;
 	issueIds: string[];

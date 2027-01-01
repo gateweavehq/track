@@ -1,7 +1,17 @@
 import type { Issue, IssueDisplay, IssueProperty, Member, Team } from "@gateweave/track-protocol";
 import { Link } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
-import { memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import {
+	memo,
+	type ReactNode,
+	type RefObject,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { MemberAvatar } from "#/components/members/member-avatar";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
@@ -36,12 +46,15 @@ import { type IssueField, RowButton } from "./issue-row";
 import { LabelChips } from "./labels";
 import { PRIORITY_META, PriorityIcon, StatusIcon } from "./meta";
 import { AssigneePicker, PriorityPicker, StatusPicker } from "./pickers";
+import { useItemsOnScreen } from "./rows-on-screen";
 import { DueDate, Estimate } from "./schedule";
 import { useIssueSelection } from "./selection";
 import { SubIssueCount } from "./sub-issue-count";
 
 /** The space between cards, in pixels. Drop indicators sit in the middle of it. */
 const CARD_GAP = 8;
+/** A card's height until one has been measured: a title on one line and one row of properties. */
+const DEFAULT_CARD_HEIGHT = 76;
 
 /**
  * Issues in one column per group (by status unless the display options say otherwise). Cards are
@@ -92,9 +105,30 @@ export function IssueBoard({
 	const selection = useIssueSelection(shown);
 	const { checkedIds, checking, onCheck } = selection;
 
+	// Each column draws only the cards near its visible part. A card the keyboard moves to that is
+	// not drawn yet is scrolled to by its column, and focused once it renders.
+	const reveals = useRef(new Map<string, (index: number) => void>());
+	const pendingFocus = useRef<string | null>(null);
+	// A move focuses its card after the board has drawn it in its new column, from a callback made
+	// before: that must look in the columns as they are now.
+	const currentColumns = useRef(columns);
+	useLayoutEffect(() => {
+		currentColumns.current = columns;
+	}, [columns]);
+	const registerReveal = useCallback((key: string, reveal: ((index: number) => void) | null) => {
+		if (reveal) reveals.current.set(key, reveal);
+		else reveals.current.delete(key);
+	}, []);
 	const registerCard = useCallback((issueId: string, link: HTMLAnchorElement | null) => {
-		if (link) cards.current.set(issueId, link);
-		else cards.current.delete(issueId);
+		if (!link) {
+			cards.current.delete(issueId);
+			return;
+		}
+		cards.current.set(issueId, link);
+		if (pendingFocus.current === issueId) {
+			pendingFocus.current = null;
+			link.focus();
+		}
 	}, []);
 	const onMenuChange = useCallback((issueId: string, field: IssueField | null) => {
 		setMenu(field ? { issueId, field } : null);
@@ -109,7 +143,26 @@ export function IssueBoard({
 		return null;
 	}
 
-	const focusCard = (issueId: string) => cards.current.get(issueId)?.focus();
+	function focusCard(issueId: string) {
+		pendingFocus.current = null;
+		const link = cards.current.get(issueId);
+		if (link) {
+			link.focus();
+			return;
+		}
+		for (const group of currentColumns.current) {
+			const index = group.issues.findIndex((issue) => issue.id === issueId);
+			if (index === -1) continue;
+			pendingFocus.current = issueId;
+			reveals.current.get(group.key)?.(index);
+			// A card that does not render after all, such as one just moved away, must not take focus
+			// later, when somebody scrolls to it.
+			setTimeout(() => {
+				if (pendingFocus.current === issueId) pendingFocus.current = null;
+			}, 1000);
+			return;
+		}
+	}
 
 	function selectVertical(step: 1 | -1) {
 		const at = position();
@@ -197,8 +250,12 @@ export function IssueBoard({
 	return (
 		<div ref={scrollerRef} className="flex h-full gap-3 overflow-x-auto p-3">
 			{columns.map((group) => (
-				<BoardColumn key={group.key} group={group} defaults={defaults}>
-					{group.issues.map((issue) => (
+				<BoardColumn
+					key={group.key}
+					group={group}
+					defaults={defaults}
+					registerReveal={registerReveal}
+					renderCard={(issue) => (
 						<IssueCard
 							key={issue.id}
 							issue={issue}
@@ -216,29 +273,73 @@ export function IssueBoard({
 							onSelect={setSelectedId}
 							registerCard={registerCard}
 						/>
-					))}
-				</BoardColumn>
+					)}
+				/>
 			))}
 			<BulkBar selection={selection} total={shown.length} />
 		</div>
 	);
 }
 
-/** A column of cards. Dropping an issue on the column, outside any card, puts it at the end. */
+/**
+ * A column of cards. Dropping an issue on the column, outside any card, puts it at the end.
+ *
+ * Only the cards near the column's visible part render, as in the list: spacers keep its height
+ * and scroll position, and each card says where it is in the whole column, for screen readers.
+ * Cards differ in height, so each is measured once it renders; the rest count as the average.
+ */
 function BoardColumn({
 	group,
 	defaults,
-	children,
+	renderCard,
+	registerReveal,
 }: {
 	group: IssueGroup;
 	defaults: IssueDefaults;
-	children: ReactNode;
+	renderCard: (issue: Issue) => ReactNode;
+	/** Hands the board a way to scroll a card of this column, by its index, into view. */
+	registerReveal: (key: string, reveal: ((index: number) => void) | null) => void;
 }) {
 	const actions = useWorkspaceActions();
 	const [ref, over] = useIssueDropZone<HTMLElement>(group.key, "end");
 	const listRef = useRef<HTMLDivElement>(null);
+	const cardsRef = useRef<HTMLUListElement>(null);
 	useDragAutoScroll(listRef);
 	const label = useGroupName()(group);
+	const heights = useCardHeights(cardsRef);
+	const offsets = useMemo(() => {
+		let measured = 0;
+		let total = 0;
+		for (const issue of group.issues) {
+			const height = heights.get(issue.id);
+			if (height !== undefined) {
+				measured++;
+				total += height;
+			}
+		}
+		const estimate = measured > 0 ? total / measured : DEFAULT_CARD_HEIGHT;
+		const starts = [0];
+		for (const issue of group.issues) {
+			starts.push((starts.at(-1) ?? 0) + (heights.get(issue.id) ?? estimate) + CARD_GAP);
+		}
+		return starts;
+	}, [group.issues, heights]);
+	const [first, last] = useItemsOnScreen(offsets, cardsRef);
+	const count = group.issues.length;
+
+	useEffect(() => {
+		registerReveal(group.key, (index) => {
+			const scroller = listRef.current;
+			if (!scroller) return;
+			const top = offsets[index] ?? 0;
+			const bottom = (offsets[index + 1] ?? top) - CARD_GAP;
+			if (top < scroller.scrollTop) scroller.scrollTop = top;
+			else if (bottom > scroller.scrollTop + scroller.clientHeight) {
+				scroller.scrollTop = bottom - scroller.clientHeight;
+			}
+		});
+		return () => registerReveal(group.key, null);
+	}, [group.key, offsets, registerReveal]);
 
 	return (
 		<section
@@ -265,15 +366,83 @@ function BoardColumn({
 					<Plus />
 				</Button>
 			</header>
-			<div
-				ref={listRef}
-				style={{ gap: CARD_GAP }}
-				className="flex min-h-16 flex-1 flex-col overflow-y-auto px-2 pb-2"
-			>
-				{children}
+			<div ref={listRef} className="flex min-h-16 flex-1 flex-col overflow-y-auto px-2 pb-2">
+				<ul
+					ref={cardsRef}
+					// oxlint-disable-next-line jsx-a11y/no-redundant-roles -- explicit, as Safari drops list semantics under list-style: none
+					role="list"
+					style={{ gap: CARD_GAP }}
+					className="flex flex-col"
+				>
+					{/* Each spacer stands in for cards and the gaps between them, less its own gap. */}
+					<CardSpacer height={first > 0 ? (offsets[first] ?? 0) - CARD_GAP : 0} />
+					{group.issues.slice(first, last).map((issue, offset) => (
+						<li
+							key={issue.id}
+							data-card={issue.id}
+							aria-posinset={first + offset + 1}
+							aria-setsize={count}
+							className="shrink-0"
+						>
+							{renderCard(issue)}
+						</li>
+					))}
+					<CardSpacer
+						height={last < count ? (offsets[count] ?? 0) - (offsets[last] ?? 0) - CARD_GAP : 0}
+					/>
+				</ul>
 			</div>
 		</section>
 	);
+}
+
+/** Stands in for the cards that are not rendered, so the column keeps its height. */
+function CardSpacer({ height }: { height: number }) {
+	if (height <= 0) return null;
+	return <li aria-hidden style={{ height }} />;
+}
+
+/**
+ * The rendered height of each card in `list`, by issue id, kept as cards render, resize and scroll
+ * away. A card that leaves keeps its last height, so the column does not jump when it returns.
+ */
+function useCardHeights(list: RefObject<HTMLUListElement | null>): ReadonlyMap<string, number> {
+	const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => new Map());
+	const observer = useRef<ResizeObserver | null>(null);
+	const observed = useRef(new Set<Element>());
+	useEffect(() => () => observer.current?.disconnect(), []);
+	// After every render, since scrolling renders new cards.
+	useLayoutEffect(() => {
+		const element = list.current;
+		if (!element || typeof ResizeObserver === "undefined") return;
+		observer.current ??= new ResizeObserver((entries) => {
+			setHeights((current) => {
+				let next: Map<string, number> | null = null;
+				for (const entry of entries) {
+					const target = entry.target as HTMLElement;
+					const id = target.dataset.card;
+					const height = target.getBoundingClientRect().height;
+					// A card just removed reports nothing useful.
+					if (!id || !target.isConnected || height === 0 || current.get(id) === height) continue;
+					next ??= new Map(current);
+					next.set(id, height);
+				}
+				return next ?? current;
+			});
+		});
+		// Cards scrolled away are let go, so a long column holds only what is on screen.
+		for (const card of observed.current) {
+			if (card.isConnected) continue;
+			observed.current.delete(card);
+			observer.current.unobserve(card);
+		}
+		for (const card of element.querySelectorAll("li[data-card]")) {
+			if (observed.current.has(card)) continue;
+			observed.current.add(card);
+			observer.current.observe(card);
+		}
+	});
+	return heights;
 }
 
 interface IssueCardProps {
@@ -328,7 +497,7 @@ const IssueCard = memo(function IssueCard({
 			data-selected={selected}
 			data-checked={checked}
 			className={cn(
-				"group relative shrink-0 rounded-md border bg-card p-2 text-sm shadow-xs hover:border-foreground/20 data-[checked=true]:bg-accent data-[selected=true]:border-ring data-[selected=true]:ring-1 data-[selected=true]:ring-ring",
+				"group relative rounded-md border bg-card p-2 text-sm shadow-xs hover:border-foreground/20 data-[checked=true]:bg-accent data-[selected=true]:border-ring data-[selected=true]:ring-1 data-[selected=true]:ring-ring",
 				drag.dragging && "opacity-40",
 			)}
 		>
@@ -344,7 +513,9 @@ const IssueCard = memo(function IssueCard({
 					}}
 					className={cn(
 						"relative z-10 mx-0.5 border-muted-foreground/60",
-						!checking && !checked && "opacity-0 focus-visible:opacity-100 group-hover:opacity-100",
+						!checking &&
+							!checked &&
+							"opacity-0 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100",
 					)}
 				/>
 				{properties.has("status") && (

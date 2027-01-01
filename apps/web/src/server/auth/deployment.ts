@@ -1,10 +1,12 @@
 import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
 import { APIError, createAuthEndpoint, NO_STORE_HEADERS, sessionMiddleware } from "better-auth/api";
 import { and, eq, lt, sql } from "drizzle-orm";
-import { z } from "zod";
+import * as v from "valibot";
+import { rejectArrays, withoutReceived } from "../../lib/server-input";
 import { allowEntry, allowNote, isDomainEntry, MAX_ALLOW_ENTRIES } from "../../lib/sign-up-allow";
 import type { Database } from "../db";
 import { schema } from "../db";
+import { inviterMayInvite } from "./invitations";
 import { OIDC_PROVIDER } from "./oidc-sign-in";
 
 // "Who runs this server" in docs/architecture.md. The triggers in `0011_sign_up_holds.sql` hold this
@@ -56,6 +58,7 @@ export async function mayMakeAccount(
 			OR EXISTS (
 				SELECT 1 FROM invitation
 				WHERE email = ${address} AND status = 'pending' AND expires_at > ${now}
+					AND ${inviterMayInvite}
 			)
 			OR (
 				${throughProvider ? 1 : 0} = 1
@@ -145,15 +148,15 @@ function requireFreshSession(
 	}
 }
 
-function parseBody<Body>(shape: z.ZodType<Body>, raw: unknown): Body {
-	const parsed = shape.safeParse(raw);
+function parseBody<Output>(schema: v.GenericSchema<unknown, Output>, raw: unknown): Output {
+	const parsed = v.safeParse(schema, raw);
 	if (!parsed.success) {
 		throw APIError.from("BAD_REQUEST", {
 			code: "INVALID_REQUEST",
-			message: parsed.error.issues[0]?.message ?? "That request is not valid.",
+			message: withoutReceived(parsed.issues[0]),
 		});
 	}
-	return parsed.data;
+	return parsed.output;
 }
 
 function noStore(ctx: { setHeader(name: string, value: string): void }) {
@@ -235,7 +238,7 @@ export function deploymentPlugin({ db, providerName }: DeploymentConfig) {
 					const { session } = ctx.context;
 					await requireOwner(db, session.user.id);
 					const { signUp } = parseBody(
-						z.strictObject({ signUp: z.enum(["closed", "open"]) }),
+						rejectArrays(v.strictObject({ signUp: v.picklist(["closed", "open"]) })),
 						ctx.body,
 					);
 					requireFreshSession(session, ctx);
@@ -252,7 +255,10 @@ export function deploymentPlugin({ db, providerName }: DeploymentConfig) {
 					await requireOwner(db, session.user.id);
 					// Without a provider there is nothing to trust, and no such setting.
 					if (!providerName) throw APIError.fromStatus("NOT_FOUND");
-					const { trust } = parseBody(z.strictObject({ trust: z.boolean() }), ctx.body);
+					const { trust } = parseBody(
+						rejectArrays(v.strictObject({ trust: v.boolean() })),
+						ctx.body,
+					);
 					requireFreshSession(session, ctx);
 					await change({ trustProvider: trust });
 					return { trustProvider: trust };
@@ -266,7 +272,7 @@ export function deploymentPlugin({ db, providerName }: DeploymentConfig) {
 					const { session } = ctx.context;
 					await requireOwner(db, session.user.id);
 					const body = parseBody(
-						z.strictObject({ entry: allowEntry, note: allowNote.optional() }),
+						v.strictObject({ entry: allowEntry, note: v.optional(allowNote) }),
 						ctx.body,
 					);
 					requireFreshSession(session, ctx);
@@ -304,7 +310,17 @@ export function deploymentPlugin({ db, providerName }: DeploymentConfig) {
 					const { session } = ctx.context;
 					await requireOwner(db, session.user.id);
 					const { entry } = parseBody(
-						z.strictObject({ entry: z.string().trim().toLowerCase().min(1).max(254) }),
+						rejectArrays(
+							v.strictObject({
+								entry: v.pipe(
+									v.string(),
+									v.trim(),
+									v.toLowerCase(),
+									v.minCodePoints(1),
+									v.maxCodePoints(254),
+								),
+							}),
+						),
 						ctx.body,
 					);
 					requireFreshSession(session, ctx);

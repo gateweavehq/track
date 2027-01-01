@@ -1,6 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { z } from "zod";
 import {
 	InvitationCard,
 	type InvitationPreviewResult,
@@ -16,14 +15,11 @@ import {
 	readPendingInvitationForFlow,
 	rememberPendingInvitation,
 } from "#/lib/pending-invitation";
+import { inviteSearch } from "#/lib/route-search";
 import { getLegalLinks } from "#/lib/session";
 
 export const Route = createFileRoute("/invite/")({
-	// A verification link that failed sends the browser back here with an error code.
-	validateSearch: z.object({
-		error: z.string().optional().catch(undefined),
-		flow: z.string().max(128).optional().catch(undefined),
-	}),
+	validateSearch: inviteSearch,
 	loader: () => getLegalLinks(),
 	component: FragmentInvitePage,
 });
@@ -47,7 +43,7 @@ type State =
  */
 function FragmentInvitePage() {
 	const legal = Route.useLoaderData();
-	const { error, flow: returnedFlow } = Route.useSearch();
+	const { flow: returnedFlow } = Route.useSearch();
 	const [state, setState] = useState<State>({ status: "loading" });
 	const [retryCount, setRetryCount] = useState(0);
 	const retryInvitation = useRef<{
@@ -155,8 +151,12 @@ function FragmentInvitePage() {
 			<InvitationCard legal={legal} title="Open your invitation link again">
 				<p className="text-sm text-muted-foreground">
 					This browser does not have the invitation. Open your invitation link again in this
-					browser, then sign in or create your account.
+					browser, then sign in or create your account. If you are signed in and your email address
+					is confirmed, your invitations are also listed on the Gateweave Track home page.
 				</p>
+				<Button asChild variant="outline" className="w-full">
+					<Link to="/">Go to Gateweave Track</Link>
+				</Button>
 			</InvitationCard>
 		);
 	}
@@ -180,7 +180,6 @@ function FragmentInvitePage() {
 			invitationId={state.invitationId}
 			preview={state.preview}
 			legal={legal}
-			linkError={error}
 			returnTo={state.flow ? `/invite?flow=${encodeURIComponent(state.flow)}` : "/invite"}
 			handoffFailed={state.handoffFailed}
 			onFinished={() => clearPendingInvitation(state.invitationId)}

@@ -4,7 +4,7 @@ import { slugProblem } from "../../lib/slug";
 import { db, getAuth } from "../auth";
 import { AGENT_EMAIL_DOMAIN, AGENT_ROLE, deleteOrphanedAgents } from "../auth/agents";
 import { schema } from "../db";
-import { limitDemoStarts } from "../rate-limit";
+import { limitAllDemoStarts, limitDemoStarts } from "../rate-limit";
 import { destroyWorkspace, findWorkspaceStub, syncMembership } from "../workspaces";
 import { assertDemo, VISITOR_DOMAIN } from "./mode";
 import {
@@ -38,6 +38,14 @@ export async function startDemoSandbox(headers: Headers): Promise<{ slug: string
 	if (!allowance.allowed) {
 		throw new DemoError(
 			"You have opened a lot of demo workspaces. Try again in a little while, or deploy your own.",
+		);
+	}
+	// After the visitor's own limit, so that one refused there counts nothing here.
+	const total = await limitAllDemoStarts();
+	if (!total.allowed) {
+		const minutes = Math.ceil((total.retryAfter ?? 60) / 60);
+		throw new DemoError(
+			`The demo is very busy. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}, or deploy your own.`,
 		);
 	}
 
@@ -178,7 +186,7 @@ async function addSampleAgent(workspaceId: string): Promise<MemberProfile> {
 /**
  * The four sample people as users, created once. They are verified and have no credentials, so
  * nobody can sign in as them; they exist to be members of every sandbox and to author its issues.
- * A database that already has them under other ids, such as a local one `pnpm dev:seed` filled,
+ * A database that already has them under other ids, such as a local one `bun run dev:seed` filled,
  * keeps those: they are looked up by address.
  */
 async function ensureSamplePeople(): Promise<Record<PersonKey, MemberProfile>> {

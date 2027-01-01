@@ -4,7 +4,14 @@ import type { MutationInput } from "@gateweave/track-protocol";
 import { describe, expect, it } from "vitest";
 import { MEMBER_HEADER, type MemberProfile, moveWorkspace, SESSION_HEADER } from "../src";
 import { type MoveManifest, type MoveRows, moveStateAtStart } from "../src/move";
-import { freshWorkspace, SESSION, storedHistory, TestClient, type Workspace } from "./client";
+import {
+	freshWorkspace,
+	SESSION,
+	settled,
+	storedHistory,
+	TestClient,
+	type Workspace,
+} from "./client";
 
 // Moving a workspace to another Durable Object (src/move.ts), as the app does to keep it in a
 // jurisdiction. Local workerd has no jurisdictions, so these move between two names instead: to
@@ -133,6 +140,9 @@ function moveTo(from: Workspace, to: ReturnType<typeof tampered>) {
 describe("moving a workspace", () => {
 	it("copies every row, with its rowid, the versions and the search index", async () => {
 		const from = await filledWorkspace();
+		// Its first alarm notes when compaction is due. Without that, the copy notes it on its own first
+		// run, which can come before the rows are compared.
+		expect(await runDurableObjectAlarm(from)).toBe(true);
 		const to = freshWorkspace();
 		const before = await from.snapshot(owner);
 		const history = await storedHistory(from, "i-1");
@@ -159,7 +169,8 @@ describe("moving a workspace", () => {
 		expect(first?.version).toBe(before.version + 1);
 		expect((await to.issue("i-13"))?.number).toBe(13);
 		client.close();
-		// Its alarm runs there now.
+		// Its alarm runs there now: once on its own, as the move asks, and then as that run planned.
+		await settled(to);
 		expect(await runDurableObjectAlarm(to)).toBe(true);
 	});
 
@@ -293,6 +304,34 @@ describe("moving a workspace", () => {
 		// And the move can run again.
 		expect((await move(from, to)).finished).toBe(false);
 		expect((await to.issue("i-4"))?.title).toBe("Still here");
+	});
+
+	it("seals only once the app has noted that the move may need finishing", async () => {
+		const from = await filledWorkspace();
+		const to = freshWorkspace();
+		const options = { label: "eu", record: async () => {}, retryMs: 1 };
+		const noteLost = async () => {
+			throw new Error("Not noted");
+		};
+		expect(await failure(moveWorkspace(from, to, { ...options, beforeSeal: noteLost }))).toBe(
+			"Not noted",
+		);
+		await update(from, "i-4", { title: "Still here" });
+
+		// Noted, and then the new place is not recorded: sealed, and the next move finishes it.
+		let noted = false;
+		const recordLost = async () => {
+			throw new Error("Not recorded");
+		};
+		const beforeSeal = async () => {
+			noted = true;
+		};
+		expect(
+			await failure(moveWorkspace(from, to, { ...options, beforeSeal, record: recordLost })),
+		).toBe("Not recorded");
+		expect(noted).toBe(true);
+		expect((await openSocket(from)).status).toBe(503);
+		expect((await move(from, to)).finished).toBe(true);
 	});
 
 	it("doesn't seal a copy that differs, even with the same rows", async () => {

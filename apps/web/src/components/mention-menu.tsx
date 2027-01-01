@@ -90,7 +90,7 @@ export function useMentions(
 			className="absolute z-50 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
 		>
 			{candidates.map((member, index) => (
-				// biome-ignore lint/a11y/useKeyWithClickEvents: the text box keeps the focus and handles the keys, pointing at the option with aria-activedescendant
+				// oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the text box keeps the focus and handles the keys, pointing at the option with aria-activedescendant
 				<div
 					key={member.id}
 					id={option(index)}

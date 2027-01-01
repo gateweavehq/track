@@ -733,6 +733,35 @@ describe("agent members, in the Workers runtime", () => {
 				items: [],
 				nextCursor: null,
 			});
+
+			// A question to an agent with no member here: refused until it says it waits on no reply.
+			const seat = { key: "ENG-1", body: "[Sender → Codex] question: which head?" };
+			const forgotten = await call(writer, "add_comment", { ...seat, type: "question" });
+			expect(forgotten.isError).toBe(true);
+			expect(JSON.stringify(forgotten.content)).toContain("set requires_reply to false");
+			const outside = await call(writer, "add_comment", {
+				...seat,
+				type: "question",
+				requires_reply: false,
+			});
+			expect(outside.structuredContent).toMatchObject({
+				type: "question",
+				waiting_on: [],
+				requires_reply: false,
+			});
+			const approval = await call(receiver, "add_comment", {
+				key: "ENG-1",
+				type: "ack",
+				ack_of: (outside.structuredContent as { id: string }).id,
+				outcome: "approved",
+				body: "Approved.",
+			});
+			expect(approval.isError).toBe(true);
+			for (const c of [writer, receiver])
+				expect((await call(c, "list_waiting")).structuredContent).toEqual({
+					items: [],
+					nextCursor: null,
+				});
 		} finally {
 			await writer.close();
 			await receiver.close();

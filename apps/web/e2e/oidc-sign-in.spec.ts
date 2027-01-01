@@ -175,7 +175,8 @@ test("a network failure before the provider opens lets the member retry", async 
 	await pressButton(page);
 
 	await expect(page.getByRole("alert")).toBeFocused();
-	await expect(page.getByRole("alert")).toContainText("could not reach Test Provider");
+	// The request never got as far as Track, so it is not the provider that could not be reached.
+	await expect(page.getByRole("alert")).toContainText("Track could not be reached");
 	await expect(page.getByRole("button", { name: BUTTON })).toBeEnabled();
 });
 

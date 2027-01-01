@@ -1,6 +1,12 @@
-import type { Issue, Team } from "@gateweave/track-protocol";
+import {
+	INTAKE_EMAIL_ACTOR_ID,
+	INTAKE_FORM_ACTOR_ID,
+	type Issue,
+	type Team,
+} from "@gateweave/track-protocol";
 import { uuidv7 } from "@gateweave/track-sync-client";
 import { useSyncClient } from "@gateweave/track-sync-client/react";
+import type { RequesterOfRequest } from "@gateweave/track-sync-server";
 import { Link } from "@tanstack/react-router";
 import { Ban, Bell, BellOff, Check, Inbox, Link2, Plus } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
@@ -23,6 +29,8 @@ import {
 import { Notice } from "#/components/workspace/notice";
 import { actorName } from "#/lib/actors";
 import { formatDateTime, formatRelative } from "#/lib/dates";
+import { getRequester, resendRequesterDecision } from "#/lib/intake";
+import { NOBODY_FOLLOWS, nobodyFollowsIntake } from "#/lib/intake-followers";
 import { issueKey } from "#/lib/issues";
 import { send } from "#/lib/mutations";
 import {
@@ -78,6 +86,7 @@ function DeclineDialog({ issue, onClose }: { issue: Issue; onClose: () => void }
 						placeholder="Reply (optional)"
 						aria-label="Reply"
 						rows={4}
+						// oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the user to type a reply at once
 						autoFocus
 						className="min-h-24 w-full resize-y rounded-md border bg-transparent px-3 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
 					/>
@@ -151,6 +160,92 @@ export function IntakeNotice({ issue, team }: { issue: Issue; team: Team }) {
 			<div className="flex gap-2">
 				<IntakeActions issue={issue} />
 			</div>
+		</div>
+	);
+}
+
+/** When the email about a decision has gone or failed, after the decision. */
+const EMAIL_SETTLED_MS = 15_000;
+
+/**
+ * Who filed a request through a form or by email, on its page: their address as a mail link, as
+ * comments here never reach them, and a decision whose email did not go, which a person can send
+ * once more. Nothing for a request filed any other way.
+ */
+export function RequesterNote({ issue }: { issue: Issue }) {
+	const { slug } = useWorkspace();
+	const agent = useMyRole() === "agent";
+	const filed =
+		issue.creatorId === INTAKE_FORM_ACTOR_ID || issue.creatorId === INTAKE_EMAIL_ACTOR_ID;
+	const [requester, setRequester] = useState<RequesterOfRequest | null>(null);
+	const [sending, setSending] = useState<"idle" | "sending" | "skipped" | "failed">("idle");
+
+	useEffect(() => {
+		if (!filed) return;
+		let live = true;
+		const read = () =>
+			getRequester({ data: { workspace: slug, issueId: issue.id } }).then(
+				(found) => live && setRequester(found),
+				// Without an answer the page stays as it was: the note is extra.
+				() => {},
+			);
+		void read();
+		// The email goes a little after the decision, so a decided request is read once more.
+		const later = issue.intake ? undefined : setTimeout(read, EMAIL_SETTLED_MS);
+		return () => {
+			live = false;
+			clearTimeout(later);
+		};
+	}, [filed, slug, issue.id, issue.intake]);
+
+	if (!filed || !requester) return null;
+
+	async function resend() {
+		setSending("sending");
+		try {
+			const result = await resendRequesterDecision({
+				data: { workspace: slug, issueId: issue.id },
+			});
+			if (result === "sent") {
+				setRequester((current) => current && { ...current, unsent: null });
+				setSending("idle");
+			} else if (result === "none") {
+				// Nothing was sent for this press: it went before, or another page is sending it now.
+				setRequester(await getRequester({ data: { workspace: slug, issueId: issue.id } }));
+				setSending("idle");
+			} else setSending(result === "skipped" ? "skipped" : "failed");
+		} catch {
+			setSending("failed");
+		}
+	}
+
+	const unsent = requester.unsent;
+	return (
+		<div className="space-y-2 rounded-md border px-3 py-2 text-sm text-muted-foreground">
+			<p>
+				Filed by{" "}
+				<a
+					href={`mailto:${requester.email}`}
+					className="text-foreground underline underline-offset-2"
+				>
+					{requester.email}
+				</a>
+				. Comments here do not reach them: only the decision, with a decline's reply, is emailed.
+			</p>
+			{unsent && (
+				<div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2">
+					<p className="min-w-0 flex-1 text-foreground">
+						The email telling them it was {unsent.accepted ? "accepted" : "declined"} was not sent.
+						{sending === "skipped" && " It still was not: this server sends no email to them now."}
+						{sending === "failed" && " It still was not. Try again later."}
+					</p>
+					{!agent && (
+						<Button size="sm" variant="outline" disabled={sending === "sending"} onClick={resend}>
+							{sending === "sending" ? "Sending…" : "Send it again"}
+						</Button>
+					)}
+				</div>
+			)}
 		</div>
 	);
 }
@@ -238,6 +333,14 @@ export function TeamIntake({ team }: { team: Team }) {
 					<span className="hidden sm:inline">New request</span>
 				</Button>
 			</header>
+			{nobodyFollowsIntake(team) && (
+				<p
+					role="status"
+					className="border-b px-3 py-2 text-sm text-amber-700 sm:px-4 dark:text-amber-400"
+				>
+					{NOBODY_FOLLOWS} Press Follow to hear of them.
+				</p>
+			)}
 			{issues.length === 0 ? (
 				<Notice
 					title="No requests waiting"

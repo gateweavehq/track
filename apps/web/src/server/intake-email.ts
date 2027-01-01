@@ -18,7 +18,7 @@ import { db } from "./auth";
 import { schema } from "./db";
 import { demoEnabled } from "./demo/mode";
 import { releaseFileStorage, reserveFileStorage } from "./file-quota";
-import { mediaType } from "./files";
+import { mediaType, removedWithWorkspace } from "./files";
 import { limitEmailedReplies, limitEmailedRequests } from "./rate-limit";
 import { findWorkspaceStub } from "./workspaces";
 
@@ -69,20 +69,22 @@ export async function handleIntakeEmail(message: ForwardableEmailMessage): Promi
 	if (!workspace) return message.setReject("No such address");
 	const stub = await findWorkspaceStub(db, workspace.id);
 	const sender = message.from.trim().toLowerCase();
-	const delivery = await deliveryId(message.headers, workspace.id, address.key);
 	if (address.kind === "reply") {
-		return fileReply(message, stub, workspace.id, address.key, sender, delivery);
+		return fileReply(message, stub, workspace.id, address.key, sender);
 	}
 	// The key is checked before anything is counted, so mail to made-up addresses costs no one's
 	// allowance and leaves no record behind.
 	if (!(await stub.intakeEmail(address.key))) return message.setReject("No such address");
+	// The stream can be read once: kept for the delivery id and the parser.
+	const raw = new Uint8Array(await new Response(message.raw).arrayBuffer());
+	const delivery = await deliveryId(message.headers, raw, workspace.id, address.key);
 	// The same mail again, after it was filed: taken, with nothing counted or stored twice.
 	if (delivery && (await stub.intakeDelivered(delivery))) return;
 	if (!(await limitEmailedRequests(sender, address.key))) {
 		return message.setReject("Too many requests from this sender; try again later");
 	}
 
-	const email = await PostalMime.parse(message.raw, { maxPartCount: 200 });
+	const email = await PostalMime.parse(raw, { maxPartCount: 200 });
 	const from = email.from && "address" in email.from ? email.from.address : undefined;
 	const kept = bucket
 		? await keepAttachments(bucket, workspace.id, email.attachments, delivery)
@@ -126,17 +128,18 @@ async function fileReply(
 	workspaceId: string,
 	key: string,
 	sender: string,
-	delivery: string | null,
 ): Promise<void> {
 	// Only a key of a reply key's form gets here (parseIntakeAddress), and only one a request has
 	// gets past this.
 	const target = await stub.replyTarget(key);
 	if (!target) return message.setReject("No such address");
-	const email = await PostalMime.parse(message.raw, { maxPartCount: 200 });
+	const raw = new Uint8Array(await new Response(message.raw).arrayBuffer());
+	const email = await PostalMime.parse(raw, { maxPartCount: 200 });
 	const from = ((email.from && "address" in email.from ? email.from.address : undefined) || sender)
 		.trim()
 		.toLowerCase();
 	if (from !== target.email) return message.setReject("No such address");
+	const delivery = await deliveryId(message.headers, raw, workspaceId, key);
 	if (delivery && (await stub.intakeDelivered(delivery))) return;
 	if (!(await limitEmailedReplies(key))) {
 		return message.setReject("Too many replies to this request; try again later");
@@ -157,12 +160,14 @@ async function fileReply(
 /**
  * Identifies one mail across Email Routing's deliveries of it, which are at least once: a handler
  * that fails or runs too long gets the same mail again. Its raw bytes differ each time (MAIL-1
- * measured three deliveries with three hashes), but the sender's own headers stay the same. Scoped
- * to the address it came to, so a mail sent to two teams files in each. Null without a
+ * measured three deliveries with three hashes), but the sender's own headers and the body below
+ * the headers stay the same. Scoped to the address it came to, so a mail sent to two teams files
+ * in each. Null without a
  * `Message-ID`: `From` and `Date` alone could match two different mails.
  */
 async function deliveryId(
 	headers: Headers,
+	raw: Uint8Array<ArrayBuffer>,
 	workspaceId: string,
 	key: string,
 ): Promise<string | null> {
@@ -170,11 +175,23 @@ async function deliveryId(
 	if (!messageId) return null;
 	const from = headers.get("from")?.trim() ?? "";
 	const date = headers.get("date")?.trim() ?? "";
-	return sha256([workspaceId, key, messageId, from, date].join("\n"));
+	const body = await sha256(raw.subarray(bodyStart(raw)));
+	return sha256([workspaceId, key, messageId, from, date, body].join("\n"));
 }
 
-async function sha256(text: string): Promise<string> {
-	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+/** Where a mail's body starts: after its first empty line, or at its end without one. */
+function bodyStart(raw: Uint8Array): number {
+	for (let at = 0; at < raw.length; at++) {
+		if (raw[at] !== 10) continue;
+		const next = raw[at + 1] === 13 ? at + 2 : at + 1;
+		if (raw[next] === 10) return next + 1;
+	}
+	return raw.length;
+}
+
+async function sha256(input: string | Uint8Array<ArrayBuffer>): Promise<string> {
+	const data = typeof input === "string" ? new TextEncoder().encode(input) : input;
+	const digest = await crypto.subtle.digest("SHA-256", data);
 	return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -244,6 +261,8 @@ async function keepAttachments(
 				await releaseFileStorage(workspaceId, size);
 				throw cause;
 			}
+			// Deleted while this one arrived: no more of them are stored.
+			if (await removedWithWorkspace(bucket, workspaceId, key)) break;
 		}
 		kept.push({
 			key,

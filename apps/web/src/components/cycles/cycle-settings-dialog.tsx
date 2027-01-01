@@ -1,13 +1,8 @@
-import {
-	cycleEnd,
-	dayIn,
-	isTimeZone,
-	MAX_CYCLE_WEEKS,
-	mutationSchema,
-	type Team,
-} from "@gateweave/track-protocol";
+import { cycleEnd, dayIn, isTimeZone, MAX_CYCLE_WEEKS, type Team } from "@gateweave/track-protocol";
+import { mutationSchema } from "@gateweave/track-protocol/valibot";
 import { useSyncClient } from "@gateweave/track-sync-client/react";
 import { type FormEvent, useId, useMemo, useState } from "react";
+import * as v from "valibot";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
 import {
@@ -20,7 +15,7 @@ import {
 } from "#/components/ui/dialog";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
-import { earliestStart, localZone, startProblem, suggestedStart, timeZones } from "#/lib/cycles";
+import { earliestStart, startProblem, suggestedStart, teamZone, timeZones } from "#/lib/cycles";
 import { send } from "#/lib/mutations";
 import { useTeamCycles } from "#/lib/queries";
 import { cycleDates } from "./meta";
@@ -40,7 +35,7 @@ export function CycleSettingsDialog({ team, onClose }: { team: Team; onClose: ()
 	const id = useId();
 	const [enabled, setEnabled] = useState(team.cycles !== null);
 	const [weeks, setWeeks] = useState(team.cycles?.weeks ?? 2);
-	const [timeZone, setTimeZone] = useState(team.cycles?.timeZone ?? localZone());
+	const [timeZone, setTimeZone] = useState(() => teamZone(team));
 	const today = dayIn(timeZone, Date.now());
 	const [initialStart] = useState(() => suggestedStart(cycles, today));
 	const [startsOn, setStartsOn] = useState(initialStart);
@@ -76,9 +71,9 @@ export function CycleSettingsDialog({ team, onClose }: { team: Team; onClose: ()
 			name: "team.update" as const,
 			args: { id: team.id, patch: { cycles: { weeks, timeZone, startsOn } } },
 		};
-		const parsed = mutationSchema.safeParse(mutation);
+		const parsed = v.safeParse(mutationSchema, mutation);
 		if (!parsed.success) {
-			setError(parsed.error.issues[0]?.message ?? "Check the settings");
+			setError(parsed.issues[0]?.message ?? "Check the settings");
 			return;
 		}
 		if (send(client, mutation)) onClose();

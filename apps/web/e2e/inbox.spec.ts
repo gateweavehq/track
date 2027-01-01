@@ -98,3 +98,43 @@ test("subscribers hear of comments, assignments and status changes in their inbo
 		await guestContext.close();
 	}
 });
+
+test("a touch screen shows the inbox row's actions and the issues' selection boxes without hover", async ({
+	page,
+	browser,
+}) => {
+	const workspace = await startWorkspace(page);
+	const { slug } = workspace;
+	const title = unique("Touch actions");
+	await createIssue(page, title);
+	const guestContext = await newBrowserContext(browser);
+	const touch = await newBrowserContext(browser, {
+		storageState: await page.context().storageState(),
+		hasTouch: true,
+		isMobile: true,
+		viewport: { width: 360, height: 740 },
+	});
+	try {
+		const guestPage = await guestContext.newPage();
+		await joinByInvitation(page, guestPage, workspace);
+		await guestPage.goto(`/${slug}/issue/ENG-1`);
+		await comment(guestPage, "Seen on a phone?");
+
+		const phone = await touch.newPage();
+		await phone.goto(`/${slug}/inbox`);
+		const row = inboxRow(phone, title);
+		await expect(row.getByRole("button", { name: "Archive ENG-1" })).toBeVisible();
+		await row.getByRole("button", { name: "Archive ENG-1" }).tap();
+		await expect(row).toHaveCount(0);
+
+		await phone.goto(`/${slug}/team/ENG`);
+		// Playwright counts a transparent box as visible, so its opacity is what tells.
+		await expect(phone.getByRole("checkbox", { name: "Select ENG-1" }).first()).toHaveCSS(
+			"opacity",
+			"1",
+		);
+	} finally {
+		await touch.close();
+		await guestContext.close();
+	}
+});

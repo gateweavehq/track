@@ -62,3 +62,35 @@ describe("compareLabels", () => {
 		expect(compareLabels({ name: "Bug" }, { name: "bug" })).toBe(0);
 	});
 });
+
+describe("findLabelByName without accents", () => {
+	it("finds Çiçek typed as cicek, instead of offering a second one", () => {
+		const labels = [{ name: "Çiçek" }, { name: "İzmir" }];
+		expect(findLabelByName(labels, "cicek")?.name).toBe("Çiçek");
+		expect(findLabelByName(labels, "izmir")?.name).toBe("İzmir");
+		expect(findLabelByName(labels, "lale")).toBeUndefined();
+	});
+});
+
+describe("findLabelByName keeps different names apart", () => {
+	it("takes the exact name before one without its accents", () => {
+		const labels = [{ name: "Résumé" }, { name: "Resume" }];
+		expect(findLabelByName(labels, "resume")?.name).toBe("Resume");
+		expect(findLabelByName(labels, "RÉSUMÉ")?.name).toBe("Résumé");
+	});
+
+	it("does not drop the marks that make another letter", () => {
+		for (const [one, other] of [
+			["ป่า", "ปา"],
+			["バス", "ハス"],
+			["край", "краи"],
+		] as const) {
+			expect(findLabelByName([{ name: one }], other)).toBeUndefined();
+			expect(findLabelByName([{ name: one }], one)?.name).toBe(one);
+		}
+	});
+
+	it("still folds the letters that have no accent to remove", () => {
+		expect(findLabelByName([{ name: "Łódź Straße" }], "lodz strasse")?.name).toBe("Łódź Straße");
+	});
+});

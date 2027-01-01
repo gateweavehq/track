@@ -184,7 +184,7 @@ test("activity undo follows confirmed writes to each field", async ({ page }) =>
 	await update({ priority: "high" });
 	await expect(
 		page.getByRole("complementary", { name: "Properties" }).getByRole("button", {
-			name: /^High(?: High)?$/,
+			name: /^High(?: High)? Priority$/,
 		}),
 	).toBeVisible();
 	await expect(original.getByText("Undo unavailable. The priority changed.")).toBeVisible();

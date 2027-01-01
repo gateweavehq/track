@@ -20,6 +20,7 @@ import {
 } from "#/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover";
 import { useWorkspace } from "#/components/workspace/context";
+import { labelKeywordsFilter } from "#/lib/command-filter";
 import { cycleName, stateOf } from "#/lib/cycles";
 import { ESTIMATE_OPTIONS, estimateLabel } from "#/lib/issues";
 import {
@@ -75,7 +76,7 @@ function OptionPicker<V extends string | number | null>({
 			<PopoverTrigger asChild>{children}</PopoverTrigger>
 			<PopoverContent className="w-60 p-0">
 				{/* Start on the current value, so Enter keeps it and the arrows move from it. */}
-				<Command defaultValue={String(value)} loop vimBindings={false}>
+				<Command defaultValue={String(value)} loop vimBindings={false} filter={labelKeywordsFilter}>
 					<CommandInput placeholder={placeholder} />
 					<CommandList>
 						<CommandEmpty>No matches</CommandEmpty>
@@ -98,7 +99,11 @@ function OptionPicker<V extends string | number | null>({
 										</span>
 									)}
 									{!mixed && option.value === value && (
-										<Check className={cn("size-4 shrink-0", !option.detail && "ml-auto")} />
+										<>
+											<Check className={cn("size-4 shrink-0", !option.detail && "ml-auto")} />
+											{/* The check is drawn only; a screen reader hears which value is the current one. */}
+											<span className="sr-only">, current</span>
+										</>
 									)}
 								</CommandItem>
 							))}

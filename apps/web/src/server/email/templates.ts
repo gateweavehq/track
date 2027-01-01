@@ -4,6 +4,7 @@ import {
 	MAX_REQUESTER_QUOTE_LENGTH,
 	mentionsAsText,
 } from "@gateweave/track-protocol";
+import { withoutLinks } from "../../lib/web-address";
 import type { Email } from "./mailer";
 
 /** An email before it is addressed. */
@@ -30,10 +31,10 @@ export function verificationEmail({ url }: { url: string }): Message {
 		subject: `Verify your email for ${PRODUCT}`,
 		heading: "Verify your email",
 		body: [
-			`Confirm that this address is yours to finish setting up your ${PRODUCT} account. Workspaces you are invited to need it before you can join. The link works for 24 hours.`,
+			`Confirm that this address is yours to finish setting up your ${PRODUCT} account. Workspaces you are invited to need it before you can join. The link opens a page with a button that confirms it, and works for 24 hours.`,
 		],
 		action: { label: "Verify email", url },
-		footer: `If you did not create a ${PRODUCT} account, ignore this email.`,
+		footer: `If you did not create a ${PRODUCT} account, do not confirm it. You can ignore this email.`,
 	});
 }
 
@@ -50,9 +51,10 @@ export function invitationEmail({
 	expiresAt: number;
 	now?: number;
 }): Message {
-	// Names are typed by whoever sends the invitation, so they are kept short and on one line.
-	const name = clip(inviter.name, 60);
-	const space = clip(workspace, 60);
+	// Names are typed by whoever sends the invitation, so they are kept short, on one line and
+	// without a link.
+	const name = withoutLinks(clip(inviter.name, 60));
+	const space = withoutLinks(clip(workspace, 60));
 	const days = Math.max(1, Math.round((expiresAt - now) / DAY));
 	return compose({
 		subject: `${name} invited you to ${space} on ${PRODUCT}`,
@@ -118,6 +120,9 @@ export interface DigestEntry {
 	statusName: string | null;
 }
 
+/** The most items one digest lists; the rest are counted and wait in the inbox. */
+export const DIGEST_SECTIONS = 20;
+
 /** News a person left unread in a workspace's inbox. */
 export function inboxDigestEmail({
 	workspace,
@@ -138,7 +143,10 @@ export function inboxDigestEmail({
 		items.length === 1 && only
 			? newsLine(only, `${only.key}: ${clip(only.title, 80)}`)
 			: `${items.length} updates in ${space}`;
-	const sections = items.map((item) => {
+	// One change to many issues can leave many items; the inbox holds them all.
+	const shown = items.slice(0, DIGEST_SECTIONS);
+	const more = items.length - shown.length;
+	const sections = shown.map((item) => {
 		const title = `${item.key} ${clip(item.title, 120)}`;
 		const line = newsLine(item, item.key) + (item.unread > 1 ? ` · ${item.unread} updates` : "");
 		const quote = item.comment === null ? null : clip(item.comment, 280);
@@ -157,7 +165,16 @@ export function inboxDigestEmail({
 		subject,
 		heading: `Unread in ${space}`,
 		body: [],
-		sections,
+		sections:
+			more > 0
+				? [
+						...sections,
+						{
+							text: `${more} more ${more === 1 ? "update is" : "updates are"} in your inbox.`,
+							html: `<p style="margin:0 0 16px;color:#525252">${more} more ${more === 1 ? "update is" : "updates are"} in your inbox.</p>`,
+						},
+					]
+				: sections,
 		action: { label: "Open your inbox", url: inboxUrl },
 		footer:
 			"You get this because news waited unread in your inbox for 10 minutes. Choose what reaches your email in your",
@@ -185,8 +202,9 @@ export function requestDecisionEmail({
 	/** Whether a reply to this email reaches the team, as a comment on the request. */
 	replies?: boolean;
 }): Message {
-	const who = `${clip(team, 60)} at ${clip(workspace, 60)}`;
-	const request = clip(title, 120);
+	// The names and the title go to an address somebody typed into a form, so none of them links.
+	const who = `${withoutLinks(clip(team, 60))} at ${withoutLinks(clip(workspace, 60))}`;
+	const request = withoutLinks(clip(title, 120));
 	const decided = accepted ? "accepted" : "declined";
 	// Mentions name members by id; a requester only needs the names.
 	const text = reply ? mentionsAsText(reply).replace(/\r\n?/g, "\n").trim() : "";

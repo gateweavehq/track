@@ -958,6 +958,7 @@ describe("Replica", () => {
 					url: `https://github.com/acme/app/pull/${id}`,
 					state: "open",
 					branch: "eng-1",
+					revision: "0".repeat(40),
 					author: null,
 					issueIds,
 					closingIssueIds: [],
@@ -2031,12 +2032,12 @@ it("R13: a source and its signal survive snapshot, delta and IndexedDB reload", 
 		data: { ...signal, state: "cleared", changedAt: 2 },
 	};
 	await persistence.applyOps([clear], clear.version);
-	await persistence.close();
+	persistence.close();
 	const reopened = await openIdbPersistence(key);
 	const { snapshot: saved } = await reopened.load();
 	if (!saved) throw new Error("Missing persisted replica");
 	store.reset(saved);
 	expect(store.getState().sources.get(source.id)).toEqual(source);
 	expect(store.getState().signals.get(signal.id)).toEqual(clear.data);
-	await reopened.close();
+	reopened.close();
 });

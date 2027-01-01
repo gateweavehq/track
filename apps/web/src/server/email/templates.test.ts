@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	DIGEST_SECTIONS,
 	type DigestEntry,
 	inboxDigestEmail,
 	invitationEmail,
@@ -117,7 +118,7 @@ describe("passwordTriesSpentEmail", () => {
 
 describe("verificationEmail", () => {
 	it("links to the verification and says how long it works", () => {
-		const url = "https://track.example.com/api/auth/verify-email?token=t&callbackURL=%2F";
+		const url = "https://track.example.com/verify-email?callbackURL=%2Finvite#t";
 		const email = verificationEmail({ url });
 		expect(email.subject).toBe("Verify your email for Gateweave Track");
 		expect(email.text).toContain(url);
@@ -270,5 +271,33 @@ describe("inboxDigestEmail", () => {
 		const quote = email.text.split("\n").find((line) => line.startsWith("> "));
 		expect(quote?.length).toBeLessThanOrEqual(282);
 		expect(quote?.endsWith("…")).toBe(true);
+	});
+
+	it("lists at most a set number of items, and counts the rest as waiting in the inbox", () => {
+		const items = Array.from({ length: DIGEST_SECTIONS + 5 }, (_, n) => ({
+			...entry,
+			key: `ENG-${n + 1}`,
+			url: `https://track.example.com/acme/issue/ENG-${n + 1}`,
+		}));
+		const email = inboxDigestEmail({ ...base, items });
+		expect(email.subject).toBe(`${DIGEST_SECTIONS + 5} updates in Acme`);
+		expect(email.text).toContain(`ENG-${DIGEST_SECTIONS} Export`);
+		expect(email.text).not.toContain(`ENG-${DIGEST_SECTIONS + 1} Export`);
+		expect(email.text).toContain("5 more updates are in your inbox.");
+	});
+});
+
+describe("what a stranger typed, in the email about a decision", () => {
+	it("does not link, while a link the team wrote in its reply stays", () => {
+		const email = requestDecisionEmail({
+			workspace: "Acme",
+			team: "Support",
+			title: "Read https://evil.example/now and www.evil.example",
+			accepted: false,
+			reply: "See https://acme.example/help",
+		});
+		expect(email.subject).not.toMatch(/https:\/\/|evil\.example|www\./);
+		expect(email.text).not.toContain("evil.example");
+		expect(email.text).toContain("https://acme.example/help");
 	});
 });

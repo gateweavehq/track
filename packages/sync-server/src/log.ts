@@ -105,7 +105,11 @@ export class ChangeSet {
 	 * slim, and a row that belongs only to archived issues goes out as a delete: replicas keep
 	 * neither their details nor their comments, history, proposals and pull requests.
 	 */
-	put<E extends EntityName>(entity: E, data: Entities[E]): void {
+	put<E extends EntityName>(
+		entity: E,
+		data: Entities[E],
+		{ quiet = false }: { quiet?: boolean } = {},
+	): void {
 		if (onlyArchived(this.db, entity, data)) {
 			this.delete(entity as Exclude<EntityName, PrivateEntityName>, data.id);
 			return;
@@ -118,6 +122,7 @@ export class ChangeSet {
 		this.#append(
 			{ version: this.#next, entity, id: data.id, op: "put", data: row } as Op,
 			audience,
+			quiet,
 		);
 	}
 
@@ -138,7 +143,7 @@ export class ChangeSet {
 		};
 	}
 
-	#append(op: Op, audience: string | null): void {
+	#append(op: Op, audience: string | null, quiet = false): void {
 		this.db
 			.insert(schema.oplog)
 			.values({
@@ -149,6 +154,7 @@ export class ChangeSet {
 				data: op.op === "put" ? op.data : null,
 				actorId: this.actorId,
 				audience,
+				quiet: quiet || null,
 				at: this.now,
 			})
 			.run();

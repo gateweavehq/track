@@ -1,4 +1,5 @@
 import { commentRouting, type MutationInput } from "@gateweave/track-protocol";
+import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import type { MemberProfile } from "../src";
 import { freshWorkspace } from "./client";
@@ -50,19 +51,53 @@ const add = (
 ): MutationInput => ({ name: "comment.create", args: { id, issueId, body, routing } });
 describe("waiting for an answer", () => {
 	it("validates request recipients and normalizes dates and defaults", () => {
-		expect(commentRouting.safeParse({ type: "review-request" }).success).toBe(false);
-		expect(commentRouting.safeParse({ type: "question", waiting_on: [] }).success).toBe(false);
-		expect(commentRouting.safeParse({ requires_reply: true }).success).toBe(false);
-		expect(commentRouting.safeParse({ due_at: "yesterday" }).success).toBe(false);
-		expect(commentRouting.safeParse({ body_hash: "forged" }).success).toBe(false);
+		expect(v.safeParse(commentRouting, { type: "review-request" }).success).toBe(false);
+		expect(v.safeParse(commentRouting, { type: "question", waiting_on: [] }).success).toBe(false);
+		expect(v.safeParse(commentRouting, { requires_reply: true }).success).toBe(false);
+		expect(v.safeParse(commentRouting, { due_at: "yesterday" }).success).toBe(false);
+		expect(v.safeParse(commentRouting, { body_hash: "forged" }).success).toBe(false);
 		expect(
-			commentRouting.parse({ waiting_on: ["b", "a", "b"], due_at: "2026-12-17T15:00:00+02:00" }),
+			v.parse(commentRouting, { waiting_on: ["b", "a", "b"], due_at: "2026-12-17T15:00:00+02:00" }),
 		).toEqual({
 			type: "status",
 			waiting_on: ["a", "b"],
 			requires_reply: true,
 			due_at: "2026-12-17T13:00:00.000Z",
 		});
+	});
+
+	it("takes a request to someone outside the workspace only when it waits on no reply", async () => {
+		for (const type of ["question", "review-request"] as const) {
+			expect(v.parse(commentRouting, { type, requires_reply: false })).toEqual({
+				type,
+				waiting_on: [],
+				requires_reply: false,
+			});
+			const forgotten = v.safeParse(commentRouting, { type });
+			expect(forgotten.issues?.[0]?.message).toBe(
+				"A request must name at least one recipient, or set requires_reply to false when it waits on someone outside the workspace.",
+			);
+			expect(v.safeParse(commentRouting, { type, requires_reply: true }).success).toBe(false);
+		}
+		const { w, send } = await setup();
+		await send(owner, add("seat", { type: "question", requires_reply: false }));
+		expect((await w.comments("one"))[0]?.routing).toEqual({
+			type: "question",
+			waiting_on: [],
+			requires_reply: false,
+		});
+		for (const user of [owner, alice, bob]) expect((await w.waiting(user.id))?.items).toEqual([]);
+		// Nobody is named, so no member can approve it.
+		const answer = await w.mutate(alice, "client-alice", "m-answer", {
+			name: "comment.create",
+			args: {
+				id: "answer",
+				issueId: "one",
+				body: "Approved.",
+				routing: { type: "ack", ack_of: "seat", outcome: "approved" },
+			},
+		});
+		expect(answer.ok).toBe(false);
 	});
 
 	it("stores no routing for explicit defaults but retains deadline-only routing", async () => {
@@ -161,6 +196,72 @@ describe("waiting for an answer", () => {
 		expect(await w.waiting("absent")).toBeNull();
 	});
 
+	it("resolves a recipient's email or exact name to the member's id, and keeps ids", async () => {
+		const { w, send } = await setup();
+		await send(owner, add("byname", { waiting_on: ["Alice"] }));
+		await send(owner, add("bymail", { waiting_on: ["BOB@example.com"] }));
+		await send(owner, add("mixed", { waiting_on: ["alice", "alice@example.com", "Bob"] }));
+		const rows = await w.comments("one");
+		const byname = rows.find((row) => row.id === "byname");
+		const bymail = rows.find((row) => row.id === "bymail");
+		const mixed = rows.find((row) => row.id === "mixed");
+		// Stored data keeps ids: the lower-case name is Alice's id in this workspace.
+		expect(byname?.routing?.waiting_on).toEqual(["alice"]);
+		expect(bymail?.routing?.waiting_on).toEqual(["bob"]);
+		expect(mixed?.routing?.waiting_on).toEqual(["alice", "bob"]);
+		expect((await w.waiting(alice.id))?.items.map((r) => r.commentId).sort()).toEqual([
+			"byname",
+			"mixed",
+		]);
+		expect((await w.waiting(bob.id))?.items.map((r) => r.commentId).sort()).toEqual([
+			"bymail",
+			"mixed",
+		]);
+	});
+
+	it("refuses an unknown or ambiguous recipient with the names that work", async () => {
+		const { w, send } = await setup();
+		await expect(send(owner, add("unknown", { waiting_on: ["Nobody"] }))).rejects.toThrow(
+			"Unknown waiting recipient 'Nobody'. The members are: Alice, Bob, Owner",
+		);
+		await w.syncMember({ ...owner, id: "alice2", name: "Alice", email: "second@example.com" });
+		await expect(send(owner, add("ambiguous", { waiting_on: ["Alice"] }))).rejects.toThrow(
+			"'Alice' names more than one member",
+		);
+		// The email still picks one member, and the exact id always does.
+		await send(owner, add("picked", { waiting_on: ["second@example.com", "alice"] }));
+		const rows = await w.comments("one");
+		expect(rows.find((row) => row.id === "picked")?.routing?.waiting_on).toEqual([
+			"alice",
+			"alice2",
+		]);
+	});
+
+	it("never names a removed member, and finds exact names with letters outside A to Z", async () => {
+		const { w, send } = await setup();
+		await w.syncMember({ ...owner, id: "oezge", name: "Özge", email: "özge@example.com" });
+		// The exact spelling matches even where SQLite's lower() folds only ASCII.
+		await send(owner, add("exact", { waiting_on: ["Özge"] }));
+		expect(
+			(await w.comments("one")).find((row) => row.id === "exact")?.routing?.waiting_on,
+		).toEqual(["oezge"]);
+		// A removed member's name and email are refused, and the removed one does not make
+		// an active member's name ambiguous.
+		await w.syncMember({ ...owner, id: "twin", name: "Bob", email: "twin@example.com" });
+		await w.removeMember("twin");
+		await send(owner, add("stillbob", { waiting_on: ["Bob"] }));
+		expect(
+			(await w.comments("one")).find((row) => row.id === "stillbob")?.routing?.waiting_on,
+		).toEqual(["bob"]);
+		await expect(send(owner, add("gone", { waiting_on: ["twin@example.com"] }))).rejects.toThrow(
+			"Unknown waiting recipient",
+		);
+		await w.removeMember("bob");
+		await expect(send(owner, add("gonebob", { waiting_on: ["Bob"] }))).rejects.toThrow(
+			"Unknown waiting recipient",
+		);
+	});
+
 	it("gives explicit fields precedence over a contradictory header", async () => {
 		const { w, send } = await setup();
 		const start = await w.changes();
@@ -190,6 +291,112 @@ describe("waiting for an answer", () => {
 			expect.objectContaining({ commentId: "match", headerConflict: false }),
 		);
 		expect((await w.waiting(alice.id))?.items.map((r) => r.commentId)).toEqual(["match"]);
+	});
+});
+
+describe("deciding a request", () => {
+	it("accepts an outcome only with an answer to a decidable request", () => {
+		expect(v.safeParse(commentRouting, { type: "ack", outcome: "approved" }).success).toBe(false);
+		expect(v.safeParse(commentRouting, { outcome: "maybe", ack_of: "q" }).success).toBe(false);
+		expect(v.parse(commentRouting, { type: "ack", ack_of: "q", outcome: "blocked" })).toEqual({
+			type: "ack",
+			waiting_on: [],
+			requires_reply: false,
+			ack_of: "q",
+			outcome: "blocked",
+		});
+	});
+
+	it("reports each request's state from the answer that closed it", async () => {
+		const { w, send } = await setup();
+		await send(owner, add("open", request));
+		await send(owner, add("plain", request));
+		await send(owner, add("yes", { type: "decision", waiting_on: [alice.id] }));
+		await send(owner, add("no", { type: "review-request", waiting_on: [bob.id] }));
+		await send(owner, add("stop", request));
+		await send(owner, add("old", request));
+		await send(owner, add("new", { ...request, supersedes: "old" }));
+		await send(alice, add("a1", { type: "ack", ack_of: "plain" }));
+		await send(alice, add("a2", { type: "ack", ack_of: "yes", outcome: "approved" }, "two"));
+		await send(bob, add("a3", { type: "ack", ack_of: "no", outcome: "declined" }));
+		await send(bob, add("a4", { type: "ack", ack_of: "stop", outcome: "blocked" }));
+		const states = Object.fromEntries(
+			(await w.comments("one")).map((c) => [c.id, c.decision?.state]),
+		);
+		expect(states).toMatchObject({
+			open: "asked",
+			plain: "answered",
+			yes: "approved",
+			no: "declined",
+			stop: "blocked",
+			old: "superseded",
+			new: "asked",
+			a1: undefined,
+		});
+		const yes = (await w.comments("one")).find((c) => c.id === "yes");
+		expect(yes?.decision?.closedBy).toMatchObject({ id: "a2", authorId: alice.id });
+	});
+
+	it("keeps the first closer's decision after it is deleted, across issues", async () => {
+		const { w, send } = await setup();
+		await send(owner, add("q1", { type: "decision", waiting_on: [alice.id] }));
+		await send(owner, add("q2", { type: "decision", waiting_on: [bob.id] }));
+		await send(alice, add("a1", { type: "ack", ack_of: "q1", outcome: "blocked" }, "two"));
+		await send(alice, { name: "comment.delete", args: { id: "a1" } });
+		const rows = await w.comments("one");
+		expect(rows.find((c) => c.id === "q1")?.decision).toMatchObject({
+			state: "blocked",
+			closedBy: { id: "a1" },
+		});
+		expect(rows.find((c) => c.id === "q2")?.decision).toEqual({
+			state: "asked",
+			requestEditedAt: null,
+		});
+	});
+
+	it("dates edits from the history, so an imported request and answer read as unedited", async () => {
+		const { w, send } = await setup();
+		const at = (day: number) => Date.parse(`2026-03-0${day}T10:00:00Z`);
+		const imported = (id: string, routing: Routing, createdAt: number, issueId = "one") => ({
+			name: "comment.create" as const,
+			args: { id, issueId, body: id, routing, createdAt },
+		});
+		await send(owner, imported("q", { type: "decision", waiting_on: [owner.id] }, at(1)));
+		await send(owner, imported("a", { type: "ack", ack_of: "q", outcome: "approved" }, at(2)));
+		await send(owner, add("live", { type: "decision", waiting_on: [alice.id] }));
+		await send(alice, add("yes", { type: "ack", ack_of: "live", outcome: "approved" }, "two"));
+		let rows = await w.comments("one");
+		expect(rows.find((c) => c.id === "q")?.decision).toMatchObject({
+			state: "approved",
+			requestEditedAt: null,
+			closedBy: { id: "a", createdAt: at(2), editedAt: null },
+		});
+		await send(owner, { name: "comment.update", args: { id: "live", body: "Changed" } });
+		await send(alice, { name: "comment.update", args: { id: "yes", body: "Yes, changed" } });
+		await send(owner, { name: "comment.delete", args: { id: "a" } });
+		rows = await w.comments("one");
+		const live = rows.find((c) => c.id === "live")?.decision;
+		expect(live?.requestEditedAt).toEqual(expect.any(Number));
+		expect(live?.closedBy?.editedAt).toEqual(expect.any(Number));
+		expect(rows.find((c) => c.id === "q")?.decision?.closedBy?.editedAt).toBeNull();
+	});
+
+	it("never lets an outcome from outside the recipients decide", async () => {
+		const { w, send } = await setup();
+		await send(owner, add("q", { type: "decision", waiting_on: [alice.id] }));
+		await send(bob, add("forged", { type: "ack", ack_of: "q", outcome: "approved" }));
+		const q = (await w.comments("one")).find((c) => c.id === "q");
+		expect(q?.decision).toEqual({ state: "asked", requestEditedAt: null });
+		expect((await w.waiting(alice.id))?.items.map((r) => r.commentId)).toEqual(["q"]);
+	});
+
+	it("refuses an outcome on a request with nothing to decide", async () => {
+		const { send } = await setup();
+		await send(owner, add("note", { type: "status", waiting_on: [alice.id] }));
+		await expect(
+			send(alice, add("a", { type: "ack", ack_of: "note", outcome: "approved" })),
+		).rejects.toThrow("outcome");
+		await send(alice, add("b", { type: "ack", ack_of: "note" }));
 	});
 });
 

@@ -412,6 +412,39 @@ describe("readJsonImport", () => {
 		expect(source.issues[0]).toMatchObject({ parentSourceId: null, reference: "OPS-4" });
 	});
 
+	it("reads exportedAt as z.iso.datetime with an offset does, not more or less", () => {
+		const doc = JSON.parse(workspaceToJson(exported));
+		// A source in the file makes exportedAt required, so a dropped one throws.
+		const withSource = (exportedAt: string) =>
+			JSON.stringify({
+				...doc,
+				exportedAt,
+				sources: [
+					{
+						name: "Guard",
+						product: "guard",
+						teamId: "t1",
+						lowestSeverity: "high",
+						closeWhenCleared: false,
+						linkOrigins: [],
+						id: "src-1",
+						assigneeId: null,
+					},
+				],
+			});
+		for (const refused of [
+			"2026-02-30T10:00:00Z",
+			"2026-03-31T10:00:00+0300",
+			"2026-03-31T10:00:00+03",
+			"2026-03-31 10:00:00Z",
+		])
+			expect(() => readJsonImport(withSource(refused)), refused).toThrow(
+				"exportedAt is not as Track writes it",
+			);
+		// Ten decimals, as Zod takes them.
+		expect(() => readJsonImport(withSource("2026-03-31T10:00:00.1234567890Z"))).not.toThrow();
+	});
+
 	it("says what is wrong with a file that is not an export", () => {
 		expect(() => readJsonImport("{")).toThrow("not valid JSON");
 		expect(() => readJsonImport('{"issues": []}')).toThrow("not a Gateweave Track export");
@@ -625,7 +658,7 @@ it("a file from before sources imports the same issue mutations", async () => {
 	);
 });
 
-it("chooses the oldest duplicate JSON issue and the last matching CSV parent as in v0.45", async () => {
+it("chooses the oldest duplicate JSON issue and the last matching CSV parent, and keeps both CSV rows", async () => {
 	const doc = JSON.parse(workspaceToJson(exported));
 	const first = doc.issues[0];
 	doc.issues = [
@@ -638,7 +671,7 @@ it("chooses the oldest duplicate JSON issue and the last matching CSV parent as 
 	).source;
 	for (const [source, titles] of [
 		[json, ["Earlier"]],
-		[csv, ["Last", "Child"]],
+		[csv, ["Last", "Child", "First"]],
 	] as const) {
 		const plan = await planImport(source, elsewhere(), "home-eng");
 		expect(argsOf(plan.mutations, "issue.create").map((row) => row.title)).toEqual(titles);
@@ -759,4 +792,24 @@ it("submits repeated relations and project updates and gates source restore on i
 			blocked ? "refused changes are resolved" : "1 source restored",
 		);
 	}
+});
+
+describe("an export whose issues link attached files", () => {
+	const file = (description: string) =>
+		JSON.stringify({
+			format: "gateweave-track-export",
+			version: 1,
+			teams: [{ id: "t1", key: "ENG", name: "Engineering" }],
+			members: [],
+			labels: [],
+			projects: [],
+			issues: [{ id: "i1", teamId: "t1", title: "Chairs", description }],
+		});
+
+	it("says that the files stay behind, and only then", () => {
+		expect(readJsonImport(file("![a](/api/files/ws/0000/a.png)")).notes.join(" ")).toContain(
+			"Attached files do not travel",
+		);
+		expect(readJsonImport(file("No files here")).notes).toEqual([]);
+	});
 });

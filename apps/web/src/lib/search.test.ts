@@ -1,6 +1,7 @@
 import type { Comment, Issue, Team } from "@gateweave/track-protocol";
 import { describe, expect, it } from "vitest";
-import { excerpt, normalize, search, tokenize } from "./search";
+import { normalize } from "./normalize";
+import { excerpt, search, tokenize } from "./search";
 
 function issue(overrides: Partial<Issue>): Issue {
 	return {
@@ -270,5 +271,43 @@ describe("caches", () => {
 		const edited = new Map([["c1", comment({ body: "omega" })]]);
 		expect(search({ ...first, comments: edited }, "alpha")).toHaveLength(0);
 		expect(search({ ...first, comments: edited }, "omega")).toHaveLength(1);
+	});
+});
+
+describe("the letters accents do not reach", () => {
+	it("folds ł, ø, ß and đ, so the ASCII spelling finds the word", () => {
+		expect(normalize("Łódź")).toBe("lodz");
+		expect(normalize("Straße")).toBe("strasse");
+		expect(normalize("øre")).toBe("ore");
+		expect(normalize("Đakovo")).toBe("dakovo");
+	});
+
+	it("finds Łódź, Straße and øre typed without their letters", () => {
+		const rows = [
+			issue({ id: "i1", title: "Move to Łódź" }),
+			issue({ id: "i2", title: "Straße repainted" }),
+			issue({ id: "i3", title: "Twenty øre" }),
+		];
+		expect(ids(rows, "lodz")).toEqual(["i1"]);
+		expect(ids(rows, "strasse")).toEqual(["i2"]);
+		expect(ids(rows, "ore")).toEqual(["i3"]);
+	});
+});
+
+describe("scripts without spaces between words", () => {
+	it("finds a Chinese word inside a longer run", () => {
+		const rows = [issue({ id: "i1", title: "修复登录页面的问题" })];
+		expect(ids(rows, "登录")).toEqual(["i1"]);
+	});
+
+	it("finds a Thai word inside a longer run", () => {
+		const rows = [issue({ id: "i1", title: "ปรับปรุงหน้าแรกให้เร็วขึ้น" })];
+		expect(ids(rows, "หน้าแรก")).toEqual(["i1"]);
+	});
+
+	it("still wants a Latin word at the start of its word", () => {
+		const rows = [issue({ id: "i1", title: "rebuild the search" })];
+		expect(ids(rows, "build")).toEqual([]);
+		expect(ids(rows, "reb")).toEqual(["i1"]);
 	});
 });

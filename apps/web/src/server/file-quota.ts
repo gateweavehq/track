@@ -51,6 +51,11 @@ export async function reserveFileStorage(
 	if ("needsSeed" in reservation) {
 		const seed = await storedBytes(bucket, workspaceId);
 		reservation = await stub.reserveFileStorage({ bytes, limit, seed });
+	} else if (!reservation.ok) {
+		// An upload cut off before it gave its reservation back leaves the count too high. Before
+		// the answer is "full", the bucket is counted once and the count starts again from it.
+		const seed = await storedBytes(bucket, workspaceId);
+		reservation = await stub.reserveFileStorage({ bytes, limit, seed, recount: true });
 	}
 	return "ok" in reservation && reservation.ok;
 }

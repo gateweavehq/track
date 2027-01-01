@@ -5,17 +5,20 @@
 	"license": "AGPL-3.0-only",
 	"type": "module",
 	"exports": {
-		".": "./src/index.ts"
+		".": "./src/index.ts",
+		"./valibot": "./src/valibot/index.ts"
 	},
 	"scripts": {
 		"typecheck": "tsc",
 		"test": "vitest run"
 	},
 	"dependencies": {
-		"zod": "catalog:"
+		"valibot": "catalog:"
 	},
 	"devDependencies": {
 		"typescript": "catalog:",
-		"vitest": "catalog:"
-	}
+		"vitest": "catalog:",
+		"zod": "catalog:"
+	},
+	"sideEffects": false
 }

@@ -1,4 +1,5 @@
 import type { Issue, IssueDisplay, IssueFilterKey, IssueFilters } from "@gateweave/track-protocol";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
 	CalendarDays,
 	ChartGantt,
@@ -9,7 +10,16 @@ import {
 	Search,
 	Table2,
 } from "lucide-react";
-import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type ReactNode,
+	type RefObject,
+	useDeferredValue,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { Button } from "#/components/ui/button";
 import {
 	DropdownMenu,
@@ -27,6 +37,7 @@ import {
 	defaultsFromFilters,
 	type FiltersUpdate,
 	hasFilters,
+	lostFilters,
 	matchesFilters,
 } from "#/lib/filters";
 import { MOD_LABEL, useHotkeys } from "#/lib/hotkeys";
@@ -104,12 +115,32 @@ export function IssuesPage({
 	const projects = useProjectsById();
 	const cycles = useCyclesById();
 	const statuses = useStatuses();
-	const [query, setQuery] = useState("");
+	// The words live in the address (`q`): Back and a shared link keep them.
+	const urlSearch = useSearch({ strict: false }) as { q?: string };
+	const navigate = useNavigate();
+	const urlQuery = typeof urlSearch.q === "string" ? urlSearch.q : "";
+	const [query, setQueryState] = useState(urlQuery);
+	const setQuery = (next: string) => {
+		setQueryState(next);
+		void navigate({
+			to: ".",
+			replace: true,
+			search: (previous: Record<string, unknown>) => ({ ...previous, q: next || undefined }),
+		});
+	};
+	// The address can change under the box: Back, Forward, a pasted link.
+	useEffect(() => {
+		if (urlQuery !== query) setQueryState(urlQuery);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [urlQuery]);
 	const deferredQuery = useDeferredValue(query);
 	const filterRef = useRef<HTMLInputElement>(null);
 	const pageRef = useRef<HTMLDivElement>(null);
-	// A board scrolls inside its columns; a list or a calendar scrolls the page.
-	useDragAutoScroll(pageRef, view !== "board");
+	const toolbarRef = useRef<HTMLDivElement>(null);
+	const toolbarHeight = useHeight(toolbarRef);
+	// A board scrolls inside its columns; a list or a calendar scrolls the page, and so does a
+	// board below an intro.
+	useDragAutoScroll(pageRef, view !== "board" || Boolean(intro));
 
 	useHotkeys({
 		"/": () => filterRef.current?.focus(),
@@ -141,16 +172,18 @@ export function IssuesPage({
 		const relative = relativeCycles(cycles.values(), teams, now.getTime());
 		return issues.filter(
 			(issue) =>
-				matchesFilters(issue, active, now, relative, statuses) &&
+				matchesFilters(issue, active, now, relative, statuses, teams) &&
 				(!text ||
 					matchesQuery(
 						text,
 						issueKey(teams.get(issue.teamId), issue),
 						issue.title,
+						issue.description ?? "",
 						(issue.assigneeId && members.get(issue.assigneeId)?.name) || "",
+						issue.labelIds.map((id) => labels.get(id)?.name ?? "").join(" "),
 					)),
 		);
-	}, [issues, deferredQuery, active, filtering, teams, members, cycles, statuses]);
+	}, [issues, deferredQuery, active, filtering, teams, members, labels, cycles, statuses]);
 
 	const text = query.trim();
 	const emptyState =
@@ -179,16 +212,26 @@ export function IssuesPage({
 
 	return (
 		<div ref={pageRef} className="flex h-full flex-col overflow-y-auto">
-			<div className="sticky top-0 z-30 shrink-0 bg-background">
-				<header className="flex h-12 items-center gap-2 border-b px-3 sm:px-4">
-					<h1 className="truncate text-sm font-medium">{title}</h1>
-					{badge}
-					<span
-						className="text-sm text-muted-foreground tabular-nums"
-						title={text || filtering ? `${filtered.length} of ${issues.length} issues` : undefined}
-					>
-						{text || filtering ? `${filtered.length}/${issues.length}` : issues.length}
-					</span>
+			<div ref={toolbarRef} className="sticky top-0 z-30 shrink-0 bg-background">
+				{/* On a narrow screen the controls take a row of their own when they do not fit beside
+				    the title, which would otherwise shrink to nothing. */}
+				<header className="flex min-h-12 flex-wrap items-center gap-2 border-b px-3 py-1.5 sm:px-4 xl:flex-nowrap">
+					<div className="flex min-w-0 items-center gap-2">
+						<h1 className="truncate text-sm font-medium">{title}</h1>
+						{badge}
+						<span
+							className="text-sm text-muted-foreground tabular-nums"
+							title={
+								text || filtering ? `${filtered.length} of ${issues.length} issues` : undefined
+							}
+						>
+							{text || filtering ? `${filtered.length}/${issues.length}` : issues.length}
+						</span>
+						{/* Always there, so a screen reader hears the count change as the filter does. */}
+						<span role="status" className="sr-only">
+							{text || filtering ? `${filtered.length} of ${issues.length} issues` : ""}
+						</span>
+					</div>
 					<div className="ml-auto flex items-center gap-1.5 sm:gap-2">
 						<div className="relative">
 							<Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -204,7 +247,7 @@ export function IssuesPage({
 								}}
 								placeholder="Filter issues"
 								aria-label="Filter issues"
-								className="h-8 w-14 rounded-md border bg-transparent pr-2 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring sm:w-32 lg:w-56"
+								className="h-8 w-14 rounded-md border bg-transparent pr-2 pl-8 text-base outline-none md:text-sm placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring sm:w-32 lg:w-56"
 							/>
 						</div>
 						{headerActions}
@@ -213,12 +256,21 @@ export function IssuesPage({
 							<DisplayMenu display={display} onChange={onDisplayChange} layout={view} />
 						)}
 						<ViewSwitch view={view} onChange={onViewChange} />
-						<Button size="sm" onClick={() => actions.createIssue(issueDefaults)}>
+						<Button
+							size="sm"
+							aria-label="New issue"
+							onClick={() => actions.createIssue(issueDefaults)}
+						>
 							<Plus />
 							<span className="hidden sm:inline">New issue</span>
 						</Button>
 					</div>
 				</header>
+				{lostFilters(filters, active) && (
+					<p role="status" className="border-b px-4 py-1.5 text-xs text-muted-foreground">
+						A filter here names something that no longer exists, so it is left out.
+					</p>
+				)}
 				{(filtering || filterActions) && (
 					<ActiveFilters filters={active} onChange={onFiltersChange}>
 						{filterActions}
@@ -227,7 +279,14 @@ export function IssuesPage({
 			</div>
 			{intro}
 			{view === "board" ? (
-				<div className="min-h-0 flex-1">
+				// Below an intro, the board is as high as the space under the toolbar instead of what the
+				// intro leaves, so the intro scrolls away and the columns get the whole page.
+				<div
+					className={intro && filtered.length > 0 ? "shrink-0" : "min-h-0 flex-1"}
+					style={
+						intro && filtered.length > 0 ? { height: `calc(100% - ${toolbarHeight}px)` } : undefined
+					}
+				>
 					<IssueBoard
 						issues={filtered}
 						display={display}
@@ -257,6 +316,21 @@ export function IssuesPage({
 			)}
 		</div>
 	);
+}
+
+/** An element's height in pixels, kept up to date as its content wraps or changes. */
+function useHeight(ref: RefObject<HTMLElement | null>): number {
+	const [height, setHeight] = useState(0);
+	useLayoutEffect(() => {
+		const element = ref.current;
+		if (!element) return;
+		const measure = () => setHeight(element.offsetHeight);
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [ref]);
+	return height;
 }
 
 const VIEW_OPTIONS: { view: IssueView; label: string; icon: LucideIcon }[] = [

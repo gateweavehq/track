@@ -1,7 +1,8 @@
 import { type NotificationSettings, notificationSettingsPatch } from "@gateweave/track-protocol";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
-import { z } from "zod";
+import * as v from "valibot";
+import { slug, valibot } from "#/lib/validate";
 import type { WebhookOutcome } from "./webhooks";
 
 export interface WorkspaceNotifications {
@@ -15,8 +16,6 @@ export interface WorkspaceNotifications {
 	/** The key browsers subscribe to push with, or null where this server sends no push. */
 	push: string | null;
 }
-
-const slug = z.string().min(1);
 
 // Settings live in the workspace's Durable Object, which takes the verified member from here.
 async function access(workspace: string) {
@@ -35,7 +34,7 @@ async function access(workspace: string) {
 
 /** The signed-in person's notification settings in a workspace. Null for non-members. */
 export const getNotificationSettings = createServerFn({ method: "GET" })
-	.validator(slug)
+	.validator(valibot(slug))
 	.handler(async ({ data: workspace }): Promise<WorkspaceNotifications | null> => {
 		const found = await access(workspace);
 		if (!found) return null;
@@ -53,7 +52,7 @@ export const getNotificationSettings = createServerFn({ method: "GET" })
 	});
 
 export const updateNotificationSettings = createServerFn({ method: "POST" })
-	.validator(z.object({ workspace: slug, patch: notificationSettingsPatch }))
+	.validator(valibot(v.object({ workspace: slug, patch: notificationSettingsPatch })))
 	.handler(async ({ data }): Promise<WebhookOutcome<NotificationSettings>> => {
 		const found = await access(data.workspace);
 		if (!found) {

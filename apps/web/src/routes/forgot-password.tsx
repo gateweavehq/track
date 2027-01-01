@@ -1,13 +1,12 @@
 import { createFileRoute, Link, useLocation } from "@tanstack/react-router";
 import { type FormEvent, useRef, useState } from "react";
-import { z } from "zod";
 import { AuthPage } from "#/components/auth-page";
 import { LiveButton } from "#/components/live-button";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { authClient } from "#/lib/auth-client";
+import { forgotPasswordSearch } from "#/lib/route-search";
 import { getAuthOptions } from "#/lib/session";
-import { useDocumentTitle } from "#/lib/title";
 
 // Keep addresses entered at sign-in out of the request URL and referrer.
 declare module "@tanstack/react-router" {
@@ -17,7 +16,7 @@ declare module "@tanstack/react-router" {
 }
 
 export const Route = createFileRoute("/forgot-password")({
-	validateSearch: z.object({ email: z.string().optional().catch(undefined) }),
+	validateSearch: forgotPasswordSearch,
 	loader: () => getAuthOptions(),
 	component: ForgotPasswordPage,
 });
@@ -30,7 +29,6 @@ function ForgotPasswordPage() {
 	const [error, setError] = useState<string | null>(null);
 	const [pending, setPending] = useState(false);
 	const inFlight = useRef(false);
-	useDocumentTitle("Reset your Track password");
 
 	async function onSubmit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();

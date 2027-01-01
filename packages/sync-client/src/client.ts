@@ -5,7 +5,6 @@ import {
 	MUTATION_ID_RETENTION_MS,
 	type Mutation,
 	type MutationInput,
-	mutationSchema,
 	PING,
 	PONG,
 	PROTOCOL_VERSION,
@@ -13,6 +12,8 @@ import {
 	type ServerMessage,
 	type Snapshot,
 } from "@gateweave/track-protocol";
+import { mutationSchema } from "@gateweave/track-protocol/valibot";
+import * as v from "valibot";
 import {
 	MemoryPersistence,
 	PendingFormatError,
@@ -63,6 +64,13 @@ export interface SyncClientOptions {
 	 * client then retries right away instead of waiting out its backoff.
 	 */
 	wake?: (retry: () => void) => () => void;
+	/**
+	 * Called once, when the copy kept in `persistence` has been read into the state, before this
+	 * tab asks to lead. If storage fails, the empty copy in memory that replaces it counts. Not
+	 * called when stored changes are unreadable, or when the client closes first. The app marks
+	 * the moment for its performance budgets.
+	 */
+	onStoredLoaded?: () => void;
 	retry?: { minDelay?: number; maxDelay?: number };
 	keepalive?: { interval?: number; timeout?: number };
 }
@@ -210,7 +218,10 @@ export class SyncClient {
 		// than failing a change that looks fine.
 		const pending: PendingMutation[] = inputs.map((input) => ({
 			id: crypto.randomUUID(),
-			mutation: mutationSchema.parse(JSON.parse(JSON.stringify(input), cleanStrings)),
+			mutation: v.parse(
+				mutationSchema,
+				JSON.parse(JSON.stringify(input), cleanStrings),
+			) as Mutation,
 			createdAt: now,
 		}));
 		if (pending.length === 0) return [];
@@ -226,7 +237,7 @@ export class SyncClient {
 
 		this.#replica.addPending(...pending);
 		// One message per mutation, as for one at a time, which a tab of an earlier build still reads.
-		this.#write(
+		void this.#write(
 			(p) => p.addPending(...pending),
 			pending.map((each): TabMessage => ({ type: "mutation", pending: each })),
 		);
@@ -299,6 +310,7 @@ export class SyncClient {
 		this.#clientId = stored.clientId;
 		for (const { id } of stored.pending) this.#restored.add(id);
 		this.#load(stored);
+		this.#options.onStoredLoaded?.();
 		this.#role = "follower";
 		this.#releaseHeld();
 		this.#unwake = this.#options.wake?.(this.retryNow);
@@ -520,13 +532,13 @@ export class SyncClient {
 				return;
 			case "ack": {
 				const { id, version } = message;
-				this.#write((p) => p.removePending(id), { type: "ack", id, version });
+				void this.#write((p) => p.removePending(id), { type: "ack", id, version });
 				this.#settle(id, version);
 				return;
 			}
 			case "reject": {
 				const { id } = message;
-				this.#write((p) => p.removePending(id), message);
+				void this.#write((p) => p.removePending(id), message);
 				this.#rejected(id, message.reason, message.message);
 				return;
 			}
@@ -544,13 +556,17 @@ export class SyncClient {
 			return;
 		}
 		const version = this.#replica.version;
-		this.#write((p) => p.applyOps(ops, version), { type: "delta", from, to, ops }, { state: true });
+		void this.#write(
+			(p) => p.applyOps(ops, version),
+			{ type: "delta", from, to, ops },
+			{ state: true },
+		);
 	}
 
 	#applySnapshot(snapshot: Snapshot): void {
 		this.#replica.reset(snapshot);
 		this.#setStatus({ loaded: true });
-		this.#write((p) => p.replace(snapshot), { type: "reload" }, { state: true });
+		void this.#write((p) => p.replace(snapshot), { type: "reload" }, { state: true });
 	}
 
 	/** The server cannot catch this replica up incrementally: start over from a snapshot. */
@@ -671,7 +687,7 @@ export class SyncClient {
 				continue;
 			}
 			const { id } = pending;
-			this.#write((p) => p.removePending(id), {
+			void this.#write((p) => p.removePending(id), {
 				type: "reject",
 				id,
 				reason: "expired",

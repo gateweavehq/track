@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -64,10 +66,39 @@ async function idFromTheList(email: string) {
 	return id;
 }
 
+const HASH = /^(HASH=.+)$/m;
+
+/** What the database keeps for a reset token: a hash, with nothing of the token beside it. */
+function storedIdentifier(token: string) {
+	return createHash("sha256").update(`reset-password:${token}`).digest("base64url");
+}
+
+/** Runs the guide's own line in a shell, so the test fails if that line hashes otherwise. */
+function hashAsTheGuideMakesIt(token: string) {
+	const script = `TOKEN=$1\n${fromGuide(HASH)}\nprintf %s "$HASH"`;
+	return execFileSync("bash", ["-c", script, "bash", token], { encoding: "utf8" });
+}
+
+let rows = 0;
+
 /** The statement the guide gives, for this person and this token. */
 function statementFor(person: string, token: string) {
-	return fromGuide(MAKE_LINK).replaceAll("$TOKEN", token).replaceAll("$PERSON", person);
+	rows += 1;
+	return fromGuide(MAKE_LINK)
+		.replaceAll("$ROW_ID", `row-${rows}`)
+		.replaceAll("$HASH", hashAsTheGuideMakesIt(token))
+		.replaceAll("$PERSON", person);
 }
+
+/** The statement the guide gave before identifiers were hashed, for a link made then. */
+function plainStatementFor(person: string, token: string) {
+	return `INSERT INTO verification (id, identifier, value, expires_at) VALUES ('${token}', 'reset-password:${token}', '${person}', (unixepoch() + 3600) * 1000)`;
+}
+
+const EXPIRE_PLAIN_LINKS = readFileSync(
+	join(import.meta.dirname, "..", "migrations", "0022_expire-plain-reset-links.sql"),
+	"utf8",
+);
 
 async function sessionOf(cookie: string) {
 	clients += 1;
@@ -82,6 +113,15 @@ describe("a server that sends no email", () => {
 		// An address can hold a quote or a $( ), and this runs in a shell and in SQL.
 		expect(fromGuide(MAKE_LINK)).not.toContain("@");
 		expect(fromGuide(LIST)).not.toContain("@");
+	});
+
+	it("keeps the token out of the database", () => {
+		const statement = fromGuide(MAKE_LINK);
+		expect(statement).not.toContain("$TOKEN");
+		expect(statement).toContain("'$HASH'");
+		expect(hashAsTheGuideMakesIt("a-token-as-openssl-would-make-it")).toBe(
+			storedIdentifier("a-token-as-openssl-would-make-it"),
+		);
 	});
 
 	it("prints the token only in the fragment of the link", () => {
@@ -150,7 +190,7 @@ describe("a server that sends no email", () => {
 		await track.db.prepare(statementFor(await idFromTheList(email), token)).run();
 		const row = await track.db
 			.prepare("SELECT expires_at AS expiresAt FROM verification WHERE identifier = ?")
-			.bind(`reset-password:${token}`)
+			.bind(storedIdentifier(token))
 			.first<{ expiresAt: number }>();
 		// An hour, as the guide says.
 		expect(row?.expiresAt).toBeGreaterThan(Date.now() + 59 * 60 * 1000);
@@ -158,9 +198,55 @@ describe("a server that sends no email", () => {
 
 		await track.db
 			.prepare("UPDATE verification SET expires_at = ? WHERE identifier = ?")
-			.bind(Date.now() - 1000, `reset-password:${token}`)
+			.bind(Date.now() - 1000, storedIdentifier(token))
 			.run();
 		expect((await post("/reset-password", { token, newPassword: NEW_PASSWORD })).status).toBe(400);
+		expect((await post("/sign-in/email", { email, password: PASSWORD })).status).toBe(200);
+	});
+
+	it("ends the links made before tokens were hashed, and new links still work", async () => {
+		const email = "made-earlier@reset.test";
+		const entered = await post("/sign-up/email", { name: "Ada", email, password: PASSWORD });
+		expect(entered.status).toBe(200);
+		const person = await idFromTheList(email);
+
+		const old = "a-token-made-before-the-change";
+		await track.db.prepare(plainStatementFor(person, old)).run();
+		const check = () =>
+			track.fetch(
+				`${origin}/api/auth/reset-password/${old}?callbackURL=${encodeURIComponent(`${origin}/reset-password`)}`,
+				{ redirect: "manual" },
+			);
+		const errorOf = async () =>
+			new URL((await check()).headers.get("location") ?? "", origin).searchParams.get("error");
+		// Better Auth still finds a plain identifier when the hashed one is missing, so without
+		// the migration this link would still reset the password.
+		expect(await errorOf()).toBeNull();
+
+		await track.db.prepare(EXPIRE_PLAIN_LINKS.replace(/^--.*$/gm, "").trim()).run();
+		expect(await errorOf()).toBe("INVALID_TOKEN");
+		expect((await post("/reset-password", { token: old, newPassword: NEW_PASSWORD })).status).toBe(
+			400,
+		);
+		expect((await post("/sign-in/email", { email, password: PASSWORD })).status).toBe(200);
+
+		const token = "a-token-made-after-the-change";
+		await track.db.prepare(statementFor(person, token)).run();
+		expect((await post("/reset-password", { token, newPassword: NEW_PASSWORD })).status).toBe(200);
+		expect((await post("/sign-in/email", { email, password: NEW_PASSWORD })).status).toBe(200);
+	});
+
+	it("takes no hash read from the database as a token", async () => {
+		const email = "read-the-backup@reset.test";
+		const entered = await post("/sign-up/email", { name: "Ada", email, password: PASSWORD });
+		expect(entered.status).toBe(200);
+
+		const token = "a-token-whose-hash-leaked";
+		await track.db.prepare(statementFor(await idFromTheList(email), token)).run();
+		const leaked = storedIdentifier(token);
+		expect(
+			(await post("/reset-password", { token: leaked, newPassword: NEW_PASSWORD })).status,
+		).toBe(400);
 		expect((await post("/sign-in/email", { email, password: PASSWORD })).status).toBe(200);
 	});
 });

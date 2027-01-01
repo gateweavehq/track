@@ -164,6 +164,17 @@ export const workspaceLocation = sqliteTable("workspace_location", {
 });
 
 /**
+ * Workspaces whose move is about to seal them, or has, with the new place not recorded yet. They are
+ * out of reach until a later run finishes the move, so it takes them first. Recording the place
+ * deletes the row.
+ */
+export const workspaceUnfinishedMove = sqliteTable("workspace_unfinished_move", {
+	workspaceId: text("workspace_id")
+		.primaryKey()
+		.references(() => organization.id, { onDelete: "cascade" }),
+});
+
+/**
  * Deleted workspaces whose data may still be somewhere: the object, a sealed old copy, files
  * ("Deleting a workspace" in docs/architecture.md). Deleting a workspace writes one in the same
  * batch, it goes with the location row once all of that is gone, and the daily run finishes any
@@ -216,6 +227,25 @@ export const sourceKey = sqliteTable(
 );
 
 /**
+ * A bearer key admits status-board posts to exactly one workspace (AGT-363). Only the hash and
+ * a short display prefix survive, as with source keys. The key names no board: the posting
+ * program names its board in the path.
+ */
+export const statusKey = sqliteTable(
+	"status_key",
+	{
+		id: text("id").primaryKey(),
+		organizationId: text("organization_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		hash: text("hash").notNull().unique(),
+		start: text("start").notNull(),
+		createdAt: integer("created_at").notNull(),
+	},
+	(table) => [index("statusKey_organizationId_idx").on(table.organizationId)],
+);
+
+/**
  * One attempted read through the external MCP façade. The input is hashed rather than kept, and
  * no result is kept: the row correlates actor, approval, client, workspace, tool and outcome.
  */
@@ -243,4 +273,28 @@ export const externalMcpAudit = sqliteTable(
 		index("externalMcpAudit_user_created_idx").on(table.userId, table.createdAt),
 		index("externalMcpAudit_workspace_created_idx").on(table.workspaceSlug, table.createdAt),
 	],
+);
+
+/**
+ * The last run of each step of the daily cron: when it ran and whether it worked. `GET /health/jobs`
+ * reads it, names and ages only, so a status page can see a step that stopped.
+ */
+export const jobRun = sqliteTable("job_run", {
+	name: text("name").primaryKey(),
+	lastRunAt: integer("last_run_at").notNull(),
+	ok: integer("ok", { mode: "boolean" }).notNull(),
+});
+
+/**
+ * A step of a workspace's alarm that keeps failing: the workspace object writes it and takes it away
+ * when the step works again. `GET /health/jobs` answers one entry for all of them, with no id.
+ */
+export const alarmFailure = sqliteTable(
+	"alarm_failure",
+	{
+		workspaceId: text("workspace_id").notNull(),
+		step: text("step").notNull(),
+		failedAt: integer("failed_at").notNull(),
+	},
+	(table) => [primaryKey({ columns: [table.workspaceId, table.step] })],
 );

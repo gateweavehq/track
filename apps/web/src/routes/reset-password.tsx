@@ -1,25 +1,17 @@
 import { createFileRoute, defaultParseSearch, Link } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
-import { z } from "zod";
+import * as v from "valibot";
 import { AuthPage } from "#/components/auth-page";
 import { LiveButton } from "#/components/live-button";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { authClient } from "#/lib/auth-client";
+import { resetSearch } from "#/lib/route-search";
 import { getLegalLinks } from "#/lib/session";
-import { useDocumentTitle } from "#/lib/title";
-
-// Old emailed links went through Better Auth with the token in the query; new ones carry it after
-// the #, which a browser sends to nobody. The error is from a link Better Auth already checked.
-const resetSearch = z.object({
-	token: z.string().optional().catch(undefined),
-	error: z.string().optional().catch(undefined),
-});
 
 type ResetOutcome =
-	| { status: "pending" | "done" | "expired" }
-	| { status: "error"; message: string };
+	{ status: "pending" | "done" | "expired" } | { status: "error"; message: string };
 
 export const Route = createFileRoute("/reset-password")({
 	validateSearch: resetSearch,
@@ -38,7 +30,6 @@ function ResetPasswordPage() {
 	// Each link keeps its own result for the life of this page, including on back navigation.
 	const [outcomes, setOutcomes] = useState(() => new Map<string, ResetOutcome>());
 	const shown = token ? outcomes.get(token) : undefined;
-	useDocumentTitle("Choose a new password");
 
 	useEffect(() => {
 		const readFragment = () => setPassedOn(window.location.hash.slice(1) || null);
@@ -52,7 +43,7 @@ function ResetPasswordPage() {
 		// History can change the fragment without notifying the listener.
 		const { hash, search } = window.location;
 		const fragment = hash.slice(1) || null;
-		const submittedToken = fragment ?? resetSearch.parse(defaultParseSearch(search)).token;
+		const submittedToken = fragment ?? v.parse(resetSearch, defaultParseSearch(search)).token;
 		if (!submittedToken) return;
 		setPassedOn(fragment);
 		const form = new FormData(event.currentTarget);
@@ -130,9 +121,13 @@ function ResetPasswordPage() {
 						type="password"
 						minLength={8}
 						autoComplete="new-password"
+						aria-describedby="password-rule"
 						autoFocus
 						required
 					/>
+					<p id="password-rule" className="text-xs text-muted-foreground">
+						At least 8 characters
+					</p>
 				</div>
 				<div className="space-y-2">
 					<Label htmlFor="confirm">Repeat it</Label>

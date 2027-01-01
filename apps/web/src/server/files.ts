@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { eq } from "drizzle-orm";
 import {
 	attachmentName,
 	attachmentPath,
@@ -10,11 +11,16 @@ import { db, getAuth } from "./auth";
 import { hasAgentKey } from "./auth/agents";
 import { MCP_SCOPE } from "./auth/config";
 import { hasConsent } from "./auth/grants";
+import { schema } from "./db";
 import { demoEnabled } from "./demo/mode";
 import { releaseFileStorage, reserveFileStorage } from "./file-quota";
+import { limitUploads } from "./rate-limit";
 import { findMembershipById } from "./workspaces";
 
 const FILE_ROUTE = /^\/api\/files\/([^/]+)\/([^/]+)\/([^/]+)$/;
+
+/** Said with 501: trying again does not help, so no browser keeps trying. */
+const NOT_SET_UP = "File uploads are not set up on this deployment";
 
 export function isFileRequest(url: URL): boolean {
 	return url.pathname.startsWith("/api/files/");
@@ -72,7 +78,7 @@ export async function handleFileRequest(request: Request): Promise<Response> {
 	if (!membership) return error(404, "Not found");
 
 	const bucket = env.FILES;
-	if (!bucket) return error(503, "File uploads are not set up on this deployment");
+	if (!bucket) return error(501, NOT_SET_UP);
 	const key = `${membership.workspaceId}/${fileId}/${name}`;
 	if (write) {
 		const type = mediaType(request.headers.get("Content-Type"));
@@ -104,6 +110,17 @@ async function upload(
 	const existing = await bucket.head(key);
 	if (existing) return taken(existing, userId);
 
+	const allowance = await limitUploads(userId, length);
+	if (!allowance.allowed) {
+		const wait = allowance.retryAfter ?? 60;
+		const response = error(
+			429,
+			`You have uploaded a lot today. Try again in ${Math.ceil(wait / 60)} minutes`,
+		);
+		response.headers.set("Retry-After", String(wait));
+		return response;
+	}
+
 	if (!(await reserveFileStorage(bucket, workspaceId, length))) {
 		return error(
 			413,
@@ -128,7 +145,34 @@ async function upload(
 		const winner = await bucket.head(key);
 		return winner ? taken(winner, userId) : error(503, "Try the upload again");
 	}
+	if (await removedWithWorkspace(bucket, workspaceId, key)) return error(404, "Not found");
 	return Response.json({ size: length }, { status: 201 });
+}
+
+/**
+ * Deletes a file just stored when its workspace was deleted while it arrived: that deletion may
+ * have listed the files before this one was there, and nothing else would delete it. Says whether
+ * it did. The space is not given back, as reaching the workspace's object would make it again.
+ */
+export async function removedWithWorkspace(
+	bucket: R2Bucket,
+	workspaceId: string,
+	key: string,
+): Promise<boolean> {
+	try {
+		const workspace = await db
+			.select({ id: schema.organization.id })
+			.from(schema.organization)
+			.where(eq(schema.organization.id, workspaceId))
+			.get();
+		if (workspace) return false;
+		await bucket.delete(key);
+		return true;
+	} catch {
+		// The file is stored either way, so a look that fails does not fail the upload.
+		console.error("files: a stored file's workspace could not be checked");
+		return false;
+	}
 }
 
 /**
@@ -166,8 +210,7 @@ interface UploadFile {
  * approval of the same client is another consent, so it does not revive what the old one asked for.
  */
 export type UploadAsker =
-	| { kind: "key"; id: string }
-	| { kind: "grant"; id: string; credentialExpires: number };
+	{ kind: "key"; id: string } | { kind: "grant"; id: string; credentialExpires: number };
 
 interface UploadGrant extends UploadFile {
 	type: string;
@@ -249,7 +292,7 @@ async function uploadByAddress(
 	// outlive the revoke by up to ten minutes. It answers as a removed member does.
 	if (!(await askerIsLive(grant))) return error(404, "Not found");
 	const bucket = env.FILES;
-	if (!bucket) return error(503, "File uploads are not set up on this deployment");
+	if (!bucket) return error(501, NOT_SET_UP);
 	const key = `${membership.workspaceId}/${grant.fileId}/${grant.name}`;
 	return upload(request, bucket, membership.workspaceId, key, grant.userId, grant.type, grant.size);
 }
@@ -422,8 +465,9 @@ function fileHeaders(object: R2Object, name: string): Headers {
 			"default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox",
 		"X-Content-Type-Options": "nosniff",
 		"Cross-Origin-Resource-Policy": "same-origin",
-		// A file never changes under its id. Private: it is only for members.
-		"Cache-Control": "private, max-age=31536000, immutable",
+		// Private, and asked again each time: the session and membership are checked before the
+		// ETag can answer 304, so a browser keeps the bytes but not the right to see them.
+		"Cache-Control": "private, no-cache",
 		"Accept-Ranges": "bytes",
 		ETag: object.httpEtag,
 	});

@@ -6,6 +6,7 @@ import {
 	describeRule,
 	describeTrigger,
 	type RuleNames,
+	stoppedRulesNote,
 } from "./rules";
 
 const names: RuleNames = {
@@ -102,6 +103,37 @@ describe("describeRule", () => {
 		const unconditional = { ...rule, conditions: [] };
 		expect(describeRule(unconditional, names)).toBe(
 			"When an issue is created: assign it to Coder.",
+		);
+	});
+});
+
+describe("stoppedRulesNote", () => {
+	const rule = (actions: Rule["actions"], conditions: Rule["conditions"] = []) =>
+		({ enabled: true, actions, conditions }) as Rule;
+
+	it("counts the rules whose actions name what is deleted", () => {
+		const rules = [
+			rule([{ kind: "assign", memberId: "user-1" }]),
+			rule([{ kind: "createLinkedIssue", templateId: "template-1", relation: "related" }]),
+			rule([
+				{ kind: "setPriority", priority: 1 },
+				{ kind: "assign", memberId: "user-1" },
+			]),
+		];
+		expect(stoppedRulesNote(rules, { kind: "member", id: "user-1" })).toBe(
+			"2 rules use it and will do nothing.",
+		);
+		expect(stoppedRulesNote(rules, { kind: "template", id: "template-1" })).toBe(
+			"1 rule uses it and will do nothing.",
+		);
+		expect(stoppedRulesNote(rules, { kind: "label", id: "label-1" })).toBe("");
+	});
+
+	it("leaves out a rule held to another team than the status", () => {
+		const done = [{ kind: "setStatus", status: "done" }] as Rule["actions"];
+		const rules = [rule(done), rule(done, [{ kind: "team", is: "team-2" }])];
+		expect(stoppedRulesNote(rules, { kind: "status", key: "done", teamId: "team-1" })).toBe(
+			"1 rule uses it and will do nothing on this team's issues.",
 		);
 	});
 });

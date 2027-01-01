@@ -220,7 +220,8 @@ export function BulkBar({
 					}}
 				>
 					They are deleted for everyone in the workspace, with their comments. Their sub-issues
-					stay, as issues of their own.
+					stay, as issues of their own. Attached files stay stored, and members of the workspace can
+					still open their links.
 				</ConfirmDialog>
 			)}
 		</section>

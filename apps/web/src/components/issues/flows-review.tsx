@@ -81,6 +81,7 @@ function IssueFlowsReview({ workspace, issueId }: { workspace: string; issueId: 
 	useEffect(() => {
 		void recheck();
 		return () => {
+			// oxlint-disable-next-line react-hooks/exhaustive-deps -- a counter, not a DOM node: answers to an older request are dropped.
 			current.current++;
 			decisionAllowed.current = false;
 			read.current?.abort();

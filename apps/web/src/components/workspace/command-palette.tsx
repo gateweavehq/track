@@ -22,7 +22,7 @@ import {
 	UserPlus,
 	Users,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { IssueStatusIcon } from "#/components/issues/meta";
 import { ProjectStatusIcon } from "#/components/projects/meta";
 import {
@@ -80,6 +80,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 	const issues = useQuery(selectRecentIssues, shallowEqual);
 	const state = useQuery(selectState);
 	const [query, setQuery] = useState("");
+	// Radix gives the focus back to a trigger, and this dialog has none.
+	const [before] = useState(() => document.activeElement);
+	const chosen = useRef(false);
 	// "Set project…" turns the palette into a list of projects for the issue on screen.
 	const [mode, setMode] = useState<"commands" | "project">("commands");
 	const projects = useProjectList();
@@ -299,9 +302,13 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 	);
 	const keyOf = (issue: SyncedIssue) => issueKey(teamsById.get(issue.teamId), issue);
 	const searching = query.trim() !== "";
-	const found = useMemo(() => (searching ? search(state, query) : []), [state, query, searching]);
+	// The count takes one more than shown, so a full page can say there are more.
+	const found = useMemo(
+		() => (searching ? search(state, query, 101) : []),
+		[state, query, searching],
+	);
 	const matchingIssues: { issue: SyncedIssue; snippet?: string }[] = searching
-		? found
+		? found.slice(0, 20)
 		: issues.slice(0, MAX_RECENT).map((issue) => ({ issue }));
 
 	const projectChoices = [{ id: null, name: "No project", status: null }, ...projects].filter(
@@ -314,13 +321,21 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 	}
 
 	function run(action: () => void) {
+		chosen.current = true;
 		onClose();
 		action();
 	}
 
 	return (
 		<Dialog open onOpenChange={(open) => !open && onClose()}>
-			<DialogContent className="top-[15%] max-w-xl translate-y-0 overflow-hidden p-0 [&>button:last-child]:hidden">
+			<DialogContent
+				className="top-[15%] max-w-xl translate-y-0 overflow-hidden p-0 [&>button:last-child]:hidden"
+				onCloseAutoFocus={(event) => {
+					event.preventDefault();
+					if (!chosen.current && before instanceof HTMLElement && before.isConnected)
+						before.focus();
+				}}
+			>
 				<DialogTitle className="sr-only">Command palette</DialogTitle>
 				<DialogDescription className="sr-only">
 					Search issues by identifier, title, description or comments, or run a command.
@@ -410,6 +425,14 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 						)}
 					</CommandList>
 					<div className="flex items-center justify-end gap-3 border-t px-3 py-2 text-xs text-muted-foreground">
+						{searching && (
+							<span className="mr-auto truncate">
+								{found.length > 20
+									? `${found.length > 100 ? "Over 100" : found.length} matches, first 20 shown · `
+									: ""}
+								Archived issues are searched by key and title only
+							</span>
+						)}
 						<span>↑↓ to move</span>
 						<span>Enter to select</span>
 						<span>{MOD_LABEL} K to close</span>

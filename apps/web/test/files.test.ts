@@ -110,7 +110,11 @@ describe("attached files", () => {
 		expect(new Uint8Array(await shown.arrayBuffer())).toEqual(PIXEL);
 		expect(shown.headers.get("content-type")).toBe("image/png");
 		expect(shown.headers.get("content-disposition")).toMatch(/^inline; /);
-		expect(shown.headers.get("cache-control")).toContain("private");
+		expect(shown.headers.get("cache-control")).toBe("private, no-cache");
+		// Asked again with its ETag, a member gets 304, and a signed-out browser is refused first.
+		const etag = shown.headers.get("etag") ?? "";
+		expect((await download(path, sam, { "if-none-match": etag })).status).toBe(304);
+		expect((await download(path, null, { "if-none-match": etag })).status).toBe(401);
 
 		// Someone else gets what a file that does not exist gets, and so does a stranger.
 		const missing = await download(`/api/files/${acme}/${crypto.randomUUID()}/screenshot.png`, sam);
@@ -237,15 +241,15 @@ describe("attached files", () => {
 		).toBe(403);
 		expect((await upload(path(), null, "hello", text)).status).toBe(401);
 		expect((await upload(path(), outsider, "hello", text)).status).toBe(404);
-		// The Worker answers before reading the body, so under load the test's client can see the
-		// connection close before the answer. Either way, nothing is stored.
+		// Restore the full body inside workerd so the early refusal reaches the test client.
 		const tooLarge = path("large.bin");
-		const answer = await upload(tooLarge, maya, new Uint8Array(25 * 1024 * 1024 + 1), text).then(
-			(response) => response.status,
-			(error: unknown) =>
-				String(error).includes("fetch failed") ? "closed" : Promise.reject(error),
-		);
-		expect([413, "closed"]).toContain(answer);
+		const answer = await track.fetchLarge(`${origin}${tooLarge}`, {
+			method: "PUT",
+			headers: { origin, cookie: maya.cookie, ...text },
+			body: new Uint8Array(25 * 1024 * 1024 + 1),
+		});
+		expect(answer.status).toBe(413);
+		expect(await answer.json()).toEqual({ error: "Files can be up to 25 MB" });
 		expect(await track.fileKeys(`${acme}/${tooLarge.split("/")[4]}/`)).toEqual([]);
 		// The browser cleans a file's name before linking it; anything else is not a link it made.
 		expect((await upload(path("..%2Fescape.txt"), maya, "hello", text)).status).toBe(404);

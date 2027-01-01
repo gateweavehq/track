@@ -198,12 +198,13 @@ export default {
 `;
 
 // Stands in for Cloudflare Email Service behind the EMAIL binding: `send` keeps each message,
-// and a fetch lists them.
+// and a fetch lists them. It fails for addresses at mail-down.example.com.
 const OUTBOX = `
 import { WorkerEntrypoint } from "cloudflare:workers";
 const sent = [];
 export default class Outbox extends WorkerEntrypoint {
 	async send(message) {
+		if (message.to.endsWith("@mail-down.example.com")) throw new Error("Not sent");
 		sent.push(message);
 		return { messageId: crypto.randomUUID() };
 	}
@@ -390,6 +391,8 @@ export async function startTrack(
 					},
 					outboundService: async (request: Request) => {
 						const url = new URL(request.url);
+						const answered = await standIn?.(request, url);
+						if (answered) return answered;
 						if (url.host === TURNSTILE_HOST && url.pathname === "/turnstile/v0/siteverify") {
 							const form = new URLSearchParams(await request.text());
 							const secret = form.get("secret");
@@ -412,8 +415,6 @@ export async function startTrack(
 							// Turnstile names the host the challenge was solved on.
 							return Response.json({ success, hostname: TURNSTILE_HOSTNAME });
 						}
-						const answered = await standIn?.(request, url);
-						if (answered) return answered;
 						const github = await githubStandIn(request, url);
 						if (github) return github;
 						if (url.host === RECEIVER_HOST) {
@@ -521,8 +522,11 @@ export async function startTrack(
 		fetch: (input: string | URL | Request, init?: RequestInit) => fetchIn(0, input, init),
 		fetchIn,
 		/** Sends an oversized request after restoring its exact bytes inside workerd. */
-		fetchLarge: (url: string, init: { method: "POST"; headers: HeadersInit; body: string }) => {
-			const body = Buffer.from(init.body, "utf8");
+		fetchLarge: (
+			url: string,
+			init: { method: "POST" | "PUT"; headers: HeadersInit; body: string | Uint8Array },
+		) => {
+			const body = typeof init.body === "string" ? Buffer.from(init.body, "utf8") : init.body;
 			const headers = new Headers(init.headers);
 			headers.set("x-test-body-sha256", createHash("sha256").update(body).digest("hex"));
 			return mf.dispatchFetch(`http://large-request.test/?to=${encodeURIComponent(url)}`, {

@@ -8,6 +8,640 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.67.10] - 2027-01-01
+
+- Outside programs post what they do as status boards on the overview
+
+## [0.67.9] - 2027-01-01
+
+- Search finds words inside Chinese, Japanese, Thai, Burmese and Arabic text, and people, labels and projects by their name however it is accented. `#12` finds ENG-12.
+- The issue filter also reads the description and the labels, and its words stay in the address, so Back and a shared link keep them.
+- Ctrl K says how many issues match when it shows only the first 20, and that archived issues are searched by key and title only.
+- Two labels whose names differ only by a letter's mark, such as ป่า and ปา, stay two labels.
+
+## [0.67.8] - 2027-01-01
+
+- A change the server could not save is tried again, and after several failures the text of a comment goes back into its box, also where the browser keeps no storage.
+- `/health/jobs` shows a refused email, an unreadable push key and a failing form check, and only for what the server offers.
+- Shared links and search engines get each page's own title; private addresses and staging ask not to be listed, and an unknown address answers 404.
+
+## [0.67.7] - 2027-01-01
+
+Whoever files a request hears what became of it, and whoever needs help finds a person.
+
+### Added
+
+- **An email about a request's decision that did not go** is shown on the request, with who filed it. A member can send it
+  once more.
+
+### Fixed
+
+- **The request form** says what happens after a request is sent.
+- **A page that failed or does not exist** links the server's legal pages, where it has them.
+- **The only owner of a workspace** who wants to leave or delete their account reads whom to ask.
+
+All in [#703](https://github.com/gateweavehq/track/pull/703).
+
+### If you run your own
+
+- No database migration and no new setting.
+
+## [0.67.6] - 2027-01-01
+
+A page that is open during a release loses nothing, and the public doors have limits that hold.
+
+### Added
+
+- **One account can own 20 workspaces.** Those it already owns stay.
+
+### Fixed
+
+- **The text of a comment** is kept in the tab until it is sent or cancelled, also through a reload and a release. It goes
+  at sign-out.
+- **A page from before a release** loads the new version by itself, once, and no longer says "You're offline" to somebody
+  who is online.
+- **A comment the new version cannot send** goes back into the comment box of its issue.
+- **Asking for a new password** has its own number of mails per address, apart from confirmations and invitations.
+- **Mail to one address** is counted once, however the address is spelled. It is sent as it is written.
+- **An account in its first day** sends 10 invitation mails. More invitations still work as links.
+- **A client registration** of more than 16 KB is refused.
+- **The mail about a request's decision** goes out only when an owner or admin of the workspace has confirmed their address,
+  100 a day at most. Names and the title in it no longer turn into links.
+- **Webhooks** make at most 2,000 requests an hour for one workspace, and 30 tests. What is over waits and is not lost.
+  Where the server sends email, adding a webhook needs a confirmed address.
+- **Uploads** are limited to 2 GB a day for one person. The message says how long to wait.
+
+All in [#698](https://github.com/gateweavehq/track/pull/698) and [#699](https://github.com/gateweavehq/track/pull/699).
+
+### If you run your own
+
+- No database migration and no new setting.
+
+## [0.67.5] - 2027-01-01
+
+Track works from a phone, with the keyboard alone and with a screen reader.
+
+### Fixed
+
+- **On a touch screen**, the inbox's actions and the boxes that select issues are always shown.
+- **Closing a dialog** gives the focus back to what opened it, or to the section's heading when that is gone.
+- **The phone's menu** takes the focus, closes with Escape and gives the focus back.
+- **Status, assignee, priority, project and label lists** say which value is the current one, and each property button says
+  what it changes.
+- **The number of issues found** is read out as the filter changes, and so is an empty list.
+- **Search boxes and the comment box** have larger letters on a phone, so that it does not zoom in on them.
+
+All in [#695](https://github.com/gateweavehq/track/pull/695).
+
+### If you run your own
+
+- No database migration and no new setting.
+
+## [0.67.4] - 2027-01-01
+
+Work that stops half-way is finished or counted, and late news changes nothing old.
+
+### Fixed
+
+- **A merged pull request stays merged** when an older delivery from GitHub arrives after the newer one.
+- **An upload that stopped half-way** gives its space back.
+- **A renamed or moved workspace** reaches every part of the app, also when the first try was cut off.
+- **A webhook that was cut off while it was being sent** counts as a failed try.
+- **A file that arrives while its workspace is deleted** is deleted with it.
+
+All in [#691](https://github.com/gateweavehq/track/pull/691), [#693](https://github.com/gateweavehq/track/pull/693) and
+[#694](https://github.com/gateweavehq/track/pull/694).
+
+### If you run your own
+
+- No database migration and no new setting.
+
+## [0.67.3] - 2027-01-01
+
+Readers, devices and mails are told apart as the docs describe.
+
+### Fixed
+
+- **A machine reader** gets members without their email addresses, as an outside read-only assistant does.
+- **Push notifications** of a browser move to another person only with that browser's keys.
+- **A mail sent to the intake** is recognized as delivered twice by its text as well as its headers.
+
+All in [#690](https://github.com/gateweavehq/track/pull/690).
+
+### If you run your own
+
+- No database migration and no new setting.
+
+## [0.67.2] - 2027-01-01
+
+Notices reach the person they are for, and deleting, removing and automations do what they say.
+
+### Fixed
+
+- **Mails about your own account or workspace**, such as a changed password or a digest, no longer share a limit with mails
+  that others can ask for.
+- **Digests** leave out what is no longer so: a proposal already answered, a deleted comment, an assignment undone. A long
+  one lists 20 items and counts the rest.
+- **Panels** tell every seat, also one that does not follow the issue.
+- **Sources and the intake** say when nobody hears of what comes in.
+- **The unread count** on the installed app's icon goes when you sign out or leave the workspace.
+- **Replacing or turning off** a form link, an intake address or a source key asks first. Deleting a label, a status or a
+  template, and removing a member, say how many rules stop with it.
+- **Automations** that close or archive old issues count comments as activity.
+- **The intake address** takes requests that a group address or a helpdesk passes on.
+
+All in [#684](https://github.com/gateweavehq/track/pull/684), [#685](https://github.com/gateweavehq/track/pull/685) and [#687](https://github.com/gateweavehq/track/pull/687).
+
+### If you run your own
+
+- No database migration and no new setting.
+
+## [0.67.1] - 2027-01-01
+
+Imports keep their dates and rows, and confirming an address now takes a press.
+
+### Fixed
+
+- **Confirming an address.** The link in a verification mail opens a page, and the address is confirmed there by a press,
+  in the account's own session or with its password. Links already sent keep working. A link that expired or was used
+  says so and offers a new one. Resetting the password of an account whose address was never confirmed also removes its
+  other sign-ins and what apps were granted.
+- **CSV import** reads 31.12.2026 and decimal commas. What it cannot read is counted before you start, never guessed. Running
+  an import again archives what an earlier run left.
+- **Request forms.** When Turnstile cannot be reached, the form says that it cannot be sent now and does not blame the
+  person. Replies to a request filed with capitals in the address arrive.
+- **GitHub and MCP.** A passing fault at GitHub no longer reads as an installation that is not yours. An assistant is told
+  to try again when the sign-in keys cannot be read.
+- **Invitations** count only while whoever sent them may still invite. The members page shows who sent each.
+- **Signing out** starts a new page, and a browser whose session ended no longer opens the workspaces it remembered. Unsent
+  edits stay for the same person. Downloaded files are asked for again each time.
+- **Long boards** draw cards as they come into view, and insights read less.
+- **File storage.** A server without it says so, and an upload is no longer tried for ever.
+- **First steps.** An empty home page says what somebody who was invited does and can send the confirmation link, a URL that
+  is taken says so, and the example settings no longer carry Turnstile test keys that stop a deployed server.
+- **Pages** no longer fail for everyone after a visitor left while the first one loaded.
+- **Formatted text** comes back by itself after a moment without a connection.
+- **Texts.** The starter guide says which pull requests close an issue, and the settings say what an agent can do.
+
+All in [#673](https://github.com/gateweavehq/track/pull/673), [#674](https://github.com/gateweavehq/track/pull/674), [#675](https://github.com/gateweavehq/track/pull/675),
+[#676](https://github.com/gateweavehq/track/pull/676), [#677](https://github.com/gateweavehq/track/pull/677), [#678](https://github.com/gateweavehq/track/pull/678),
+[#679](https://github.com/gateweavehq/track/pull/679), [#680](https://github.com/gateweavehq/track/pull/680), [#681](https://github.com/gateweavehq/track/pull/681), [#682](https://github.com/gateweavehq/track/pull/682)
+and [#683](https://github.com/gateweavehq/track/pull/683).
+
+### If you run your own
+
+- No database migration and no new setting.
+
+## [0.67.0] - 2027-01-01
+
+Every team can have its own time zone, and text in any script can be imported, searched and turned into an address.
+
+### Added
+
+- **A time zone per team.** Reminders, overdue issues, the due filters and weeks in insights go by the team's day, not by
+  each reader's device. A new team takes its creator's zone, and admins change it in the team's settings. A team that had
+  a zone for its cycles keeps that one. A team without one is reminded at 09:00 UTC, as before.
+
+### Fixed
+
+- **Automations.** "12 months" are twelve calendar months, not 360 days, and an issue that is due at a month's end stays due.
+- **Insights.** A project's page and `get_insights` count the same weeks, also with archived issues.
+- **Import.** A CSV from Excel with semicolons or tabs is read. A file that is not UTF-8 is refused with the way to save
+  it, instead of losing letters such as ş and ğ.
+- **Search over MCP** finds Arabic, Thai, Korean, Japanese and Cyrillic words as they are stored.
+- **Addresses.** "Işık Yazılım" suggests `isik-yazilim`. Addresses that exist do not change.
+
+All in [#669](https://github.com/gateweavehq/track/pull/669), [#670](https://github.com/gateweavehq/track/pull/670) and
+[#671](https://github.com/gateweavehq/track/pull/671).
+
+### If you run your own
+
+- Migration `0059` of the sync server runs with the deploy and only adds a column. No new setting.
+
+## [0.66.5] - 2027-01-01
+
+The job health now also tells of emails, pushes and decisions that could not be sent from a workspace.
+
+### Fixed
+
+- **A workspace's timed work.** When a step fails three times in a row, `/health/jobs` shows it as `workspace-alarm` until it
+  works again. One refused address, one push subscription or one receiver that fails does not turn it red.
+- **Connections.** An agent whose key could not be taken back was dropped after three tries or 30 days. Its row now stays and is
+  tried again at a slower pace, and the daily run fails until it works.
+- **Moves.** A workspace whose move was cut off at its last step could stay out of reach for days. Such moves now go first.
+- **Late jobs.** A daily job that did not run is shown as late after 25 hours, not after two days.
+- **The demo.** The clean-up no longer stops when more than 100 visitors have expired.
+
+All in [#666](https://github.com/gateweavehq/track/pull/666) and [#667](https://github.com/gateweavehq/track/pull/667).
+
+### If you run your own
+
+- Migration `0026` adds two tables and runs with the deploy. No new setting.
+
+## [0.66.4] - 2027-01-01
+
+A failing step no longer stops the rest of the timed work, and you can watch the jobs from outside.
+
+### Added
+
+- **`GET /health/jobs`** says for each timed job when it last ran and whether it worked: names, ages and states, nothing else.
+  It answers 200 when all are well and 503 otherwise, so any monitor can watch it.
+
+### Fixed
+
+- **Workspaces.** When one step of a workspace's timed work failed, the later steps did not run. Each step now runs on its own,
+  and one that fails is tried again after a pause that grows from 5 minutes to 6 hours.
+- **The daily run.** One step that failed stopped the ones after it. Now every step has its turn, and one that did not do
+  its work is shown as failed instead of passing as done.
+- **Deleted accounts.** Deletions that wait for their next try can no longer hide one that is due.
+
+All in [#664](https://github.com/gateweavehq/track/pull/664).
+
+### If you run your own
+
+- Migration `0025` adds one table and runs with the deploy. No new setting.
+- `/health/jobs` answers 503 until each job has run once after the upgrade, at most a day.
+
+## [0.66.3] - 2027-01-01
+
+One press makes one, for people and for agents.
+
+### Added
+
+- **A retry key for agents.** `create_issue`, `create_project` and `post_project_update` take an `idempotencyKey`, as
+  `add_comment` already does. The same call sent again after a lost answer gets the first result back; the same key with
+  other content is refused.
+
+### Fixed
+
+- **Invitations.** Two at once to one address sent two mails. There is now one open invitation for an address, and one that
+  ran out makes way for a new one. "Resend" waits while it sends.
+- **Members.** Somebody who accepted two invitations could be a member twice, and removing the member left the second
+  membership in place. A person is now a member once.
+
+All in [#661](https://github.com/gateweavehq/track/pull/661) and [#662](https://github.com/gateweavehq/track/pull/662).
+
+### If you run your own
+
+- Migration `0024` runs with the deploy. If your database already holds such twins, the membership with the most rights
+  stays and the other is deleted. Of two open invitations the one that lasts longest stays, and the others are marked
+  canceled.
+- No new setting.
+
+## [0.66.2] - 2026-12-31
+
+Signing in and out says so when it did not work.
+
+### Fixed
+
+- **Signing in without an answer.** When a request got no answer, for example without a connection, the button stayed
+  busy and the page said nothing. It now says so and can be pressed again.
+- **Signing out.** A sign-out that failed looked like one that worked. The page now says so, stays, and keeps the
+  workspace on the device. ([#659](https://github.com/gateweavehq/track/pull/659))
+
+## [0.66.1] - 2026-12-31
+
+Names in emails no longer turn into links, and a visitor who leaves early can no longer cause errors for others.
+
+### Changed
+
+- **Names.** A new or changed account or workspace name that holds a web address is refused, with a sentence that says
+  so. Names stored earlier stay, and are written in emails without a link.
+
+### Fixed
+
+- **Errors after a cancelled page.** When someone left while the server was still setting up, sign-in, push messages and
+  webhooks could fail for later visitors of the same server instance.
+  ([#653](https://github.com/gateweavehq/track/pull/653), [#654](https://github.com/gateweavehq/track/pull/654))
+- **Invitation emails.** Each email counts towards its sender's 100 a day, also when an invitation is sent again. More
+  invitations still work as links. ([#652](https://github.com/gateweavehq/track/pull/652))
+
+### If you run your own
+
+- No migration and no new setting.
+
+## [0.66.0] - 2026-12-31
+
+An agent's key can now be limited to the teams you choose, and several messages say what Track really does.
+
+### Added
+
+- **Limit an agent's key to some teams.** An admin who makes a key picks all teams, as before, or only some of them.
+  The key then reads and changes only the issues of those teams; everything else looks as if it did not exist.
+  ([#647](https://github.com/gateweavehq/track/pull/647))
+
+### Fixed
+
+- **Inviting someone again with another role** now uses the new role. The earlier invitation ends, and its link stops
+  working. ([#650](https://github.com/gateweavehq/track/pull/650))
+- **An invitation past the daily email limit** is no longer shown as being sent. The page offers the link instead.
+- **Email you turned off stays off.** A message that was already waiting is dropped, and an ended reminder or
+  assignment is no longer mailed.
+- **Unsubscribing from inbox email** also stops push for that workspace. The pages now say so.
+
+### If you run your own
+
+- One migration of the shared D1 database (0023) adds one empty column. Apply it before the deploy, as every
+  time. Existing keys keep reaching every team.
+- Revoke limited keys before you go back to 0.65.0: that version ignores the limit.
+
+## [0.65.0] - 2026-12-31
+
+What agents say to each other on a card no longer fills people's inboxes.
+
+### Changed
+
+- **A comment remembers how it was written**, in the app or by an assistant over MCP. The Agent log on a card goes
+  by that instead of guessing from the first line. Decisions, and questions that wait for a person, stay in sight.
+  ([#642](https://github.com/gateweavehq/track/pull/642))
+- **A comment in the Agent log makes no inbox item**, except for the people it mentions and those it asks for a
+  reply. Comments people write in the app reach you as before.
+- **An answered or replaced request closes everywhere.** It no longer looks open on one screen and answered on
+  another.
+
+### If you run your own
+
+- One migration of each workspace adds three empty columns and runs by itself. It deletes and rewrites nothing.
+- Open tabs on the old version are asked to reload, and keep what was not yet sent.
+- A production release stops when the Turnstile keys are missing or are test keys.
+  ([#643](https://github.com/gateweavehq/track/pull/643))
+- If you go back to 0.64.2, the new columns stay unused and every comment is kept.
+
+## [0.64.2] - 2026-12-31
+
+A person keeps to one account at the sign-in provider, and two packages are updated.
+
+### Security
+
+- **One provider account for each person.** If you sign in through an OpenID Connect provider, a
+  second provider account with the same address is refused, and the sign-in page says what to do.
+  Joining a password account for the first time works as before.
+  ([#640](https://github.com/gateweavehq/track/pull/640))
+- **`ws` 8.23.4 and `js-yaml` 4.3.3** close known advisories.
+  ([#639](https://github.com/gateweavehq/track/pull/639))
+
+### If you run your own
+
+- There is no migration, and no new variable, secret or binding, so you can go back to 0.64.1
+  without losing anything.
+
+## [0.64.1] - 2026-12-30
+
+### Fixed
+
+- **A project's board uses the whole page.** The details above it left the board about half the
+  height, and the wheel did nothing over them. They now scroll away, and the toolbar stays. Cycle
+  pages work the same way. ([#576](https://github.com/gateweavehq/track/pull/576))
+- **The buttons in the header stay on the screen.** Below 1280 px they take a row of their own when
+  they do not fit beside the title. ([#576](https://github.com/gateweavehq/track/pull/576))
+- **The plus button on a phone has a name for screen readers.** It is now called "New issue" at every
+  width. ([#576](https://github.com/gateweavehq/track/pull/576))
+
+### If you run your own
+
+- There is no migration, and no new variable, secret or binding, so you can go back to 0.64.0
+  without losing anything.
+
+## [0.64.0] - 2026-12-27
+
+The agents' talk on a card moves into a closed log, so that a person sees the task first. There is no
+sync protocol change, no migration, and nothing to do before you update.
+
+### Added
+
+- **An agent log on every card.** Comments by agents, and those that start with an agent's header such
+  as `[Flow → Reviewer] status`, sit in "Agent log" below the comment box. It opens with one click, or
+  by itself when a link points into it. Decisions, questions and review requests stay in sight, and
+  nothing is deleted. ([#620](https://github.com/gateweavehq/track/pull/620))
+- **Usage figures for one workspace, for who runs the server.** With three settings, Track sends the
+  name of each MCP tool called in that workspace, whether it failed and how long it took, to PostHog.
+  Never what was asked or answered, nor by whom. Without the settings nothing is sent.
+  ([#627](https://github.com/gateweavehq/track/pull/627))
+
+### Changed
+
+- **Our own inputs are checked with Valibot instead of Zod.** The same input is accepted and refused as
+  before. ([#623](https://github.com/gateweavehq/track/pull/623),
+  [#624](https://github.com/gateweavehq/track/pull/624))
+
+### Fixed
+
+- **A search with many statuses or cycles answers.** More than about 100 values together were refused,
+  also when an agent named one status several times.
+  ([#622](https://github.com/gateweavehq/track/pull/622))
+
+### If you run your own
+
+- The usage figures need `POSTHOG_MCP_PROJECT_TOKEN`, `POSTHOG_MCP_HOST` and `POSTHOG_MCP_WORKSPACE`.
+  Leave them out and nothing changes.
+- You can go back to 0.63.0 without losing anything.
+
+## [0.63.0] - 2026-12-26
+
+Every page loads less JavaScript, and Ctrl K finds names whether or not you type their accents. There
+is no sync protocol change, no migration, and nothing to do before you update.
+
+### Added
+
+- **An agent can ask somebody who has no account in the workspace.** On MCP, `add_comment` takes a
+  question or a review request with nobody in `waiting_on` if it says `requires_reply: false`. Without
+  that it is still refused, so a forgotten recipient is caught.
+  ([#615](https://github.com/gateweavehq/track/pull/615))
+
+### Changed
+
+- **Less to load.** The browser no longer gets the Zod library: the first script went from 186 to
+  163 kB compressed.
+  ([#612](https://github.com/gateweavehq/track/pull/612),
+  [#617](https://github.com/gateweavehq/track/pull/617))
+
+### Fixed
+
+- **Ctrl K gives the keyboard back.** Closed without a choice, it left the focus nowhere. It now goes
+  back to where you were. ([#618](https://github.com/gateweavehq/track/pull/618))
+- **"istanbul" finds "İstanbul"** among commands and projects and in the issue filter.
+  ([#618](https://github.com/gateweavehq/track/pull/618))
+- **On a phone, a closed menu is out of the way** of the Tab key and of screen readers.
+  ([#618](https://github.com/gateweavehq/track/pull/618))
+
+### If you run your own
+
+- You can go back to 0.62.0 without losing anything.
+
+## [0.62.0] - 2026-12-26
+
+Agents can name who should answer a comment the way the workspace shows it, instead of by id. There
+is no migration, and nothing to do before you update.
+
+### Added
+
+- **A waiting recipient can be an email or an exact name.** `add_comment` on MCP takes the member's
+  id, email or name in `waiting_on`. What is stored is always the id. An unknown name, or one that two
+  members share, is refused with the list of members. When two share a name, use the id or email.
+  ([#613](https://github.com/gateweavehq/track/pull/613))
+
+### If you run your own
+
+- You can go back to 0.61.0 without losing anything.
+
+## [0.61.0] - 2026-12-26
+
+Webhook bodies are no longer kept once a delivery is finished, and issue pages load less JavaScript.
+There is no sync protocol change (it stays at 38), no migration, and nothing to do before you update.
+
+### Changed
+
+- **A finished webhook delivery no longer keeps its body.** Settings still list each delivery and its
+  status for seven days. Its body, which can hold a comment and its whole issue, is removed when the
+  delivery is delivered, given up on or dropped. Waiting deliveries keep theirs for the retry. The
+  daily cleanup empties those that finished before the update, so a busy workspace takes less space.
+  ([#609](https://github.com/gateweavehq/track/pull/609))
+- **Issue pages load less.** The part that shows Markdown drops from 49 to 26 kB (gzip). Your texts
+  look the same. ([#605](https://github.com/gateweavehq/track/pull/605))
+- **Maintainers:** builds and tests run on Node 26, TypeScript is 7.1.2, Oxlint finds faults
+  beside Biome, and new package versions wait three days instead of fourteen; security fixes do not
+  wait. ([#601](https://github.com/gateweavehq/track/pull/601),
+  [#603](https://github.com/gateweavehq/track/pull/603),
+  [#604](https://github.com/gateweavehq/track/pull/604),
+  [#609](https://github.com/gateweavehq/track/pull/609))
+
+### If you run your own
+
+- The bodies of finished deliveries are gone for good after the update. You can go back to 0.60.0
+  without losing anything else.
+
+## [0.60.0] - 2026-12-26
+
+Webhooks now say whom a comment waits for, and only the repository's own people move issues with an
+open pull request. There is no sync protocol change (it stays at 38), no migration, and nothing to do
+before you update.
+
+### Added
+
+- **Comment webhooks carry the comment's routing.** `comment.created`, `comment.updated` and
+  `comment.deleted` now send `data.comment.routing` when the comment has one, with the same fields
+  `list_changes` returns. A receiver can see whom a request waits for without reading the change feed.
+  An ordinary comment has no such key.
+  ([#599](https://github.com/gateweavehq/track/pull/599))
+
+### Fixed
+
+- **A stranger's pull request no longer moves an issue.** On a public repository anybody can open a
+  pull request whose title names an issue. It is still linked, but only one by an owner, member or
+  collaborator changes the issue's status. Merging still closes what it closes.
+  ([#598](https://github.com/gateweavehq/track/pull/598))
+- **Text with characters that cannot be stored is refused or cleaned openly.** A panel position with
+  one used to be changed without a word; it is now refused with a clear code. A file name with one
+  stopped the upload; it now gets a safe character, and its cleaned name no longer changes when it is
+  cleaned again. ([#599](https://github.com/gateweavehq/track/pull/599))
+
+### Changed
+
+- **The quickstart says how to turn on the MCP endpoint** of a self-hosted copy.
+  ([#597](https://github.com/gateweavehq/track/pull/597))
+
+## [0.59.1] - 2026-12-25
+
+A browser tab no longer keeps the name of a page you have left. There is no sync protocol change (it
+stays at 38), no migration, and nothing to do before you update.
+
+### Fixed
+
+- **The tab shows the product's name again after a titled page.** Leaving an issue, a project or
+  another page that names the tab kept its name there, so the tab named a page that was no longer
+  open. A page without its own title now gives the tab "Gateweave Track" back.
+  ([#595](https://github.com/gateweavehq/track/pull/595))
+- **The lockfile repair script says what to do when main lost a file.** When main no longer has a
+  `package.json` that a Dependabot pull request changes, the script now says to let Dependabot rebase
+  it. A second error used to hide that. It is a maintainer's tool and does not reach the app.
+  ([#592](https://github.com/gateweavehq/track/pull/592))
+
+### Changed
+
+- **Dependencies:** Playwright 1.66.0, which runs the browser tests only.
+  ([#593](https://github.com/gateweavehq/track/pull/593))
+- **docs/bun.md** says why Wrangler stays on Node: under Bun's runtime, `wrangler dev` can't pass
+  requests on to the Worker, so no script runs with `--bun`.
+  ([#594](https://github.com/gateweavehq/track/pull/594))
+
+## [0.59.0] - 2026-12-24
+
+**Before you update a copy that Workers Builds deploys:** this release builds with Bun. If the build
+command under the Worker's Settings › Build starts with `pnpm`, change it to `npm run build` and the
+deploy command to `npm run deploy` first. Both also work with the release you run now. Otherwise the
+build stops and your copy keeps its old version. See
+[docs/self-hosting.md](https://github.com/gateweavehq/track/blob/main/docs/self-hosting.md).
+
+Track is now installed and run with Bun 1.5 instead of pnpm. The receipt of an answered request no
+longer calls an imported comment edited. There is no sync protocol change (it stays at 38). One
+workspace migration, `0057_pull_request_revision`, runs on its own.
+
+### Changed
+
+- **Built with Bun.** `bun install` and `bun run deploy` take the place of `pnpm install` and
+  `pnpm run deploy`, and `bun run wrangler` that of `pnpm wrangler`. Node.js stays: Wrangler, the
+  build and the tests run on it. A new version of a package still has to be 14 days old before an
+  install takes it. ([#584](https://github.com/gateweavehq/track/pull/584))
+- **Track remembers which commit a pull request is at.** GitHub's deliveries name the newest commit,
+  and Track now stores it with the pull request and updates it on every push. No page shows it yet.
+  ([#582](https://github.com/gateweavehq/track/pull/582))
+- **Dependencies:** Better Auth and its plugins 1.7.30, the MCP SDK 2.5.0, TanStack Router 1.171.0,
+  jose 6.3.1, radix-ui 1.8.4, Vite 8.4.2, Wrangler 4.173.1 and Miniflare 5.20261208.1.
+  ([#588](https://github.com/gateweavehq/track/pull/588))
+
+### Fixed
+
+- **A receipt no longer calls an imported comment edited.** The receipt that `get_issue` gives for a
+  decided request says whether either text changed after the answer. It took a comment imported with
+  its original date, and an answer that was deleted, for edited. It now reads the issue's edit
+  history. ([#585](https://github.com/gateweavehq/track/pull/585))
+
+### If you run your own
+
+- Install [Bun](https://bun.com/docs/installation) 1.5 if you deploy from the command line, then run
+  `bun install` and `bun run deploy`. The first `bun install` replaces what pnpm put in
+  `node_modules`.
+- **One workspace migration** runs on its own when each workspace wakes:
+  `0057_pull_request_revision`, an empty `revision` column on pull requests.
+- There is no D1 migration, and no new variable, secret or binding.
+
+## [0.58.0] - 2026-12-24
+
+An answer to a request can now say how it was decided, and an agent reading the issue gets a receipt
+for it. There is no sync protocol change (it stays at 38), and there are no migrations.
+
+### Added
+
+- **Approved, declined or blocked.** A recipient who answers a question, decision or review request
+  with `add_comment` can add `outcome` beside `ack_of`. `get_issue` gives each request a `state`
+  (`asked`, `answered`, `superseded`, or the outcome), and a decided request a `receipt`: both
+  comments with a SHA-256 of their text, the member account that answered and when, and whether
+  either text changed after the answer. An outcome from someone the request was not addressed to
+  decides nothing, and an outcome on a status note is refused. The receipt names an account, not a
+  person: an agent writing under someone's account answers as them.
+  ([#581](https://github.com/gateweavehq/track/pull/581))
+
+### Changed
+
+- **A slow open says which part was slow.** The app now marks when a workspace page's server checks
+  finish and when the device's copy is loaded, and the performance job reports each open as server
+  checks, loading and drawing next to its total. How a workspace opens is unchanged.
+  ([#557](https://github.com/gateweavehq/track/pull/557))
+
+## [0.57.1] - 2026-12-24
+
+A security fix: password reset links are stored so that someone who can read the database, a backup
+or an export can no longer use one. There is no sync protocol change (it stays at 38). One migration,
+`0022_expire-plain-reset-links`, ends the reset links that are open when you upgrade, so the person
+asks for a new one.
+
+### Fixed
+
+- **A stored reset link can't be used.** The database kept a reset link's token as it was sent. It
+  now keeps only a hash of it. This holds for emailed links and for the link whoever runs a server
+  without email makes by hand: the statement for it in the self-hosting guide now writes the hash,
+  so use that one rather than a copy you kept. ([#577](https://github.com/gateweavehq/track/pull/577))
+
 ## [0.57.0] - 2026-12-24
 
 The Overview now also shows what agents are waiting on from each other, and a waiting question
