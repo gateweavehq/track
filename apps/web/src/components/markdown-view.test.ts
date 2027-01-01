@@ -62,12 +62,17 @@ describe("MarkdownView", () => {
 		expect(typed).toMatch(/<video[^>]*controls=""[^>]*preload="metadata"/);
 		expect(typed).toContain(`src="${video}"`);
 		expect(typed).not.toContain('target="_blank"');
+		// A labelled Download beside the player saves the file instead of opening an empty tab.
+		expect(typed).toMatch(
+			new RegExp(`<a href="${video}\\?download=1" download=""[^>]*>Download</a>`),
+		);
 
 		// Links written before the type was kept still play when their name has a video extension.
 		expect(render(`[A walkthrough](${video})`)).toContain("<video");
 
 		const text = "/api/files/ws-1/0190f3d6-7c4b-7a10-8f3e-1234567890ab/notes.txt";
 		expect(render(`[Notes](${text})`)).not.toContain("<video");
+		expect(render(`[Notes](${text})`)).not.toContain(">Download</a>");
 		const outside = render('[Video](https://example.com/walkthrough.mp4 "video/mp4")');
 		expect(outside).not.toContain("<video");
 		expect(outside).toContain('target="_blank"');

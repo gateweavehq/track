@@ -379,9 +379,10 @@ export function canReadAttachment(
 ): boolean {
 	const { issues, comments } = schema;
 	const target = "](" + path + ")";
-	const linked = sql`(instr(${issues.description}, ${target}) > 0 or exists (
+	const video = "](" + path + ' "video/';
+	const linked = sql`(instr(${issues.description}, ${target}) > 0 or instr(${issues.description}, ${video}) > 0 or exists (
 		select 1 from ${comments} where ${comments.issueId} = ${issues.id}
-		and ${comments.deletedAt} is null and instr(${comments.body}, ${target}) > 0
+		and ${comments.deletedAt} is null and (instr(${comments.body}, ${target}) > 0 or instr(${comments.body}, ${video}) > 0)
 	))`;
 	const hasLink = (scope: SQL) =>
 		!!db

@@ -441,7 +441,10 @@ const CASES: Record<string, () => Promise<void>> = {
 	async read_file() {
 		const read = (key: string, path: string, workspace = slug) =>
 			ask(agent, "read_file", { key, path, workspace });
-		const missing = { isError: true, content: [{ type: "text", text: "File not found." }] };
+		const missing = {
+			isError: true,
+			content: [{ type: "text", text: "File not found in this workspace." }],
+		};
 		const upload = async (type: string, body: Uint8Array<ArrayBuffer>) => {
 			const file = await asPerson("attach_file", { name: "agent sample", type, size: body.length });
 			const response = await track.fetch(file.uploadUrl, {
@@ -455,12 +458,27 @@ const CASES: Record<string, () => Promise<void>> = {
 		const text = await upload("text/plain", new TextEncoder().encode("untrusted sample"));
 		expect(await read("ENG-1", text.path)).toMatchObject(missing);
 		const comment = await asPerson("add_comment", { key: "ENG-1", body: text.body });
-		expect((await read("ENG-1", text.path)).content).toEqual([
-			{ type: "text", text: "untrusted sample" },
-		]);
+		const address = (await read("ENG-1", text.path)).structuredContent as {
+			downloadUrl: string;
+			downloadHeaders: Record<string, string>;
+		};
+		const get = () => track.fetch(address.downloadUrl, { headers: address.downloadHeaders });
+		expect(await (await get()).text()).toBe("untrusted sample");
+		const setScope = async (ids: string[]) =>
+			track.db
+				.prepare("UPDATE agent_key SET team_ids = ? WHERE start = ?")
+				.bind(JSON.stringify(ids), agentKey.slice(0, 12))
+				.run();
+		try {
+			await setScope([]);
+			expect((await get()).status).toBe(404);
+		} finally {
+			await setScope([engTeamId]);
+		}
 		expect(await read("ENG-1", text.path, "other-workspace")).toMatchObject(missing);
 		expect(await read("ENG-2", text.path)).toMatchObject(missing);
 		await asPerson("update_comment", { key: "ENG-1", id: comment.id, body: "removed" });
+		expect((await get()).status).toBe(404);
 		expect(await read("ENG-1", text.path)).toMatchObject(missing);
 		await asPerson("add_comment", { key: "OPS-1", body: text.body });
 		expect(await read("OPS-1", text.path)).toMatchObject(missing);
@@ -470,28 +488,6 @@ const CASES: Record<string, () => Promise<void>> = {
 		const other = text.path.replace(/^\/api\/files\/[^/]+/, "/api/files/other");
 		await asPerson("add_comment", { key: "ENG-1", body: "[other](" + other + ")" });
 		expect(await read("ENG-1", other)).toMatchObject(missing);
-		const png =
-			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
-		const image = await upload(
-			"image/png",
-			Uint8Array.from(atob(png), (c) => c.charCodeAt(0)),
-		);
-		await asPerson("add_comment", { key: "ENG-1", body: image.body });
-		expect((await read("ENG-1", image.path)).content).toEqual([
-			{ type: "image", mimeType: "image/png", data: png },
-		]);
-		for (const [type, bytes, reason] of [
-			["text/plain", new Uint8Array(1024 * 1024 + 1), "1 MiB"],
-			["application/pdf", new Uint8Array([37, 80]), "unsupported"],
-			["image/png", new Uint8Array([1, 2]), "unsupported"],
-			["text/plain", new Uint8Array([255]), "unsupported"],
-		] as const) {
-			const file = await upload(type, bytes);
-			await asPerson("add_comment", { key: "ENG-1", body: file.body });
-			const result = await read("ENG-1", file.path);
-			expect(result.isError).toBe(true);
-			expect(textOf(result)).toContain(reason);
-		}
 	},
 	async attach_file() {
 		// A file is no team's until a description or a comment names it.
