@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNotNull, lt } from "drizzle-orm";
 import type { Database } from "./db";
 import { schema } from "./db";
 import { findWorkspaceStub } from "./workspaces";
@@ -56,16 +56,58 @@ export async function forgetInWorkspaces(db: Database, userId: string): Promise<
 	await forget(db, erasures);
 }
 
-/** From the daily cron: whatever is still waiting. */
-export async function retryErasures(db: Database): Promise<void> {
-	const erasures = await db
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How long an erasure that failed waits before it is asked again: as long as it has been failing,
+ * at least a day and at most a week, so one that keeps failing is asked less and less often.
+ */
+export function erasurePause(createdAt: number, lastTriedAt: number | null): number {
+	if (lastTriedAt === null) return 0;
+	return Math.min(7 * DAY_MS, Math.max(DAY_MS, lastTriedAt - createdAt));
+}
+
+/** An erasure that still fails a day after it began: the server has no one to tell, so the cron step fails. */
+export class ErasuresFailing extends Error {
+	override name = "ErasuresFailing";
+}
+
+/**
+ * From the daily cron: whatever is still waiting and whose pause is over. This server has no notice to
+ * its owner, so an erasure still failing a day after it began makes this step fail: GET /health/jobs
+ * then shows `erasures` as failed, and the pending_erasure row stays until it goes through.
+ */
+export async function retryErasures(db: Database, now = Date.now()): Promise<void> {
+	const waiting = await db
 		.select({
 			userId: schema.pendingErasure.userId,
 			organizationId: schema.pendingErasure.organizationId,
+			createdAt: schema.pendingErasure.createdAt,
+			lastTriedAt: schema.pendingErasure.lastTriedAt,
 		})
 		.from(schema.pendingErasure)
 		.orderBy(asc(schema.pendingErasure.lastTriedAt), asc(schema.pendingErasure.createdAt))
-		.limit(RETRIES_PER_RUN)
+		.limit(RETRIES_PER_RUN * 4)
 		.all();
-	if (erasures.length > 0) await forget(db, erasures);
+	const due = waiting
+		.filter(
+			(row) =>
+				row.lastTriedAt === null ||
+				now - row.lastTriedAt >= erasurePause(row.createdAt, row.lastTriedAt),
+		)
+		.slice(0, RETRIES_PER_RUN)
+		.map(({ userId, organizationId }) => ({ userId, organizationId }));
+	if (due.length > 0) await forget(db, due);
+	const [stuck] = await db
+		.select({ userId: schema.pendingErasure.userId })
+		.from(schema.pendingErasure)
+		.where(
+			and(
+				isNotNull(schema.pendingErasure.lastTriedAt),
+				lt(schema.pendingErasure.createdAt, now - DAY_MS),
+			),
+		)
+		.limit(1)
+		.all();
+	if (stuck) throw new ErasuresFailing("An erasure has kept failing for more than a day");
 }

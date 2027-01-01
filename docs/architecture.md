@@ -389,10 +389,21 @@ day anyway.
   answered. The daily cron asks again for 20 of them, a number a Worker on the Free plan can reach,
   those never tried again and the ones tried longest ago first, so a run of them that keep failing
   does not keep the rest waiting. Asking twice writes nothing and sends no ops.
+  One that keeps failing waits as long as it has been failing, at least a day and at most a week. The
+  server has no way to tell its owner, so an erasure still failing a day after it began marks the
+  cron's `erasures` step as failed in `GET /health/jobs`, and its `pending_erasure` row stays.
 - **Workspaces they left count too.** Each keeps their name on what they did there. A trigger notes
   whoever leaves in `former_member` (ids only, agents left out), however they came to leave, and
   the note goes with the account or the workspace. Workspaces someone left before v0.29 are not
   noted, so their name stays in those until someone asks whoever runs the server.
+
+Each step of the daily cron runs on its own: one that throws leaves the others to run. Its last run
+is kept in `job_run`, and `GET /health/jobs` (public, no cookies, cached a minute) lists each step's
+name, age in minutes and state: `ok`, `failed` when its last run failed, or `late` when it is older
+than twice the cron's interval plus 15 minutes. It answers 200 when all are ok and 503 otherwise,
+also when the database cannot be read. The workspace object's alarm runs its steps the same way: a
+step that throws is logged by name and waits, 5 minutes after the first failure and doubling up to
+6 hours, while the other steps run and the next alarm is always set.
 
 What stays, and the page says so before anyone confirms:
 

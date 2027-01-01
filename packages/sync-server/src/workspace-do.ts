@@ -418,6 +418,33 @@ function revalidateMember(db: Db, member: schema.MemberRow): schema.MemberRow {
 	return current;
 }
 
+/** The steps of the workspace alarm, each run on its own (see WorkspaceDO#step). */
+export type AlarmStep =
+	| "snapshot-captures"
+	| "signals"
+	| "cycles"
+	| "reminders"
+	| "automations"
+	| "recurring"
+	| "panels"
+	| "compaction"
+	| "pushes"
+	| "webhooks"
+	| "digests"
+	| "requester-notices"
+	| "backfill";
+type StepPause = { until: number; failures: number };
+const stepPauseKey = (name: AlarmStep) => `alarm-step-pause:${name}`;
+export const STEP_PAUSE_FIRST_MS = 5 * 60_000;
+export const STEP_PAUSE_MAX_MS = 6 * 60 * 60_000;
+/**
+ * Called as each alarm step starts. It does nothing; tests replace it to make one step throw and see
+ * that the others still run.
+ */
+export const alarmStepProbe = { start(_name: AlarmStep): void {} };
+/** When the alarm could not work out its next time: it looks again in an hour. */
+const ALARM_FALLBACK_MS = 60 * 60_000;
+
 export class WorkspaceDO extends DurableObject {
 	readonly #db: Db;
 	readonly #env: Cloudflare.Env;
@@ -1883,38 +1910,69 @@ export class WorkspaceDO extends DurableObject {
 			thaw(this.ctx.storage);
 			this.#move = null;
 		}
+		// Each step runs on its own: one that throws, for any row, leaves the others to run and the
+		// next alarm to be set. A step that keeps failing waits longer each time (see #step).
+		let next: number | null = null;
+		try {
+			next = await this.#alarmSteps();
+		} finally {
+			await this.ctx.storage.setAlarm(next ?? Date.now() + ALARM_FALLBACK_MS);
+		}
+	}
+
+	/** The alarm's work, step by step. Returns when the next alarm is due. */
+	async #alarmSteps(): Promise<number> {
 		const now = Date.now();
-		this.#reapSnapshotCaptures(now);
-		this.#broadcast(this.ctx.storage.transactionSync(() => pruneExpiredSignals(this.#db, now)));
-		// Deliveries this queues go out below, in this same run.
-		this.#broadcast(this.ctx.storage.transactionSync(() => advanceCycles(this.#db, now)));
-		this.#broadcast(this.ctx.storage.transactionSync(() => remindDue(this.#db, now)));
-		this.#broadcast(this.ctx.storage.transactionSync(() => runAutomations(this.#db, now)));
-		this.#broadcast(this.ctx.storage.transactionSync(() => runRecurring(this.#db, now)));
-		this.#broadcast(this.ctx.storage.transactionSync(() => revealDuePanels(this.#db, now)));
+		const step = (name: AlarmStep, work: () => void | Promise<void>) => this.#step(name, now, work);
+		await step("snapshot-captures", () => {
+			this.#reapSnapshotCaptures(now);
+		});
+		await step("signals", () => {
+			this.#broadcast(this.ctx.storage.transactionSync(() => pruneExpiredSignals(this.#db, now)));
+		});
+		// Deliveries these queue go out below, in this same run.
+		await step("cycles", () => {
+			this.#broadcast(this.ctx.storage.transactionSync(() => advanceCycles(this.#db, now)));
+		});
+		await step("reminders", () => {
+			this.#broadcast(this.ctx.storage.transactionSync(() => remindDue(this.#db, now)));
+		});
+		await step("automations", () => {
+			this.#broadcast(this.ctx.storage.transactionSync(() => runAutomations(this.#db, now)));
+		});
+		await step("recurring", () => {
+			this.#broadcast(this.ctx.storage.transactionSync(() => runRecurring(this.#db, now)));
+		});
+		await step("panels", () => {
+			this.#broadcast(this.ctx.storage.transactionSync(() => revealDuePanels(this.#db, now)));
+		});
 		if (now >= this.#compactionDue()) {
-			this.ctx.storage.transactionSync(() => {
-				compact(this.#db, now, RETENTION);
-				pruneDeliveries(this.#db, now);
-				pruneAudit(this.#db, now);
-				pruneExpiredFeedbackReceipts(this.#db, now);
-				const value = String(now + COMPACTION_INTERVAL_MS);
-				this.#db
-					.insert(schema.meta)
-					.values({ key: COMPACTION_DUE_KEY, value })
-					.onConflictDoUpdate({ target: schema.meta.key, set: { value } })
-					.run();
+			await step("compaction", () => {
+				this.ctx.storage.transactionSync(() => {
+					compact(this.#db, now, RETENTION);
+					pruneDeliveries(this.#db, now);
+					pruneAudit(this.#db, now);
+					pruneExpiredFeedbackReceipts(this.#db, now);
+					const value = String(now + COMPACTION_INTERVAL_MS);
+					this.#db
+						.insert(schema.meta)
+						.values({ key: COMPACTION_DUE_KEY, value })
+						.onConflictDoUpdate({ target: schema.meta.key, set: { value } })
+						.run();
+				});
 			});
 		}
 		// First, as news is pushed as it happens: the reminders above included.
-		const pushes = this.ctx.storage.transactionSync(() => takeDuePushes(this.#db, Date.now()));
-		await Promise.all(
-			pushes.map((notice) =>
-				this.sendPush(notice).catch((error) => {
-					console.error("push: inbox news not pushed", error);
-				}),
-			),
-		);
+		await step("pushes", async () => {
+			const pushes = this.ctx.storage.transactionSync(() => takeDuePushes(this.#db, Date.now()));
+			await Promise.all(
+				pushes.map((notice) =>
+					this.sendPush(notice).catch((error) => {
+						console.error("push: inbox news not pushed", error);
+					}),
+				),
+			);
+		});
 		const transact: Transact = (fn) => this.ctx.storage.transactionSync(fn);
 		let sealer: WebhookSealer | null = null;
 		let webhookDeliveryUnavailable = false;
@@ -1934,97 +1992,142 @@ export class WorkspaceDO extends DurableObject {
 				});
 			}
 		}
-		const more = webhookDeliveryUnavailable ? false : await deliverDue(this.#db, transact, sealer);
-		const digests = this.ctx.storage.transactionSync(() => takeDueDigests(this.#db, Date.now()));
-		await Promise.all(
-			digests.map((digest) =>
-				this.sendInboxDigest(digest).catch((error) => {
-					console.error("email: inbox digest not sent", error);
-				}),
-			),
-		);
-		if (hasRequesterNotices(this.#db)) {
-			const rows = this.ctx.storage.transactionSync(() => readRequesterNotices(this.#db));
-			// An invalid configured key is a misconfiguration, not an unsealed deployment: nothing
-			// is generated or persisted while it stands, so no plaintext key is written where the
-			// operator means sealing. A deployment that never configures the key seals nothing and
-			// keeps the legacy plaintext behavior, and a stored key nothing opens waits per row.
-			let keysInvalid = false;
-			let sealer: WebhookSealer | null = null;
-			try {
-				sealer = await this.#webhookSealer();
-			} catch (error) {
-				if (!(error instanceof SecretsKeyError)) throw error;
-				keysInvalid = true;
-			}
-			const keys = new Map<string, PreparedReplyKey>();
-			if (keysInvalid) {
-				if (!this.#replyKeyErrorLogged) {
-					this.#replyKeyErrorLogged = true;
-					console.error(
-						"secrets: the configured sealing key is invalid, so decisions wait unsent. Fix SECRETS_KEY (and SECRETS_KEY_PREVIOUS while rotating) to the deployment's keys",
-					);
-				}
-			}
-			for (const { requester } of rows) {
-				if (keysInvalid) break;
-				const key = await prepareReplyKey(requester.replyKey, sealer);
-				if (key) {
-					keys.set(requester.issueId, key);
-				} else if (!this.#replyKeyErrorLogged) {
-					this.#replyKeyErrorLogged = true;
-					console.error(
-						"secrets: a reply key no key of this deployment opens leaves its notice pending. Set SECRETS_KEY (and SECRETS_KEY_PREVIOUS while rotating) to the deployment's keys",
-					);
-				}
-			}
-			const notices = this.ctx.storage.transactionSync(() =>
-				writeRequesterNotices(this.#db, rows, keys),
-			);
+		let more = false;
+		if (!webhookDeliveryUnavailable) {
+			await step("webhooks", async () => {
+				more = await deliverDue(this.#db, transact, sealer);
+			});
+		}
+		await step("digests", async () => {
+			const digests = this.ctx.storage.transactionSync(() => takeDueDigests(this.#db, Date.now()));
 			await Promise.all(
-				notices.map((notice) =>
-					this.sendRequesterNotice(notice).catch((error) => {
-						console.error("email: decision on a request not sent", error);
+				digests.map((digest) =>
+					this.sendInboxDigest(digest).catch((error) => {
+						console.error("email: inbox digest not sent", error);
 					}),
 				),
 			);
-		}
+		});
+		await step("requester-notices", async () => {
+			if (hasRequesterNotices(this.#db)) {
+				const rows = this.ctx.storage.transactionSync(() => readRequesterNotices(this.#db));
+				// An invalid configured key is a misconfiguration, not an unsealed deployment: nothing
+				// is generated or persisted while it stands, so no plaintext key is written where the
+				// operator means sealing. A deployment that never configures the key seals nothing and
+				// keeps the legacy plaintext behavior, and a stored key nothing opens waits per row.
+				let keysInvalid = false;
+				let sealer: WebhookSealer | null = null;
+				try {
+					sealer = await this.#webhookSealer();
+				} catch (error) {
+					if (!(error instanceof SecretsKeyError)) throw error;
+					keysInvalid = true;
+				}
+				const keys = new Map<string, PreparedReplyKey>();
+				if (keysInvalid) {
+					if (!this.#replyKeyErrorLogged) {
+						this.#replyKeyErrorLogged = true;
+						console.error(
+							"secrets: the configured sealing key is invalid, so decisions wait unsent. Fix SECRETS_KEY (and SECRETS_KEY_PREVIOUS while rotating) to the deployment's keys",
+						);
+					}
+				}
+				for (const { requester } of rows) {
+					if (keysInvalid) break;
+					const key = await prepareReplyKey(requester.replyKey, sealer);
+					if (key) {
+						keys.set(requester.issueId, key);
+					} else if (!this.#replyKeyErrorLogged) {
+						this.#replyKeyErrorLogged = true;
+						console.error(
+							"secrets: a reply key no key of this deployment opens leaves its notice pending. Set SECRETS_KEY (and SECRETS_KEY_PREVIOUS while rotating) to the deployment's keys",
+						);
+					}
+				}
+				const notices = this.ctx.storage.transactionSync(() =>
+					writeRequesterNotices(this.#db, rows, keys),
+				);
+				await Promise.all(
+					notices.map((notice) =>
+						this.sendRequesterNotice(notice).catch((error) => {
+							console.error("email: decision on a request not sent", error);
+						}),
+					),
+				);
+			}
+		});
 		// The key backfill resumes a batch at a time, so a workspace with a long history catches
 		// up without spending its cold start on it. Its rows reply through the fallback meanwhile.
-		const repliesRemaining = this.ctx.id.name
-			? await this.#replyKeyBackfill(sealer, transact)
-			: false;
-		const intakeRemaining = this.ctx.id.name
-			? await this.#intakeKeyBackfill(sealer, transact)
-			: false;
-		const backfillRemaining = repliesRemaining || intakeRemaining;
+		let backfillRemaining = false;
+		await step("backfill", async () => {
+			const repliesRemaining = this.ctx.id.name
+				? await this.#replyKeyBackfill(sealer, transact)
+				: false;
+			const intakeRemaining = this.ctx.id.name
+				? await this.#intakeKeyBackfill(sealer, transact)
+				: false;
+			backfillRemaining = repliesRemaining || intakeRemaining;
+		});
 		// Cycles were just moved on, reminders sent, automations run and scheduled issues made, so one
-		// that is still due is a clock disagreement, or more than a batch: look again in a minute.
+		// that is still due is a clock disagreement, or more than a batch: look again in a minute. A
+		// step that failed waits for its pause instead, so it does not run again at once.
 		const soon = (at: number | null) =>
 			at === null ? Number.POSITIVE_INFINITY : Math.max(at, Date.now() + 60_000);
+		const paused = (name: AlarmStep, at: number) => Math.max(at, this.#stepPausedUntil(name) ?? 0);
 		const nextCaptureExpiry = this.#reapSnapshotCaptures(Date.now());
 		const deliveryAt = nextDeliveryAt(this.#db);
 		const nextDelivery =
 			webhookDeliveryUnavailable && deliveryAt !== null
 				? Math.max(deliveryAt, Date.now() + 60_000)
-				: (deliveryAt ?? Number.POSITIVE_INFINITY);
-		const next =
-			more || backfillRemaining
-				? Date.now()
-				: Math.min(
-						nextCaptureExpiry ?? Number.POSITIVE_INFINITY,
-						this.#compactionDue(),
-						nextDelivery,
-						nextDigestAt(this.#db) ?? Number.POSITIVE_INFINITY,
-						nextPushAt(this.#db) ?? Number.POSITIVE_INFINITY,
-						soon(nextSignalExpiry(this.#db)),
-						soon(nextCycleChange(this.#db, Date.now())),
-						soon(nextReminderAt(this.#db, Date.now())),
-						soon(nextAutomationsAt(this.#db)),
-						soon(nextRecurringAt(this.#db)),
-						soon(nextPanelDeadline(this.#db)),
-					);
-		await this.ctx.storage.setAlarm(next);
+				: deliveryAt === null
+					? Number.POSITIVE_INFINITY
+					: paused("webhooks", deliveryAt);
+		return more || backfillRemaining
+			? Date.now()
+			: Math.min(
+					nextCaptureExpiry ?? Number.POSITIVE_INFINITY,
+					paused("compaction", this.#compactionDue()),
+					nextDelivery,
+					paused("digests", nextDigestAt(this.#db) ?? Number.POSITIVE_INFINITY),
+					paused("pushes", nextPushAt(this.#db) ?? Number.POSITIVE_INFINITY),
+					paused("signals", soon(nextSignalExpiry(this.#db))),
+					paused("cycles", soon(nextCycleChange(this.#db, Date.now()))),
+					paused("reminders", soon(nextReminderAt(this.#db, Date.now()))),
+					paused("automations", soon(nextAutomationsAt(this.#db))),
+					paused("recurring", soon(nextRecurringAt(this.#db))),
+					paused("panels", soon(nextPanelDeadline(this.#db))),
+				);
+	}
+
+	/**
+	 * Runs one step of the alarm. A throw is logged with the step's name, never its data, and the step
+	 * waits: 5 minutes after the first failure, doubling up to 6 hours, until it works again.
+	 */
+	async #step(name: AlarmStep, now: number, work: () => void | Promise<void>): Promise<void> {
+		const until = this.#stepPausedUntil(name);
+		if (until !== null && until > now) return;
+		try {
+			alarmStepProbe.start(name);
+			await work();
+			if (until !== null) this.ctx.storage.kv.delete(stepPauseKey(name));
+		} catch (error) {
+			const failures = (this.ctx.storage.kv.get<StepPause>(stepPauseKey(name))?.failures ?? 0) + 1;
+			const wait = Math.min(STEP_PAUSE_MAX_MS, STEP_PAUSE_FIRST_MS * 2 ** (failures - 1));
+			this.ctx.storage.kv.put(stepPauseKey(name), {
+				until: now + wait,
+				failures,
+			} satisfies StepPause);
+			console.error(
+				`alarm: step ${name} failed (${failures} in a row); it waits ${Math.round(wait / 60_000)} minutes`,
+				{
+					kind: error instanceof Error ? error.name : typeof error,
+				},
+			);
+		}
+	}
+
+	#stepPausedUntil(name: AlarmStep): number | null {
+		return this.ctx.storage.kv.get<StepPause>(stepPauseKey(name))?.until ?? null;
 	}
 
 	// Message handlers. Each runs synchronously, so no other event can interleave with it.
