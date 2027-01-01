@@ -2,7 +2,10 @@ import { env } from "cloudflare:workers";
 import { normalizeIP } from "@better-auth/core/utils/ip";
 import { BAD_KEYS_PER_ADDRESS } from "@gateweave/track-protocol";
 import type { BetterAuthRateLimitOptions } from "better-auth";
+import { eq } from "drizzle-orm";
 import { DEFAULT_AUTH_LIMIT, INVITATION_EMAILS_PER_DAY } from "../auth/config";
+import { createDb, schema } from "../db";
+import { countedAddress } from "../email/address";
 import type { LimitedMailer, Mailer } from "../email/mailer";
 import { configuredJurisdiction, objectsIn } from "../jurisdiction";
 import { type Decision, LocalLimiter, type Rule } from "./gcra";
@@ -17,8 +20,8 @@ export { RateLimiter } from "./durable-object";
 export const HOURLY_MULTIPLE = 20;
 
 /**
- * Emails one address can be sent that somebody else can ask for (a reset, a confirmation, an
- * invitation, a request's answer): 5 at once, refilling over an hour, within 10 that refill over a
+ * Emails one address can be sent that somebody else can ask for (a confirmation, an invitation,
+ * a request's answer, and apart from those a password reset): 5 at once, refilling over an hour, within 10 that refill over a
  * day. Mails about the person's own account or workspace (`Email.own`) are not counted.
  */
 export const EMAILS_PER_RECIPIENT: Rule[] = [
@@ -156,11 +159,36 @@ export const INVITATION_EMAILS_PER_PERSON: Rule[] = [
 	{ window: 24 * 60 * 60, max: INVITATION_EMAILS_PER_DAY },
 ];
 
+/**
+ * The same for an account made within the last day: accounts cost nothing to make, and a new team
+ * invites a handful of people. More invitations still work as links.
+ */
+export const INVITATION_EMAILS_PER_NEW_PERSON: Rule[] = [{ window: 24 * 60 * 60, max: 10 }];
+
+const NEW_ACCOUNT_MS = 24 * 60 * 60 * 1000;
+
+/** Today's allowance, unless the account is new. An age that cannot be read holds nobody back. */
+async function invitationRules(userId: string): Promise<Rule[]> {
+	try {
+		const account = await createDb(env.DB)
+			.select({ createdAt: schema.user.createdAt })
+			.from(schema.user)
+			.where(eq(schema.user.id, userId))
+			.get();
+		if (account && Date.now() - account.createdAt.getTime() < NEW_ACCOUNT_MS) {
+			return INVITATION_EMAILS_PER_NEW_PERSON;
+		}
+	} catch (error) {
+		console.error("rate limit: couldn't read how old an account is", error);
+	}
+	return INVITATION_EMAILS_PER_PERSON;
+}
+
 const invitationKey = (userId: string) => `invitation-email:${userId}`;
 
 /** Whether this person may send another invitation by email. Counts this one if so. */
 export async function allowInvitationEmail(userId: string): Promise<boolean> {
-	const { allowed } = await consumeDurably(invitationKey(userId), INVITATION_EMAILS_PER_PERSON);
+	const { allowed } = await consumeDurably(invitationKey(userId), await invitationRules(userId));
 	return allowed;
 }
 
@@ -171,7 +199,7 @@ export async function allowInvitationEmail(userId: string): Promise<boolean> {
 export async function invitationEmailsSpent(userId: string): Promise<boolean> {
 	try {
 		const limiter = await limiterFor(invitationKey(userId));
-		return !(await limiter.peek(INVITATION_EMAILS_PER_PERSON)).allowed;
+		return !(await limiter.peek(await invitationRules(userId))).allowed;
 	} catch (error) {
 		console.error("rate limit: couldn't say what invitation emails are left", error);
 		return false;
@@ -312,7 +340,7 @@ export function limitRecipients(mailer: Mailer | undefined): LimitedMailer | und
 				return undefined;
 			}
 			const { allowed } = await consumeDurably(
-				`email:${email.to.trim().toLowerCase()}`,
+				`${email.allowance ?? "email"}:${countedAddress(email.to)}`,
 				EMAILS_PER_RECIPIENT,
 			);
 			if (!allowed) {

@@ -17,6 +17,11 @@ export interface Email {
 	 * (a reset, a confirmation, an invitation) share.
 	 */
 	own?: true;
+	/**
+	 * Counted apart from the other mails to this address, so that asking for a new password never
+	 * uses up what confirmations and invitations share, nor the other way round.
+	 */
+	allowance?: "password-reset";
 }
 
 /**
