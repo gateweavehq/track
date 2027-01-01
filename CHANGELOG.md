@@ -8,6 +8,25 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.67.4] - 2027-01-01
+
+Work that stops half-way is finished or counted, and late news changes nothing old.
+
+### Fixed
+
+- **A merged pull request stays merged** when an older delivery from GitHub arrives after the newer one.
+- **An upload that stopped half-way** gives its space back.
+- **A renamed or moved workspace** reaches every part of the app, also when the first try was cut off.
+- **A webhook that was cut off while it was being sent** counts as a failed try.
+- **A file that arrives while its workspace is deleted** is deleted with it.
+
+All in [#691](https://github.com/gateweavehq/track/pull/691), [#693](https://github.com/gateweavehq/track/pull/693) and
+[#694](https://github.com/gateweavehq/track/pull/694).
+
+### If you run your own
+
+- No database migration and no new setting.
+
 ## [0.67.3] - 2027-01-01
 
 Readers, devices and mails are told apart as the docs describe.
