@@ -2,7 +2,7 @@ import { APIError } from "better-auth/api";
 import * as v from "valibot";
 import { rejectArrays } from "#/lib/server-input";
 import { holdsWebAddress, NAME_HOLDS_ADDRESS } from "../../lib/web-address";
-import type { Mailer } from "../email/mailer";
+import { type Mailer, ownIf } from "../email/mailer";
 import { passwordChangedEmail } from "../email/templates";
 
 // The account page changes a name and a password through Better Auth's own routes, and what stands
@@ -45,7 +45,9 @@ export function validRename(body: unknown): { name: string } {
 
 /** What `/change-password` answers with once it has worked, and an error is not. */
 const passwordChanged = rejectArrays(
-	v.object({ user: rejectArrays(v.object({ email: v.string() })) }),
+	v.object({
+		user: rejectArrays(v.object({ email: v.string(), emailVerified: v.optional(v.boolean()) })),
+	}),
 );
 
 /**
@@ -56,9 +58,9 @@ const passwordChanged = rejectArrays(
 export async function tellOfChangedPassword(returned: unknown, mailer: Mailer | undefined) {
 	const changed = v.safeParse(passwordChanged, returned);
 	if (!changed.success || !mailer) return;
-	const { email } = changed.output.user;
+	const { email, emailVerified } = changed.output.user;
 	await mailer
-		.send({ to: email, ...passwordChangedEmail({ email }), own: true })
+		.send({ to: email, ...passwordChangedEmail({ email }), ...ownIf(emailVerified) })
 		.catch((error: unknown) => {
 			const kind = error instanceof Error ? error.name : "unknown";
 			console.warn(`could not send the email about a changed password: ${kind}`);

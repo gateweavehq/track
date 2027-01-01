@@ -19,6 +19,14 @@ export interface Email {
 	own?: true;
 }
 
+/**
+ * `own` for an address the person has confirmed. An unconfirmed one may be a stranger's, so its
+ * mails stay under the allowance per address.
+ */
+export function ownIf(confirmed: boolean | undefined): { own?: true } {
+	return confirmed ? { own: true } : {};
+}
+
 export interface Mailer {
 	send(email: Email): Promise<"skipped" | void>;
 }

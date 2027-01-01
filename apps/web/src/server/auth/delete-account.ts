@@ -6,7 +6,7 @@ import * as v from "valibot";
 import { rejectArrays, serverInput } from "../../lib/server-input";
 import type { Database } from "../db";
 import { schema } from "../db";
-import type { Mailer } from "../email/mailer";
+import { type Mailer, ownIf } from "../email/mailer";
 import { accountDeletedEmail } from "../email/templates";
 import { mustKeepAccount, RUNS_THE_SERVER } from "./deployment";
 
@@ -128,7 +128,11 @@ export function deleteAccount({ db, mailer, onAccountDeleted }: DeleteAccountCon
 					if (mailer) {
 						// The account has gone by now, so a failed email must not say otherwise.
 						const told = mailer
-							.send({ to: user.email, ...accountDeletedEmail({ email: user.email }), own: true })
+							.send({
+								to: user.email,
+								...accountDeletedEmail({ email: user.email }),
+								...ownIf(user.emailVerified),
+							})
 							.catch((error: unknown) => {
 								const kind = error instanceof Error ? error.name : "unknown";
 								console.warn(`could not send the email about a deleted account: ${kind}`);

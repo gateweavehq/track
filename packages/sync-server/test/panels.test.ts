@@ -381,6 +381,8 @@ it("randomBelow redraws values from the uneven top of the range", () => {
 
 it("tells each seat that a panel asks for their position", async () => {
 	const { ws, open } = await setup();
+	// A lone backtick in a name must not hide the seats after it as code.
+	await ws.syncMember({ ...a, name: "Seat `alice" });
 	await open();
 	const told = await runInDurableObject(ws, (_, state) => {
 		const db = drizzle(state.storage, { schema });

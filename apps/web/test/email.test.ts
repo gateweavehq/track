@@ -277,7 +277,7 @@ describe("limits", () => {
 		expect(track.logs.filter((log) => log.message.startsWith("rate limit:"))).toEqual([]);
 	});
 
-	it("still tells a person at the cap about a change to their own account", async () => {
+	it("still tells a person at the cap about a change to their own account, once the address is theirs", async () => {
 		const cookie = await signUp(
 			"203.0.113.60",
 			"Ines Duarte",
@@ -302,6 +302,21 @@ describe("limits", () => {
 			body: { currentPassword: "a-long-test-password", newPassword: "another-long-test-password" },
 		});
 		expect(changed.status).toBe(200);
+		// The address is not confirmed, so it may be a stranger's: the cap holds for this mail too.
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(await emailsTo("ines@example.com")).toHaveLength(5);
+
+		await track.db
+			.prepare("UPDATE user SET email_verified = 1 WHERE email = ?")
+			.bind("ines@example.com")
+			.run();
+		const renewed = changed.headers.getSetCookie().map((line) => line.split(";")[0]);
+		const again = await authApi("/change-password", {
+			client: "203.0.113.60",
+			cookie: renewed.join("; "),
+			body: { currentPassword: "another-long-test-password", newPassword: "a-long-test-password" },
+		});
+		expect(again.status).toBe(200);
 		const told = await emailTo("ines@example.com", "Your Gateweave Track password was changed");
 		expect(told.text).toContain("ines@example.com");
 	});
