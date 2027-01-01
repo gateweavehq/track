@@ -590,6 +590,33 @@ describe("on the demo deployment", () => {
 		await track.runScheduled();
 		expect([await count(track, '"user"'), await count(track, '"organization"')]).toEqual(before);
 	});
+
+	it("deletes a full run of 150 expired visitors and their workspaces", async () => {
+		const aged = Date.now() - DAY_MS - 60_000;
+		await track.db.batch(
+			Array.from({ length: 150 }, (_, i) => [
+				track.db
+					.prepare(
+						'insert into "user" (id, name, email, email_verified, created_at, updated_at) values (?, ?, ?, 1, ?, ?)',
+					)
+					.bind(`many-${i}`, "Visitor", `many-${i}@visitors.example.com`, aged, aged),
+				track.db
+					.prepare('insert into "organization" (id, name, slug, created_at) values (?, ?, ?, ?)')
+					.bind(`many-org-${i}`, "Sandbox", `many-org-${i}`, aged),
+				track.db
+					.prepare(
+						'insert into "member" (id, organization_id, user_id, role, created_at) values (?, ?, ?, ?, ?)',
+					)
+					.bind(`many-member-${i}`, `many-org-${i}`, `many-${i}`, "owner", aged),
+			]).flat(),
+		);
+
+		await track.runScheduled();
+
+		expect(await count(track, `"user" where id like 'many-%'`)).toBe(0);
+		expect(await count(track, `"organization" where id like 'many-org-%'`)).toBe(0);
+		expect(await count(track, `"member" where id like 'many-member-%'`)).toBe(0);
+	}, 120_000);
 });
 
 describe("on any other deployment", () => {
