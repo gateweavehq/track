@@ -8,6 +8,7 @@ import { VerifyEmailButton } from "#/components/verify-email";
 import { authClient } from "#/lib/auth-client";
 import { formatRelative } from "#/lib/dates";
 import type { LegalLinks as LegalLinksType } from "#/lib/legal";
+import { loadFresh } from "#/lib/load-fresh";
 import { forgetEverything } from "#/lib/replica";
 import { useDocumentTitle } from "#/lib/title";
 import type { InvitationPreview } from "#/server/workspaces";
@@ -113,11 +114,13 @@ function ValidInvitation({
 			}
 			// Replicas are cached per user; leave nothing behind for the next account.
 			await forgetEverything();
-			await router.invalidate();
-			await router.navigate({
-				to: "/login",
-				search: { redirect: returnTo, email: invitation.email },
-			});
+			// A full load, so nothing the router kept for the last account shows to the next one.
+			loadFresh(
+				router.buildLocation({
+					to: "/login",
+					search: { redirect: returnTo, email: invitation.email },
+				}).href,
+			);
 		} catch {
 			toast.error("Could not switch account", {
 				description: "Check your connection and try again.",

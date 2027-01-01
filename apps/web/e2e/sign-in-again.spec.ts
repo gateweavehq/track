@@ -178,3 +178,22 @@ test("a session that ended elsewhere does not keep the next sign-in out", async 
 	await expect(issueRow(left, after)).toBeVisible();
 	await expect.poll(() => storedIssues(opened)).toBeGreaterThan(1);
 });
+
+test("signing out loads the sign-in page afresh, and going back shows no workspace", async ({
+	page,
+}) => {
+	const { name } = await startWorkspace(page);
+	await page.evaluate(() => {
+		(window as unknown as { keptForThisLoad: boolean }).keptForThisLoad = true;
+	});
+	await page.getByRole("button", { name }).click();
+	await page.getByRole("menuitem", { name: "Sign out" }).click();
+	await expect(page).toHaveURL(/\/login/);
+	// A full page load: nothing the last page held in memory is there any more.
+	expect(
+		await page.evaluate(() => (window as unknown as { keptForThisLoad?: boolean }).keptForThisLoad),
+	).toBeUndefined();
+	await page.goBack();
+	await expect(page).toHaveURL(/\/login/);
+	await expect(page.getByRole("button", { name })).toHaveCount(0);
+});

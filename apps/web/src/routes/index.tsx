@@ -11,6 +11,7 @@ import { VerifyEmailButton } from "#/components/verify-email";
 import { authClient } from "#/lib/auth-client";
 import { localZone } from "#/lib/cycles";
 import { confirmationLinkFailure } from "#/lib/link-failure";
+import { loadFresh } from "#/lib/load-fresh";
 import { lastWorkspace, withOfflineFallback } from "#/lib/offline";
 import { clearPendingInvitations } from "#/lib/pending-invitation";
 import { forgetEverything } from "#/lib/replica";
@@ -69,7 +70,8 @@ function WorkspacesPage() {
 							clearPendingInvitations();
 							// Workspace replicas are cached per user; leave nothing behind on a shared device.
 							await forgetEverything();
-							await router.invalidate();
+							// A full load, so nothing the router kept for this person shows to the next one.
+							loadFresh("/login");
 						}}
 					>
 						Sign out

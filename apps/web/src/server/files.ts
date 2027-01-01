@@ -424,8 +424,9 @@ function fileHeaders(object: R2Object, name: string): Headers {
 			"default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox",
 		"X-Content-Type-Options": "nosniff",
 		"Cross-Origin-Resource-Policy": "same-origin",
-		// A file never changes under its id. Private: it is only for members.
-		"Cache-Control": "private, max-age=31536000, immutable",
+		// Private, and asked again each time: the session and membership are checked before the
+		// ETag can answer 304, so a browser keeps the bytes but not the right to see them.
+		"Cache-Control": "private, no-cache",
 		"Accept-Ranges": "bytes",
 		ETag: object.httpEtag,
 	});
