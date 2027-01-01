@@ -8,6 +8,10 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.67.10] - 2027-01-01
+
+- Outside programs post what they do as status boards on the overview
+
 ## [0.67.9] - 2027-01-01
 
 - Search finds words inside Chinese, Japanese, Thai, Burmese and Arabic text, and people, labels and projects by their name however it is accented. `#12` finds ENG-12.
