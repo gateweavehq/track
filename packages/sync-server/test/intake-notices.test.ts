@@ -1080,8 +1080,11 @@ describe("the sweep under each key configuration", () => {
 		// nothing may open: enumerating it would touch what the indexed hit makes unnecessary.
 		const other = await file("Dark mode", "lee@customer.test");
 		await as(owner, { name: "issue.accept", args: { id: other.id } });
-		await runAlarm(workspace);
-		expect(sent).toHaveLength(2);
+		// The alarm can start by itself before the test starts it, and is then still sending.
+		await vi.waitFor(async () => {
+			await runAlarm(workspace);
+			expect(sent).toHaveLength(2);
+		});
 		await runInDurableObject(workspace, (_, state) =>
 			drizzle(state.storage, { schema })
 				.update(schema.requesters)
