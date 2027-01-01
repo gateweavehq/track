@@ -22,8 +22,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const FORGETS_PER_RUN = 3;
 
 /**
- * Moves workspaces whose Durable Object is outside the deployment's jurisdiction into it, the
- * oldest first, a few each run. Each is paused for the seconds its copy takes. The old object is
+ * Moves workspaces whose Durable Object is outside the deployment's jurisdiction into it, a few
+ * each run. Each is paused for the seconds its copy takes. The old object is
  * sealed at once, and the daily run deletes its copy once the move is at least a week old. One that
  * fails leaves the others their turn, then fails the run's step.
  */
@@ -63,7 +63,8 @@ async function moveIntoJurisdiction(
 				),
 			),
 		)
-		.orderBy(asc(schema.organization.createdAt))
+		// In no fixed order, as below: moves that keep failing can't hold every run.
+		.orderBy(sql`random()`)
 		.limit(MOVES_PER_RUN)
 		.all();
 	let failed = 0;
@@ -111,6 +112,7 @@ async function forgetMovedCopies(db: Database): Promise<number> {
 		if (movedFrom === null || movedAt === null) continue;
 		if (movedFrom === jurisdiction) {
 			console.error(`move: workspace ${workspaceId}'s old copy points to its current jurisdiction`);
+			failed++;
 			continue;
 		}
 		try {

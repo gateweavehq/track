@@ -1,4 +1,5 @@
 import { and, type Column, eq, inArray, isNull, lt, type SQL, sql } from "drizzle-orm";
+import { ALARM_NOTE_MS } from "../jobs";
 import type { Database } from "./index";
 import { schema } from "./index";
 
@@ -55,6 +56,11 @@ export async function pruneExpired(db: Database): Promise<void> {
 	await pruneOlder(db, schema.invitation, schema.invitation.expiresAt, now);
 	await pruneExternalMcpAudit(db, now);
 	await pruneClients(db, now);
+	// Notes of failing alarm steps that no longer count in `GET /health/jobs`.
+	await db
+		.delete(schema.alarmFailure)
+		.where(lt(schema.alarmFailure.failedAt, now.getTime() - ALARM_NOTE_MS))
+		.run();
 }
 
 const DAY = 24 * 60 * 60 * 1000;

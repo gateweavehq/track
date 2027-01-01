@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import type { DigestItem, PushNotice } from "@gateweave/track-sync-server";
+import type { DigestItem, PushNotice, SendResult } from "@gateweave/track-sync-server";
 import { and, desc, eq, gt, inArray, notInArray } from "drizzle-orm";
 import { toBase64Url } from "#/lib/push-services";
 import { db, getAuth } from "../auth";
@@ -117,9 +117,9 @@ export async function pushMessage(
  * goes: only to devices whose session is still live, of someone still in the workspace. A device
  * the push service no longer knows is forgotten.
  */
-export async function pushInboxNews(notice: PushNotice): Promise<void> {
+export async function pushInboxNews(notice: PushNotice): Promise<SendResult> {
 	const key = await pushKey();
-	if (!key) return;
+	if (!key) return "skipped";
 	const now = Date.now();
 	const table = schema.pushSubscription;
 	const devices = await db
@@ -142,7 +142,7 @@ export async function pushInboxNews(notice: PushNotice): Promise<void> {
 		.where(and(eq(table.userId, notice.member.id), gt(schema.session.expiresAt, new Date(now))))
 		.all();
 	const [first] = devices;
-	if (!first) return;
+	if (!first) return "skipped";
 
 	const messages = await Promise.all(
 		notice.items
@@ -152,6 +152,8 @@ export async function pushInboxNews(notice: PushNotice): Promise<void> {
 	// Push services want a way to reach whoever sends: the deployment's address.
 	const subject = notice.workspace.origin;
 	const gone: string[] = [];
+	let sent = 0;
+	let failed = 0;
 	await Promise.all(
 		devices.map(async (device) => {
 			for (const message of messages) {
@@ -166,6 +168,8 @@ export async function pushInboxNews(notice: PushNotice): Promise<void> {
 					console.error("push: not sent,", error instanceof Error ? error.message : "failed");
 					return "failed" as const;
 				});
+				if (outcome === "sent") sent++;
+				if (outcome === "failed") failed++;
 				if (outcome === "gone") {
 					gone.push(device.endpoint);
 					return;
@@ -174,4 +178,8 @@ export async function pushInboxNews(notice: PushNotice): Promise<void> {
 		}),
 	);
 	if (gone.length > 0) await db.delete(table).where(inArray(table.endpoint, gone)).run();
+	// No device took any of it, for a reason of ours or the service's: the alarm counts that.
+	if (sent > 0) return undefined;
+	if (failed > 0) throw new Error("push: no device took the news");
+	return "skipped";
 }

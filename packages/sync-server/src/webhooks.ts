@@ -753,7 +753,13 @@ interface Claim {
 	attempts: number;
 }
 
-type Outcome = { ok: boolean; responseStatus: number | null; error: string | null };
+type Outcome = {
+	ok: boolean;
+	responseStatus: number | null;
+	error: string | null;
+	/** The signing secret could not be opened, so nothing was sent. */
+	unreadable?: boolean;
+};
 
 /** Runs a write in a storage transaction. Delivery awaits between writes, never inside one. */
 export type Transact = <T>(fn: () => T) => T;
@@ -763,8 +769,10 @@ export async function deliverDue(
 	db: Db,
 	transact: Transact,
 	sealer: WebhookSealer | null = null,
+	tally?: { claimed: number; unreadable: number },
 ): Promise<boolean> {
 	const claims = transact(() => claimDue(db, Date.now()));
+	if (tally) tally.claimed = claims.length;
 	let next = 0;
 	const worker = async () => {
 		while (next < claims.length) {
@@ -775,6 +783,7 @@ export async function deliverDue(
 			const current = stillToSend(db, claim.id);
 			if (current === undefined) continue;
 			const outcome = await attempt({ ...claim, ...current }, sealer);
+			if (tally && outcome.unreadable) tally.unreadable++;
 			transact(() => recordOutcome(db, claim, outcome, Date.now()));
 		}
 	};
@@ -879,6 +888,7 @@ async function attempt(claim: Claim, sealer: WebhookSealer | null): Promise<Outc
 			console.error("webhook: signing secret could not be opened", { deliveryId: claim.id });
 			return {
 				ok: false,
+				unreadable: true,
 				responseStatus: null,
 				error: "The signing secret cannot be opened. Make a new secret for this webhook.",
 			};

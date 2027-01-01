@@ -1,0 +1,52 @@
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { afterEach, expect, it, vi } from "vitest";
+import { type AlarmStep, alarmStepProbe, type WorkspaceDO } from "../src/workspace-do";
+import { freshWorkspace, settled, type Workspace } from "./client";
+
+// A step of a workspace's alarm that kept failing was only logged, so nobody outside could tell.
+
+afterEach(() => vi.restoreAllMocks());
+
+type Noting = { noteAlarmStep(step: AlarmStep, failing: boolean): Promise<void> };
+
+/** Runs the alarm with every pause over, so a step that failed runs again. */
+async function runAlarm(ws: Workspace) {
+	await settled(ws);
+	await runInDurableObject(ws, (_, state) => {
+		for (const [key] of state.storage.kv.list({ prefix: "alarm-step-pause:" })) {
+			state.storage.kv.delete(key);
+		}
+	});
+	expect(await runDurableObjectAlarm(ws)).toBe(true);
+}
+
+it("notes a step after three failures in a row, and takes the note away once it works", async () => {
+	const ws = freshWorkspace();
+	await runInDurableObject(ws, () => {});
+	const notes: [AlarmStep, boolean][] = [];
+	await runInDurableObject(ws, (instance: WorkspaceDO) => {
+		vi.spyOn(instance as unknown as Noting, "noteAlarmStep").mockImplementation(
+			async (step, failing) => {
+				notes.push([step, failing]);
+			},
+		);
+	});
+	vi.spyOn(console, "error").mockImplementation(() => {});
+	let broken = true;
+	vi.spyOn(alarmStepProbe, "start").mockImplementation((name) => {
+		if (broken && name === "automations") throw new Error("a bad row");
+	});
+
+	await runAlarm(ws);
+	await runAlarm(ws);
+	expect(notes).toEqual([]);
+	await runAlarm(ws);
+	expect(notes).toEqual([["automations", true]]);
+
+	broken = false;
+	await runAlarm(ws);
+	expect(notes).toEqual([
+		["automations", true],
+		["automations", false],
+	]);
+});

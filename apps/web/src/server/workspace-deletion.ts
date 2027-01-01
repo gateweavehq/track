@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, sql } from "drizzle-orm";
+import { and, asc, eq, exists, isNotNull, lt, sql } from "drizzle-orm";
 import type { Database } from "./db";
 import { schema } from "./db";
 import { destroyWorkspace } from "./workspaces";
@@ -12,6 +12,8 @@ import { destroyWorkspace } from "./workspaces";
  * that fails goes to the back, so the others still get a turn.
  */
 const DELETIONS_PER_RUN = 2;
+/** A deletion still failing this long after it was asked for fails the step on every run. */
+const STUCK_AFTER_MS = 24 * 60 * 60 * 1000;
 
 const { workspaceDeletion, organization } = schema;
 
@@ -99,5 +101,15 @@ export async function retryWorkspaceDeletions(db: Database): Promise<void> {
 			if (!(error instanceof WorkspaceStillThere)) failed++;
 		}
 	}
-	if (failed > 0) throw new Error(`${failed} of ${due.length} deletions failed`);
+	// Also one this run had no turn for, so the step does not flip between days.
+	const stuck = await db.$count(
+		workspaceDeletion,
+		and(
+			lt(workspaceDeletion.deletedAt, Date.now() - STUCK_AFTER_MS),
+			isNotNull(workspaceDeletion.lastTriedAt),
+		),
+	);
+	if (failed + stuck > 0) {
+		throw new Error(`${failed} of ${due.length} deletions failed, ${stuck} for over a day`);
+	}
 }

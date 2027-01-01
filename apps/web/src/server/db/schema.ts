@@ -254,3 +254,17 @@ export const jobRun = sqliteTable("job_run", {
 	lastRunAt: integer("last_run_at").notNull(),
 	ok: integer("ok", { mode: "boolean" }).notNull(),
 });
+
+/**
+ * A step of a workspace's alarm that keeps failing: the workspace object writes it and takes it away
+ * when the step works again. `GET /health/jobs` answers one entry for all of them, with no id.
+ */
+export const alarmFailure = sqliteTable(
+	"alarm_failure",
+	{
+		workspaceId: text("workspace_id").notNull(),
+		step: text("step").notNull(),
+		failedAt: integer("failed_at").notNull(),
+	},
+	(table) => [primaryKey({ columns: [table.workspaceId, table.step] })],
+);

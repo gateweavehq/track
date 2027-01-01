@@ -24,6 +24,7 @@ const { env, destroy, listFiles, deleteFiles } = vi.hoisted(() => {
 });
 vi.mock("cloudflare:workers", () => ({ env }));
 
+const DAY = 24 * 60 * 60 * 1000;
 const { workspaceDeletion, workspaceLocation, organization } = schema;
 let mf: Miniflare;
 let db: Database;
@@ -220,7 +221,8 @@ it("finishes two a run, those never tried first, and the rest on the next", asyn
 	await noted("second", 2);
 	await noted("third", 3);
 
-	await retryWorkspaceDeletions(db);
+	// "tried-before" failed long ago and has no turn yet, so the step is not fine.
+	await expect(retryWorkspaceDeletions(db)).rejects.toThrow("1 for over a day");
 	expect(destroy.mock.calls.map(([, id]) => id)).toEqual(["first", "second"]);
 
 	await retryWorkspaceDeletions(db);
@@ -231,4 +233,11 @@ it("finishes two a run, those never tried first, and the rest on the next", asyn
 		"tried-before",
 	]);
 	expect(await note("tried-before")).toBeUndefined();
+});
+
+it("stays fine with a deletion asked for today, tried or not", async () => {
+	await noted("today", Date.now() - 60_000, Date.now() - 30_000);
+	await noted("first", Date.now() - 2 * DAY);
+	await noted("second", Date.now() - 2 * DAY);
+	await expect(retryWorkspaceDeletions(db)).resolves.toBeUndefined();
 });

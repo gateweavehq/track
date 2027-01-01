@@ -1205,6 +1205,58 @@ describe("taking back a connection whose code is not used", () => {
 		expect((await exchange(code, verifier)).status).toBe(400);
 	});
 
+	it("keeps an agent it cannot take back, and fails the daily run's step until it can", async () => {
+		const { owner, workspaceId, slug } = await setUp("given-up");
+		await allow(owner, slug, newVerifier());
+		const step = () =>
+			track.db.prepare("SELECT ok FROM job_run WHERE name = 'connections'").first<{ ok: number }>();
+		await track.db
+			.prepare(
+				"CREATE TRIGGER test_keep_member BEFORE DELETE ON member BEGIN SELECT RAISE(ABORT, 'broken for a test'); END",
+			)
+			.run();
+		try {
+			for (let tries = 1; tries <= 3; tries++) {
+				await expireCodes();
+				await track.runScheduled();
+			}
+			const [kept] = await codeRows();
+			const value = JSON.parse(kept?.value ?? "{}") as { tries: number; sweepAt: number };
+			expect(value.tries).toBe(3);
+			expect(value.sweepAt).toBeGreaterThan(Date.now() + 11 * 60 * 60_000);
+			expect(await step()).toEqual({ ok: 0 });
+
+			// However old it gets, it is not dropped.
+			await track.db
+				.prepare("UPDATE verification SET created_at = ? WHERE identifier LIKE 'track-connect:%'")
+				.bind(Date.now() - 31 * 86_400_000)
+				.run();
+			await expireCodes();
+			await track.runScheduled();
+			expect(await codeRows()).toHaveLength(1);
+			expect(await agentCount(workspaceId)).toBe(1);
+		} finally {
+			await track.db.prepare("DROP TRIGGER test_keep_member").run();
+		}
+		await expireCodes();
+		await track.runScheduled();
+		expect(await agentCount(workspaceId)).toBe(0);
+		expect(await codeRows()).toEqual([]);
+		expect(await step()).toEqual({ ok: 1 });
+	});
+
+	it("shows a workspace's failing alarm step in /health/jobs", async () => {
+		const { workspaceId } = await setUp("alarm-health");
+		const states = async () => {
+			const response = await track.fetch(`${origin}/health/jobs`);
+			const { jobs } = (await response.json()) as { jobs: { name: string; state: string }[] };
+			return jobs.find((job) => job.name === "workspace-alarm")?.state;
+		};
+		await track.rpc(workspaceId, "noteAlarmStep", "digests", true);
+		await expect.poll(states).toBe("failed");
+		await track.rpc(workspaceId, "noteAlarmStep", "digests", false);
+	});
+
 	it("sweeps beside rows of Better Auth's whose values are not JSON, and matches its own prefix exactly", async () => {
 		const { owner, workspaceId, slug } = await setUp("beside-others");
 		await allow(owner, slug, newVerifier());
@@ -2172,6 +2224,10 @@ describe("connecting a source", () => {
 		const from = track.logs.length;
 		await track.runScheduled();
 		expect(await rowsFor(f)).toEqual([]);
+		// Dropped without being taken back, so the step says so.
+		expect(
+			await track.db.prepare("SELECT ok FROM job_run WHERE name = 'connections'").first(),
+		).toEqual({ ok: 0 });
 		const [log] = track.logs
 			.slice(from)
 			.filter((log) => log.message.startsWith("connect: expired after 30 days"));

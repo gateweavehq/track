@@ -143,11 +143,11 @@ it("destroys only the current object when deleting a workspace after forgetting 
 	expect(await where("deleted")).toBeUndefined();
 });
 
-it("logs and skips an old-copy pointer to the current jurisdiction", async () => {
+it("logs, skips and counts as failed an old-copy pointer to the current jurisdiction", async () => {
 	await moved("same", 8, "eu");
 	const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 	try {
-		await moveWorkspaces(db);
+		await expect(moveWorkspaces(db)).rejects.toThrow("0 moves and 1 old copies failed");
 
 		expect(moveForget).not.toHaveBeenCalled();
 		expect(logged).toHaveBeenCalledWith(expect.stringContaining("current jurisdiction"));
@@ -218,12 +218,42 @@ it("moves the others when one doesn't move, or an old copy isn't forgotten, then
 	const said = vi.spyOn(console, "log").mockImplementation(() => {});
 	try {
 		await expect(moveWorkspaces(db)).rejects.toThrow("1 moves and 1 old copies failed");
-		expect(await where("stuck")).toBeUndefined();
-		expect(await where("fine")).toMatchObject({ jurisdiction: "eu" });
+		// Either may be tried first: the one that failed stays, the other is moved.
+		const moves = [await where("stuck"), await where("fine")];
+		expect(moves.filter((row) => row?.jurisdiction === "eu")).toHaveLength(1);
+		expect(moves.filter((row) => row === undefined)).toHaveLength(1);
 	} finally {
 		logged.mockRestore();
 		said.mockRestore();
 	}
+});
+
+it("doesn't let moves that keep failing hold up the others", async () => {
+	env.DURABLE_OBJECT_JURISDICTION = "eu";
+	for (const [index, id] of ["stuck-1", "stuck-2", "stuck-3", "fine"].entries()) {
+		await db
+			.insert(schema.organization)
+			.values({ id, name: id, slug: id, createdAt: new Date(index * DAY) })
+			.run();
+	}
+	const names = new Map<unknown, string>();
+	env.WORKSPACE.getByName = ((id: string) => {
+		const stub = { moveForget: () => Promise.resolve(), destroy: () => Promise.resolve() };
+		names.set(stub, id);
+		return stub;
+	}) as typeof env.WORKSPACE.getByName;
+	moveWorkspace.mockImplementation(async (from, _to, { record }) => {
+		if (names.get(from)?.startsWith("stuck")) throw new Error("Unavailable");
+		await record();
+		return { finished: false, rows: 1, tables: 1, version: 1 };
+	});
+	vi.spyOn(console, "error").mockImplementation(() => {});
+	vi.spyOn(console, "log").mockImplementation(() => {});
+	// The chance that "fine" is left out of 30 random draws of three from four is 4^-30.
+	for (let run = 0; run < 30 && !(await where("fine")); run++) {
+		await moveWorkspaces(db).catch(() => {});
+	}
+	expect(await where("fine")).toMatchObject({ jurisdiction: "eu" });
 });
 
 it("retains the old copy's location when the deployment changes jurisdictions again", async () => {

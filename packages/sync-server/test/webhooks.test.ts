@@ -2131,6 +2131,43 @@ describe("sealing signing secrets", () => {
 		);
 	});
 
+	it("notes the webhook step when the sealing secret cannot be read, not for a dead receiver", async () => {
+		webhookSecretSettings.SECRETS_KEY = KEY_A;
+		receiver(() => 500);
+		const workspace = await workspaceWithTeams();
+		await createHook(workspace);
+		const notes: boolean[] = [];
+		const watch = (target: Workspace) =>
+			runInDurableObject(target, (instance) => {
+				const hook = instance as unknown as {
+					noteAlarmStep(step: string, failing: boolean): Promise<void>;
+				};
+				vi.spyOn(hook, "noteAlarmStep").mockImplementation(async (step, failing) => {
+					if (step === "webhooks") notes.push(failing);
+				});
+			});
+		const runDue = async (target: Workspace) => {
+			await runInDurableObject(target, (_, state) => {
+				drizzle(state.storage, { schema }).run(
+					sql`update webhook_deliveries set next_attempt_at = 0 where status = 'pending'`,
+				);
+				return state.storage.setAlarm(Date.now() + 60_000);
+			});
+			await runDurableObjectAlarm(target);
+		};
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		await watch(workspace);
+		await createIssue(workspace, owner, "issue-dead-receiver");
+		for (let i = 0; i < 3; i++) await runDue(workspace);
+		expect(notes).toEqual([]);
+
+		webhookSecretSettings.SECRETS_KEY = "YQ==";
+		const broken = await restart(workspace);
+		await watch(broken);
+		for (let i = 0; i < 3; i++) await runDue(broken);
+		await vi.waitFor(() => expect(notes).toContain(true));
+	});
+
 	it("refuses to seal for an unnamed workspace object", async () => {
 		await expect(webhookSealer({ SECRETS_KEY: KEY_A }, undefined)).rejects.toThrow(
 			"named workspace",
