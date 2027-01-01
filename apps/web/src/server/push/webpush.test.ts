@@ -169,6 +169,9 @@ describe("sending", () => {
 		expect(await sendWebPush(target, "{}", (await options(410)).options)).toBe("gone");
 		expect(await sendWebPush(target, "{}", (await options(404)).options)).toBe("gone");
 		expect(await sendWebPush(target, "{}", (await options(429)).options)).toBe("failed");
+		// One subscription or message the service will not take is not our failure; our key is.
+		expect(await sendWebPush(target, "{}", (await options(400)).options)).toBe("refused");
+		expect(await sendWebPush(target, "{}", (await options(403)).options)).toBe("failed");
 	});
 
 	it("sends nothing to an address that is not a push service", async () => {

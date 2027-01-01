@@ -435,6 +435,52 @@ export type AlarmStep =
 	| "requester-notices"
 	| "backfill";
 type StepPause = { until: number; failures: number };
+/**
+ * Failures in a row of a step, whether failed sends are among them, and whether a note of it may
+ * stand. A note that could not be taken away leaves one with no failures, so a later run tries again.
+ */
+type StepStreak = { failures: number; sends: boolean; noted: boolean };
+const stepStreakKey = (name: AlarmStep) => `alarm-step-failing:${name}`;
+/** After this many failures in a row, the object says so through `noteAlarmStep`. */
+export const STEP_FAILURES_NOTED = 3;
+/**
+ * How a step that returned went. Nothing: it worked. `failed`: everything it tried to send failed.
+ * `idle`: it had nothing to send, which says nothing about whether sending works.
+ */
+type StepOutcome = "failed" | "idle" | undefined;
+/** What a sender answers when it had nobody to send to, such as with email off. */
+export type SendResult = "skipped" | undefined;
+
+/** An address the email service refuses by itself is that address's fault, not the deployment's. */
+function refusedAddress(error: unknown): boolean {
+	const code = error instanceof Error && "code" in error ? error.code : undefined;
+	return typeof code === "string" && code.startsWith("E_RECIPIENT_");
+}
+
+/** Sends each, and answers `failed` when none went out and one failed for a reason of ours. */
+async function sendEach<T>(
+	items: readonly T[],
+	send: (item: T) => Promise<SendResult>,
+	message: string,
+): Promise<StepOutcome> {
+	let sent = 0;
+	let failed = 0;
+	await Promise.all(
+		items.map((item) =>
+			send(item).then(
+				(result) => {
+					if (result !== "skipped") sent++;
+				},
+				(error: unknown) => {
+					console.error(message, error);
+					if (!refusedAddress(error)) failed++;
+				},
+			),
+		),
+	);
+	if (sent > 0) return undefined;
+	return failed > 0 ? "failed" : "idle";
+}
 const stepPauseKey = (name: AlarmStep) => `alarm-step-pause:${name}`;
 export const STEP_PAUSE_FIRST_MS = 5 * 60_000;
 export const STEP_PAUSE_MAX_MS = 6 * 60 * 60_000;
@@ -1442,20 +1488,26 @@ export class WorkspaceDO extends DurableObject {
 	 * without an app that does, nothing is sent. Called by the alarm, outside any transaction, at
 	 * most once per digest: a failure loses that email rather than sending it twice.
 	 */
-	protected async sendInboxDigest(_digest: InboxDigest): Promise<void> {}
+	protected async sendInboxDigest(_digest: InboxDigest): Promise<SendResult> {
+		return "skipped";
+	}
 
 	/**
 	 * Pushes a member's news to the devices they asked for it on, as it happens. Track's app sends
 	 * Web Push; without an app that does, nothing is sent. Called by the alarm, outside any
 	 * transaction, at most once per notice.
 	 */
-	protected async sendPush(_notice: PushNotice): Promise<void> {}
+	protected async sendPush(_notice: PushNotice): Promise<SendResult> {
+		return "skipped";
+	}
 
 	/**
 	 * Emails whoever filed a request through a form or by email the decision on it. Does nothing
 	 * here; the app's Worker overrides it, as it does `sendInboxDigest`.
 	 */
-	protected async sendRequesterNotice(_notice: RequesterNotice): Promise<void> {}
+	protected async sendRequesterNotice(_notice: RequesterNotice): Promise<SendResult> {
+		return "skipped";
+	}
 
 	/**
 	 * The secret that signs the deployment's GitHub App's deliveries, or null where there is no
@@ -1930,7 +1982,8 @@ export class WorkspaceDO extends DurableObject {
 	/** The alarm's work, step by step. Returns when the next alarm is due. */
 	async #alarmSteps(): Promise<number> {
 		const now = Date.now();
-		const step = (name: AlarmStep, work: () => void | Promise<void>) => this.#step(name, now, work);
+		const step = (name: AlarmStep, work: () => StepOutcome | void | Promise<StepOutcome | void>) =>
+			this.#step(name, now, work);
 		await step("snapshot-captures", () => {
 			this.#reapSnapshotCaptures(now);
 		});
@@ -1972,13 +2025,7 @@ export class WorkspaceDO extends DurableObject {
 		// First, as news is pushed as it happens: the reminders above included.
 		await step("pushes", async () => {
 			const pushes = this.ctx.storage.transactionSync(() => takeDuePushes(this.#db, Date.now()));
-			await Promise.all(
-				pushes.map((notice) =>
-					this.sendPush(notice).catch((error) => {
-						console.error("push: inbox news not pushed", error);
-					}),
-				),
-			);
+			return sendEach(pushes, (notice) => this.sendPush(notice), "push: inbox news not pushed");
 		});
 		const transact: Transact = (fn) => this.ctx.storage.transactionSync(fn);
 		let sealer: WebhookSealer | null = null;
@@ -2002,17 +2049,24 @@ export class WorkspaceDO extends DurableObject {
 		let more = false;
 		if (!webhookDeliveryUnavailable) {
 			await step("webhooks", async () => {
-				more = await deliverDue(this.#db, transact, sealer);
+				const tally = { claimed: 0, unreadable: 0 };
+				more = await deliverDue(this.#db, transact, sealer, tally);
+				// A receiver that does not answer is its owner's to fix. A secret that cannot be
+				// read is this deployment's.
+				if (tally.unreadable > 0) return "failed";
+				return tally.claimed === 0 ? "idle" : undefined;
 			});
+		} else if ((nextDeliveryAt(this.#db) ?? Number.POSITIVE_INFINITY) <= now) {
+			// Deliveries are due and none can be signed. Noted without the step's pause, so they
+			// go out as soon as the key is put right.
+			await this.#countStep("webhooks", "failed");
 		}
 		await step("digests", async () => {
 			const digests = this.ctx.storage.transactionSync(() => takeDueDigests(this.#db, Date.now()));
-			await Promise.all(
-				digests.map((digest) =>
-					this.sendInboxDigest(digest).catch((error) => {
-						console.error("email: inbox digest not sent", error);
-					}),
-				),
+			return sendEach(
+				digests,
+				(digest) => this.sendInboxDigest(digest),
+				"email: inbox digest not sent",
 			);
 		});
 		await step("requester-notices", async () => {
@@ -2054,14 +2108,15 @@ export class WorkspaceDO extends DurableObject {
 				const notices = this.ctx.storage.transactionSync(() =>
 					writeRequesterNotices(this.#db, rows, keys),
 				);
-				await Promise.all(
-					notices.map((notice) =>
-						this.sendRequesterNotice(notice).catch((error) => {
-							console.error("email: decision on a request not sent", error);
-						}),
-					),
+				// With no usable key every decision waits unsent, which is a failure of ours.
+				if (keys.size === 0) return rows.length > 0 ? "failed" : "idle";
+				return sendEach(
+					notices,
+					(notice) => this.sendRequesterNotice(notice),
+					"email: decision on a request not sent",
 				);
 			}
+			return "idle";
 		});
 		// The key backfill resumes a batch at a time, so a workspace with a long history catches
 		// up without spending its cold start on it. Its rows reply through the fallback meanwhile.
@@ -2113,13 +2168,18 @@ export class WorkspaceDO extends DurableObject {
 	 * Runs one step of the alarm. A throw is logged with the step's name, never its data, and the step
 	 * waits: 5 minutes after the first failure, doubling up to 6 hours, until it works again.
 	 */
-	async #step(name: AlarmStep, now: number, work: () => void | Promise<void>): Promise<void> {
+	async #step(
+		name: AlarmStep,
+		now: number,
+		work: () => StepOutcome | void | Promise<StepOutcome | void>,
+	): Promise<void> {
 		const until = this.#stepPausedUntil(name);
 		if (until !== null && until > now) return;
 		try {
 			alarmStepProbe.start(name);
-			await work();
+			const outcome = await work();
 			if (until !== null) this.ctx.storage.kv.delete(stepPauseKey(name));
+			await this.#countStep(name, outcome ?? "ok");
 		} catch (error) {
 			const failures = (this.ctx.storage.kv.get<StepPause>(stepPauseKey(name))?.failures ?? 0) + 1;
 			const wait = Math.min(STEP_PAUSE_MAX_MS, STEP_PAUSE_FIRST_MS * 2 ** (failures - 1));
@@ -2133,8 +2193,51 @@ export class WorkspaceDO extends DurableObject {
 					kind: error instanceof Error ? error.name : typeof error,
 				},
 			);
+			await this.#countStep(name, "threw");
 		}
 	}
+
+	/** Keeps a step's failures in a row, and notes or clears them once there are enough. */
+	async #countStep(name: AlarmStep, outcome: "ok" | "idle" | "failed" | "threw"): Promise<void> {
+		const key = stepStreakKey(name);
+		const streak = this.ctx.storage.kv.get<StepStreak>(key);
+		if (outcome === "failed" || outcome === "threw") {
+			const failures = (streak?.failures ?? 0) + 1;
+			const enough = failures >= STEP_FAILURES_NOTED;
+			this.ctx.storage.kv.put(key, {
+				failures,
+				sends: outcome === "failed" || streak?.sends === true,
+				noted: enough || streak?.noted === true,
+			} satisfies StepStreak);
+			if (enough) await this.#tellAlarmStep(name, true);
+		} else if (streak && (outcome === "ok" || !streak.sends)) {
+			if (!streak.noted || (await this.#tellAlarmStep(name, false))) {
+				this.ctx.storage.kv.delete(key);
+			} else {
+				const owed: StepStreak = { failures: 0, sends: false, noted: true };
+				this.ctx.storage.kv.put(key, owed);
+			}
+		}
+	}
+
+	/** Returns whether it was noted. */
+	async #tellAlarmStep(name: AlarmStep, failing: boolean): Promise<boolean> {
+		try {
+			await this.noteAlarmStep(name, failing);
+			return true;
+		} catch (error) {
+			console.error(`alarm: step ${name}'s state could not be noted`, {
+				kind: error instanceof Error ? error.name : typeof error,
+			});
+			return false;
+		}
+	}
+
+	/**
+	 * Hears that a step keeps failing, and that it works again. Nothing here; the app's Worker
+	 * overrides it, for `GET /health/jobs`.
+	 */
+	protected async noteAlarmStep(_step: AlarmStep, _failing: boolean): Promise<void> {}
 
 	#stepPausedUntil(name: AlarmStep): number | null {
 		return this.ctx.storage.kv.get<StepPause>(stepPauseKey(name))?.until ?? null;

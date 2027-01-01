@@ -306,6 +306,34 @@ describe("moving a workspace", () => {
 		expect((await to.issue("i-4"))?.title).toBe("Still here");
 	});
 
+	it("seals only once the app has noted that the move may need finishing", async () => {
+		const from = await filledWorkspace();
+		const to = freshWorkspace();
+		const options = { label: "eu", record: async () => {}, retryMs: 1 };
+		const noteLost = async () => {
+			throw new Error("Not noted");
+		};
+		expect(await failure(moveWorkspace(from, to, { ...options, beforeSeal: noteLost }))).toBe(
+			"Not noted",
+		);
+		await update(from, "i-4", { title: "Still here" });
+
+		// Noted, and then the new place is not recorded: sealed, and the next move finishes it.
+		let noted = false;
+		const recordLost = async () => {
+			throw new Error("Not recorded");
+		};
+		const beforeSeal = async () => {
+			noted = true;
+		};
+		expect(
+			await failure(moveWorkspace(from, to, { ...options, beforeSeal, record: recordLost })),
+		).toBe("Not recorded");
+		expect(noted).toBe(true);
+		expect((await openSocket(from)).status).toBe(503);
+		expect((await move(from, to)).finished).toBe(true);
+	});
+
 	it("doesn't seal a copy that differs, even with the same rows", async () => {
 		const from = await filledWorkspace();
 		const to = freshWorkspace();

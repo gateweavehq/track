@@ -1,4 +1,4 @@
-import type { InboxDigest } from "@gateweave/track-sync-server";
+import type { InboxDigest, SendResult } from "@gateweave/track-sync-server";
 import { and, eq } from "drizzle-orm";
 import { db } from "./auth";
 import { schema } from "./db";
@@ -12,8 +12,8 @@ import { unsubscribeToken } from "./unsubscribe";
  * last word on who they are: the email goes only to a verified address, of someone still in the
  * workspace, and never from the public demo.
  */
-export async function emailInboxDigest(digest: InboxDigest): Promise<void> {
-	if (!mailer || demoEnabled()) return;
+export async function emailInboxDigest(digest: InboxDigest): Promise<SendResult> {
+	if (!mailer || demoEnabled()) return "skipped";
 	const recipient = await db
 		.select({
 			email: schema.user.email,
@@ -31,7 +31,7 @@ export async function emailInboxDigest(digest: InboxDigest): Promise<void> {
 			),
 		)
 		.get();
-	if (!recipient?.verified) return;
+	if (!recipient?.verified) return "skipped";
 
 	const { origin } = digest.workspace;
 	const base = `${origin}/${encodeURIComponent(recipient.slug)}`;
@@ -59,5 +59,5 @@ export async function emailInboxDigest(digest: InboxDigest): Promise<void> {
 				"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
 			}
 		: undefined;
-	await mailer.send({ to: recipient.email, ...message, ...(headers && { headers }) });
+	return mailer.send({ to: recipient.email, ...message, ...(headers && { headers }) });
 }

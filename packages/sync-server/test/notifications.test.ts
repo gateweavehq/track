@@ -21,6 +21,7 @@ import {
 } from "../src";
 import * as schema from "../src/db/schema";
 import { remindDue } from "../src/reminders";
+import { alarmStepProbe } from "../src/workspace-do";
 import { freshWorkspace, SESSION, settled, type Workspace, whole } from "./client";
 
 const owner: MemberProfile = {
@@ -516,4 +517,73 @@ describe("inbox push", () => {
 		await alarm(workspace);
 		expect(pushed.alice).toEqual([]);
 	});
+});
+
+it("notes the digests when every one fails in three runs, and not for one refused address", async () => {
+	const { workspace, as } = await setup();
+	const notes: boolean[] = [];
+	let failure: Error | null = Object.assign(new Error("refused"), {
+		code: "E_RECIPIENT_SUPPRESSED",
+	});
+	await runInDurableObject(workspace, async (instance: WorkspaceDO) => {
+		const hook = instance as unknown as {
+			sendInboxDigest(digest: InboxDigest): Promise<void>;
+			sendPush(notice: PushNotice): Promise<void>;
+			noteAlarmStep(step: string, failing: boolean): Promise<void>;
+		};
+		vi.spyOn(hook, "sendInboxDigest").mockImplementation(async () => {
+			if (failure) throw failure;
+		});
+		vi.spyOn(hook, "sendPush").mockImplementation(async () => {});
+		vi.spyOn(hook, "noteAlarmStep").mockImplementation(async (step, failing) => {
+			if (step === "digests") notes.push(failing);
+		});
+	});
+	vi.spyOn(console, "error").mockImplementation(() => {});
+	let n = 0;
+	const round = async () => {
+		await as(owner, {
+			name: "issue.update",
+			args: {
+				id: ISSUE_ID,
+				baseVersion: whole((await workspace.snapshot(owner)).issues[0]).version,
+				patch: { assigneeId: n++ % 2 === 0 ? alice.id : bob.id },
+			},
+		} as MutationInput);
+		await as(owner, comment(`c-${n}`));
+		await as(bob, comment(`b-${n}`));
+		await later(workspace, EMAIL_INTERVAL_MS);
+		await alarm(workspace);
+		await settled(workspace);
+	};
+
+	// A refused address is its owner's, however often.
+	for (let i = 0; i < 3; i++) await round();
+	expect(notes).toEqual([]);
+
+	failure = new Error("the email service is down");
+	await round();
+	await round();
+	expect(notes).toEqual([]);
+	// A run with nothing to send says nothing about whether sending works.
+	await alarm(workspace);
+	await round();
+	expect(notes).toEqual([true]);
+
+	// Nor does one after the step threw: the sends before it still failed.
+	const probe = vi.spyOn(alarmStepProbe, "start").mockImplementation((name) => {
+		if (name === "digests") throw new Error("a bad row");
+	});
+	await alarm(workspace);
+	probe.mockRestore();
+	expect(notes).toEqual([true, true]);
+	await runInDurableObject(workspace, (_, state) => {
+		state.storage.kv.delete("alarm-step-pause:digests");
+	});
+	await alarm(workspace);
+	expect(notes).toEqual([true, true]);
+
+	failure = null;
+	await round();
+	expect(notes).toEqual([true, true, false]);
 });

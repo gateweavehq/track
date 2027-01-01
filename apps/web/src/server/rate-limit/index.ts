@@ -3,7 +3,7 @@ import { normalizeIP } from "@better-auth/core/utils/ip";
 import { BAD_KEYS_PER_ADDRESS } from "@gateweave/track-protocol";
 import type { BetterAuthRateLimitOptions } from "better-auth";
 import { DEFAULT_AUTH_LIMIT, INVITATION_EMAILS_PER_DAY } from "../auth/config";
-import type { Mailer } from "../email/mailer";
+import type { LimitedMailer, Mailer } from "../email/mailer";
 import { configuredJurisdiction, objectsIn } from "../jurisdiction";
 import { type Decision, LocalLimiter, type Rule } from "./gcra";
 
@@ -286,7 +286,7 @@ export const authRateLimits: NonNullable<BetterAuthRateLimitOptions["customStora
  * Caps how many emails any one address gets, however many clients ask for them. Over the cap,
  * an email is dropped without telling the requester, as a reset for an unknown address is.
  */
-export function limitRecipients(mailer: Mailer | undefined): Mailer | undefined {
+export function limitRecipients(mailer: Mailer | undefined): LimitedMailer | undefined {
 	if (!mailer) return undefined;
 	return {
 		async send(email) {
@@ -296,9 +296,10 @@ export function limitRecipients(mailer: Mailer | undefined): Mailer | undefined 
 			);
 			if (!allowed) {
 				console.warn("email: not sent, this address got too many emails recently");
-				return;
+				return "skipped";
 			}
 			await mailer.send(email);
+			return undefined;
 		},
 	};
 }

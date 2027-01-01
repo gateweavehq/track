@@ -401,10 +401,19 @@ Each step of the daily cron runs on its own: one that throws leaves the others t
 goes through several workspaces finishes the others when one fails, then counts as failed. Its last run
 is kept in `job_run`, and `GET /health/jobs` (public, no cookies, cached a minute) lists each step's
 name, age in minutes and state: `ok`, `failed` when its last run failed, or `late` when it is older
-than twice the cron's interval plus 15 minutes. It answers 200 when all are ok and 503 otherwise,
-also when the database cannot be read. The workspace object's alarm runs its steps the same way: a
-step that throws is logged by name and waits, 5 minutes after the first failure and doubling up to
-6 hours, while the other steps run and the next alarm is always set.
+than the cron's interval plus an hour (the demo's, which runs every ten minutes, twice that plus 15
+minutes). So a failed run that could not be recorded does not read ok for two days. It answers 200
+when all are ok and 503 otherwise, also when the database cannot be read. A migration counts each
+step as run, so a new install is not late before its first run; a new step needs its own row.
+
+The workspace object's alarm runs its steps the same way: a step that throws is logged by name and
+waits, 5 minutes after the first failure and doubling up to 6 hours, while the other steps run and the
+next alarm is always set. After three failures in a row the object notes the step in `alarm_failure`,
+and takes the note away when the step works again. A run in which every email, push or decision it
+tried to send failed counts too, without a pause; an address the email service refuses by itself, or
+a subscription a push service will not take, does not. Nor does a webhook receiver that fails, while
+a signing secret that cannot be read does. `/health/jobs` answers all workspaces' notes as one entry,
+`workspace-alarm`, with no workspace in it. A note nobody writes again stops counting after 13 hours.
 
 What stays, and the page says so before anyone confirms:
 
@@ -436,7 +445,8 @@ until all of it has.
   that records another place meanwhile has made a copy there: the row it changed stays, and so
   does the note, so the next try destroys that copy too.
 - **The daily run finishes what failed** (`apps/web/src/server/workspace-deletion.ts`), two a
-  run, those never tried first, after the general prune and before the moves. One that fails again goes to the back. Before that, it notes any
+  run, those never tried first, after the general prune and before the moves. One that fails again goes to the back. The run's step fails
+  also while any note older than a day has been tried without success. Before that, it notes any
   location row whose workspace is gone. That can be a deletion from before the notes existed, a row
   deleted by hand, or a move that recorded a workspace deleted in the meantime. Location rows are
   only written for workspaces that exist.
@@ -1000,8 +1010,9 @@ only configuration. The manual way, under Settings, stays.
    `expiresAt`. It runs on every Allow, for up to 5 rows so that Allow stays fast, and on the
    Worker's daily run, before the general prune of expired `verification` rows. When taking back
    fails, which a workspace's object being restarted is enough for, the claimed row is updated with
-   only the ids, `goodUntil: 0` so that no code opens it, and a `sweepAt` an hour on; it is tried
-   three times in all, then left to the log. That row's identifier is `track-connect:retry.` and
+   only the ids, `goodUntil: 0` so that no code opens it, and a `sweepAt` an hour on. After three
+   tries the row stays and is tried twelve hours apart at the soonest, however old it gets, and the
+   daily run's `connections` step fails until the agent is taken back. That row's identifier is `track-connect:retry.` and
    a random id, which no code hashes to, so an asking server that exchanges again cannot spend
    the tries in seconds. The table is Better Auth's as well, and not every value in it is JSON:
    the sweep reads `sweepAt` only from a value that is (`json_valid`), and compares the prefix
@@ -1119,7 +1130,8 @@ address says nothing about who makes the named product. The public demo refuses 
    Each claim has a fresh random nonce and renews D1 retention. Every subsequent D1 write,
    including deletion of a key whose source has gone, compares the exact approval or claim
    value in the same statement. The connect sweep handles its verification rows oldest due first.
-   The general daily prune skips them. After 30 days the connect sweep discards a row and logs its ids.
+   The general daily prune skips them. After 30 days the daily run's sweep discards a source's row,
+   logs its ids and fails its step; the sweep beside an Allow leaves such a row to it.
 5. Failed Allow, take-back and undo seal the source in the object before reading its D1 keys.
    In the seal transaction the object checks last-heard time, signals, usage and last-refused
    time. Both seal and finish check whether the approval key has been revoked. A refusal may
@@ -1185,8 +1197,10 @@ aren't there yet.
 - **New workspaces** get their row in the organization hook that runs once the workspace is made,
   before its membership reaches the object, which reaching it makes. If writing it fails, the
   object is made outside, and the next move puts it right.
-- **Moving.** The daily Cron Trigger moves up to three workspaces whose row says otherwise into
-  the deployment's jurisdiction (`apps/web/src/server/move.ts`). The objects do the copying
+- **Moving.** The daily Cron Trigger moves up to three workspaces whose row says otherwise, picked
+  at random so that moves that keep failing don't hold up the rest, into
+  the deployment's jurisdiction (`apps/web/src/server/move.ts`). Unfinished moves (below) go first,
+  in at most two of the three places while others wait. The objects do the copying
   (`packages/sync-server/src/move.ts`): the old one freezes, with triggers that refuse every write
   to its tables, its sockets closed and its alarm waiting; the new one is emptied and migrated,
   and takes its rows a page at a time, tables others refer to first, with their rowids, since
@@ -1201,8 +1215,9 @@ aren't there yet.
   Cloudflare evicts an idle object, as the old one is while its rows are copied, and on waking it
   must not take writes the copy has missed (TRK-132; Agents' registry restarted so on staging).
   A move that dies
-  after the seal leaves it out of reach until the next run, which finds it sealed and only notes
-  the new place; its last two steps are tried five times first. An object never takes a move's
+  after the seal leaves it out of reach until a later run, which finds it sealed and only notes
+  the new place; its last two steps are tried five times first. `workspace_unfinished_move` names it
+  from just before the seal until D1 has the new place, so that run takes it first. An object never takes a move's
   rows while it holds a workspace of its own.
 - **The old copy** is sealed as soon as it moves and refuses all workspace requests. Once the move
   is at least seven days old, the daily run may delete the copy, leaving a seal so the object

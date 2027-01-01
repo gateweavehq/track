@@ -52,6 +52,10 @@ const ROW_KEPT_MS = 3 * 24 * 60 * 60 * 1000;
 /** A take-back that failed is tried again this much later, at most this many times. */
 const TAKE_BACK_AGAIN_MS = 60 * 60 * 1000;
 const TAKE_BACK_TRIES = 3;
+/** The pace once the tries are used up: the daily run finds the row due again. */
+const TAKE_BACK_SLOW_MS = 12 * 60 * 60 * 1000;
+/** How long such a row is kept from its last try, past any cleanup by expiry. */
+const GIVEN_UP_ROW_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 const CLAIM_MS = 10 * 60_000;
 const PENDING_GRACE_MS = 60 * 60_000;
 const SOURCE_UNDO_SECONDS = 3 * 86400;
@@ -327,11 +331,10 @@ async function cleanClaim(row: CodeRow, reason: string) {
 	} catch (error) {
 		console.error("connect: could not take back a connection whose code was not used", error);
 		if (!made || made.kind === "source") return; // The claim expires and the sweep retries.
-		const tries = (made.tries ?? 0) + 1;
-		if (tries >= TAKE_BACK_TRIES) {
-			await db.delete(verification).where(sameRow(row)).run();
-			return;
-		}
+		// The key may still be live, so the row stays and is tried again, at a slower pace once
+		// the tries are used up. Until it works, the daily run's step fails.
+		const tries = Math.min((made.tries ?? 0) + 1, TAKE_BACK_TRIES);
+		const givenUp = tries >= TAKE_BACK_TRIES;
 		await db
 			.update(verification)
 			.set({
@@ -340,9 +343,9 @@ async function cleanClaim(row: CodeRow, reason: string) {
 					...made,
 					tries,
 					goodUntil: 0,
-					sweepAt: Date.now() + TAKE_BACK_AGAIN_MS,
+					sweepAt: Date.now() + (givenUp ? TAKE_BACK_SLOW_MS : TAKE_BACK_AGAIN_MS),
 				}),
-				expiresAt: new Date(Date.now() + ROW_KEPT_MS),
+				expiresAt: new Date(Date.now() + (givenUp ? GIVEN_UP_ROW_KEPT_MS : ROW_KEPT_MS)),
 			})
 			.where(sameRow(row))
 			.run();
@@ -374,14 +377,17 @@ async function takeBackAgent(
 /** The sweep beside an approval, which goes on when it fails: the daily run sweeps the rest. */
 async function sweepConnections(max: number): Promise<void> {
 	try {
-		await sweepDue(max);
+		await sweepDue(max, false);
 	} catch (error) {
 		console.error("connect: could not sweep codes that were not used", error);
 	}
 }
 
-/** A lease survives a Worker restart. Its exact row value fences completion by an older worker. */
-async function sweepDue(max: number): Promise<number> {
+/**
+ * A lease survives a Worker restart. Its exact row value fences completion by an older worker. Only
+ * the daily run drops rows for their age, as its step is what tells of it: others leave them.
+ */
+async function sweepDue(max: number, dropOld: boolean): Promise<{ rows: number; dropped: number }> {
 	// Older agent rows have no sweepAt. Their verification expiry is their deadline.
 	const now = Date.now();
 	const oldest = new Date(now - 30 * 86400_000);
@@ -389,28 +395,34 @@ async function sweepDue(max: number): Promise<number> {
 		THEN max(coalesce(json_extract(${verification.value}, '$.sweepAt'), ${verification.expiresAt}),
 			coalesce(json_extract(${verification.value}, '$.claimedUntil'), 0))
 		ELSE ${verification.expiresAt} END`;
+	// An agent's row is never dropped for its age: its key would stay live with nobody told.
+	const notAgents = sql`CASE WHEN json_valid(${verification.value})
+		THEN json_extract(${verification.value}, '$.agentId') IS NULL ELSE 1 END`;
+	const tooOld = sql`(${verification.createdAt} < ${oldest.getTime()} AND ${notAgents})`;
+	let dropped = 0;
 	const rows = await db
 		.select()
 		.from(verification)
 		.where(sql`${verification.identifier} GLOB ${CONNECT_PREFIX + "*"}
-			AND (${verification.createdAt} < ${oldest.getTime()} OR ${dueAt} < ${now})`)
+			AND ${dropOld ? sql`(${tooOld} OR ${dueAt} < ${now})` : sql`NOT ${tooOld} AND ${dueAt} < ${now}`}`)
 		.orderBy(dueAt, verification.createdAt, verification.id)
 		.limit(max)
 		.all();
 	for (const row of rows) {
-		if (row.createdAt < oldest || !readMadeFor(row.value)) {
+		const read = readMadeFor(row.value);
+		if (!read || (row.createdAt < oldest && read.kind !== "agent")) {
 			const deleted = await db
 				.delete(verification)
 				.where(sameRow(row))
 				.returning({ id: verification.id })
 				.get();
 			if (deleted && row.createdAt < oldest) {
-				const made = readMadeFor(row.value);
+				if (read) dropped++;
 				console.warn("connect: expired after 30 days", {
 					rowId: deleted.id,
-					workspaceId: made?.workspaceId,
-					keyId: made?.keyId,
-					...(made?.kind === "source" ? { sourceId: made.sourceId } : { agentId: made?.agentId }),
+					workspaceId: read?.workspaceId,
+					keyId: read?.keyId,
+					...(read && { sourceId: read.sourceId }),
 				});
 			}
 			continue;
@@ -426,13 +438,28 @@ async function sweepDue(max: number): Promise<number> {
 			.get();
 		if (claimed) await cleanClaim(claimed, "code not used");
 	}
-	return rows.length;
+	return { rows: rows.length, dropped };
 }
 
-/** The daily run's sweep: all that are due, within a bound. It throws when a round fails. */
+/**
+ * The daily run's sweep: all that are due, within a bound. It throws when a round fails, and when
+ * something could not be taken back: an agent whose tries are used up, or a row dropped for its age.
+ */
 export async function sweepAllConnections(): Promise<void> {
+	let dropped = 0;
 	for (let round = 0; round < SWEEP_ROUNDS; round++) {
-		if ((await sweepDue(SWEEP_ROUND)) < SWEEP_ROUND) return;
+		const swept = await sweepDue(SWEEP_ROUND, true);
+		dropped += swept.dropped;
+		if (swept.rows < SWEEP_ROUND) break;
+	}
+	const givenUp = await db.$count(
+		verification,
+		sql`${verification.identifier} GLOB ${CONNECT_PREFIX + "*"}
+			AND CASE WHEN json_valid(${verification.value})
+				THEN json_extract(${verification.value}, '$.tries') >= ${TAKE_BACK_TRIES} ELSE 0 END`,
+	);
+	if (givenUp + dropped > 0) {
+		throw new Error(`${givenUp} connections could not be taken back and ${dropped} were dropped`);
 	}
 }
 

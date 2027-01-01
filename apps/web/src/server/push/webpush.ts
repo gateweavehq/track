@@ -178,7 +178,7 @@ export async function vapidAuthorization(
 }
 
 /** What became of a push: sent, refused for good because the subscription is gone, or failed. */
-export type PushOutcome = "sent" | "gone" | "failed";
+export type PushOutcome = "sent" | "gone" | "refused" | "failed";
 
 export interface PushOptions {
 	key: VapidKey;
@@ -219,8 +219,12 @@ export async function sendWebPush(
 	// RFC 8030: the subscription expired or was removed. Anything else may work next time.
 	if (response.status === 404 || response.status === 410) return "gone";
 	if (response.ok) return "sent";
+	// The service will not take this one subscription or message. Our key (401, 403) and a busy
+	// service are not that.
+	const { status } = response;
+	const refused = status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status);
 	// The service and status tell a bad key or subject from a busy service; the device's address
 	// stays out of the logs.
 	console.error("push: refused by", new URL(target.endpoint).host, response.status);
-	return "failed";
+	return refused ? "refused" : "failed";
 }

@@ -1,4 +1,4 @@
-import type { RequesterNotice } from "@gateweave/track-sync-server";
+import type { RequesterNotice, SendResult } from "@gateweave/track-sync-server";
 import { eq } from "drizzle-orm";
 import { intakeAddress } from "#/lib/intake-email";
 import { db } from "./auth";
@@ -14,16 +14,16 @@ import { intakeEmailDomain } from "./intake-email";
  * the cap on emails to any one address, which the mailer keeps. Where teams take email, a reply
  * to it goes to the request's own address and becomes a comment on the request.
  */
-export async function emailRequester(notice: RequesterNotice): Promise<void> {
-	if (!mailer || demoEnabled()) return;
+export async function emailRequester(notice: RequesterNotice): Promise<SendResult> {
+	if (!mailer || demoEnabled()) return "skipped";
 	const workspace = await db
 		.select({ name: schema.organization.name })
 		.from(schema.organization)
 		.where(eq(schema.organization.id, notice.workspaceId))
 		.get();
-	if (!workspace) return;
+	if (!workspace) return "skipped";
 	const domain = intakeEmailDomain();
-	await mailer.send({
+	return mailer.send({
 		to: notice.email,
 		...requestDecisionEmail({
 			workspace: workspace.name,

@@ -1,10 +1,14 @@
 import { env } from "cloudflare:workers";
 import {
+	type AlarmStep,
 	type InboxDigest,
 	type PushNotice,
 	type RequesterNotice,
+	type SendResult,
 	WorkspaceDO as SyncWorkspaceDO,
 } from "@gateweave/track-sync-server";
+import { noteAlarmStep } from "./alarm-notes";
+import { db } from "./auth";
 import { emailInboxDigest } from "./inbox-email";
 import { pushInboxNews } from "./push";
 import { emailRequester } from "./requester-email";
@@ -16,16 +20,21 @@ import { emailRequester } from "./requester-email";
  * with its secret.
  */
 export class WorkspaceDO extends SyncWorkspaceDO {
-	protected override sendInboxDigest(digest: InboxDigest): Promise<void> {
+	protected override sendInboxDigest(digest: InboxDigest): Promise<SendResult> {
 		return emailInboxDigest(digest);
 	}
 
-	protected override sendPush(notice: PushNotice): Promise<void> {
+	protected override sendPush(notice: PushNotice): Promise<SendResult> {
 		return pushInboxNews(notice);
 	}
 
-	protected override sendRequesterNotice(notice: RequesterNotice): Promise<void> {
+	protected override sendRequesterNotice(notice: RequesterNotice): Promise<SendResult> {
 		return emailRequester(notice);
+	}
+
+	protected override async noteAlarmStep(step: AlarmStep, failing: boolean): Promise<void> {
+		// An object reached only by its id holds no workspace to name.
+		if (this.ctx.id.name) await noteAlarmStep(db, this.ctx.id.name, step, failing);
 	}
 
 	protected override githubAppSecret(): string | null {

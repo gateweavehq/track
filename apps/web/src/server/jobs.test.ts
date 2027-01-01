@@ -100,6 +100,7 @@ it("health: late when never run or past twice the interval plus 15 minutes, fail
 		prune: "failed",
 		"workspace-deletions": "late",
 		moves: "late",
+		"workspace-alarm": "ok",
 	});
 	expect(health!.jobs.find((job) => job.name === "erasures")?.ageMinutes).toBe(60);
 });
@@ -245,4 +246,15 @@ it("one still failing a day after it began fails the step, so /health/jobs shows
 		ok: false,
 	});
 	expect(await db.select().from(schema.pendingErasure).all()).toHaveLength(1);
+});
+
+it("a run that could not be recorded does not read ok for two days", async () => {
+	const now = Date.now();
+	// Yesterday's record is all there is, an hour after today's run should have replaced it.
+	await db
+		.insert(schema.jobRun)
+		.values({ name: "prune", lastRunAt: now - DAY - 61 * 60_000, ok: true })
+		.run();
+	const health = await jobsHealth(db, ["prune"], 1440, now);
+	expect(health?.jobs[0]?.state).toBe("late");
 });

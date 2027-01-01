@@ -574,9 +574,20 @@ describe("sealing reply keys", () => {
 				.where(eq(schema.requesters.issueId, request.id))
 				.run(),
 		);
+		const notes: boolean[] = [];
+		await runInDurableObject(unopened, (instance: WorkspaceDO) => {
+			const hook = instance as unknown as {
+				noteAlarmStep(step: string, failing: boolean): Promise<void>;
+			};
+			vi.spyOn(hook, "noteAlarmStep").mockImplementation(async (step, failing) => {
+				if (step === "requester-notices") notes.push(failing);
+			});
+		});
 		const count = sent.length;
-		await runAlarm(unopened);
+		for (let run = 0; run < 3; run++) await runAlarm(unopened);
 		expect(sent.length).toBe(count);
+		// Every decision waits for the key, so the step says it keeps failing.
+		expect(notes).toContain(true);
 		expect(errors.some((line) => line.includes("leaves its notice pending"))).toBe(true);
 		expect((await storedRequester(unopened, request.id))?.notice).toBe("declined");
 		expect((await storedRequester(unopened, request.id))?.replyKey).toMatch(/^v1\./);

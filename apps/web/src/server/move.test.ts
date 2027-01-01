@@ -143,11 +143,11 @@ it("destroys only the current object when deleting a workspace after forgetting 
 	expect(await where("deleted")).toBeUndefined();
 });
 
-it("logs and skips an old-copy pointer to the current jurisdiction", async () => {
+it("logs, skips and counts as failed an old-copy pointer to the current jurisdiction", async () => {
 	await moved("same", 8, "eu");
 	const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 	try {
-		await moveWorkspaces(db);
+		await expect(moveWorkspaces(db)).rejects.toThrow("0 moves and 1 old copies failed");
 
 		expect(moveForget).not.toHaveBeenCalled();
 		expect(logged).toHaveBeenCalledWith(expect.stringContaining("current jurisdiction"));
@@ -218,12 +218,106 @@ it("moves the others when one doesn't move, or an old copy isn't forgotten, then
 	const said = vi.spyOn(console, "log").mockImplementation(() => {});
 	try {
 		await expect(moveWorkspaces(db)).rejects.toThrow("1 moves and 1 old copies failed");
-		expect(await where("stuck")).toBeUndefined();
-		expect(await where("fine")).toMatchObject({ jurisdiction: "eu" });
+		// Either may be tried first: the one that failed stays, the other is moved.
+		const moves = [await where("stuck"), await where("fine")];
+		expect(moves.filter((row) => row?.jurisdiction === "eu")).toHaveLength(1);
+		expect(moves.filter((row) => row === undefined)).toHaveLength(1);
 	} finally {
 		logged.mockRestore();
 		said.mockRestore();
 	}
+});
+
+it("doesn't let moves that keep failing hold up the others", async () => {
+	env.DURABLE_OBJECT_JURISDICTION = "eu";
+	for (const [index, id] of ["stuck-1", "stuck-2", "stuck-3", "fine"].entries()) {
+		await db
+			.insert(schema.organization)
+			.values({ id, name: id, slug: id, createdAt: new Date(index * DAY) })
+			.run();
+	}
+	const names = new Map<unknown, string>();
+	env.WORKSPACE.getByName = ((id: string) => {
+		const stub = { moveForget: () => Promise.resolve(), destroy: () => Promise.resolve() };
+		names.set(stub, id);
+		return stub;
+	}) as typeof env.WORKSPACE.getByName;
+	moveWorkspace.mockImplementation(async (from, _to, { record }) => {
+		if (names.get(from)?.startsWith("stuck")) throw new Error("Unavailable");
+		await record();
+		return { finished: false, rows: 1, tables: 1, version: 1 };
+	});
+	vi.spyOn(console, "error").mockImplementation(() => {});
+	vi.spyOn(console, "log").mockImplementation(() => {});
+	// The chance that "fine" is left out of 30 random draws of three from four is 4^-30.
+	for (let run = 0; run < 30 && !(await where("fine")); run++) {
+		await moveWorkspaces(db).catch(() => {});
+	}
+	expect(await where("fine")).toMatchObject({ jurisdiction: "eu" });
+});
+
+/** The workspace of each stub that `outside` hands out. */
+const names = new Map<unknown, string>();
+
+/** Makes workspaces outside the jurisdiction, and answers which one a stub given to a move is. */
+async function outside(ids: string[]) {
+	env.DURABLE_OBJECT_JURISDICTION = "eu";
+	for (const id of ids) {
+		await db
+			.insert(schema.organization)
+			.values({ id, name: id, slug: id, createdAt: new Date() })
+			.run();
+	}
+	env.WORKSPACE.getByName = ((id: string) => {
+		const stub = { moveForget: () => Promise.resolve(), destroy: () => Promise.resolve() };
+		names.set(stub, id);
+		return stub;
+	}) as typeof env.WORKSPACE.getByName;
+	vi.spyOn(console, "error").mockImplementation(() => {});
+	vi.spyOn(console, "log").mockImplementation(() => {});
+	return (stub: unknown) => names.get(stub) ?? "";
+}
+
+it("finishes a move whose place could not be recorded before it starts others", async () => {
+	const nameOf = await outside(["cut-off"]);
+	let recording = false;
+	moveWorkspace.mockImplementation(async (from, _to, { beforeSeal, record }) => {
+		await beforeSeal?.();
+		if (nameOf(from) === "cut-off" && !recording) throw new Error("D1 is unavailable");
+		await record();
+		return { finished: false, rows: 1, tables: 1, version: 1 };
+	});
+	await expect(moveWorkspaces(db)).rejects.toThrow("1 moves");
+	expect(await where("cut-off")).toBeUndefined();
+
+	// By chance alone it would be among the three of 41 in one run of 14.
+	await outside(Array.from({ length: 40 }, (_, n) => `other-${n}`));
+	recording = true;
+	await moveWorkspaces(db);
+	expect(await where("cut-off")).toMatchObject({ jurisdiction: "eu" });
+	expect(await db.select().from(schema.workspaceUnfinishedMove).all()).toEqual([]);
+	expect(await db.$count(location)).toBe(3);
+});
+
+it("leaves a place in every run for others when unfinished moves keep failing", async () => {
+	const stuck = ["stuck-1", "stuck-2", "stuck-3", "stuck-4"];
+	const nameOf = await outside(stuck);
+	moveWorkspace.mockImplementation(async (from, _to, { beforeSeal, record }) => {
+		await beforeSeal?.();
+		if (nameOf(from).startsWith("stuck")) throw new Error("D1 is unavailable");
+		await record();
+		return { finished: false, rows: 1, tables: 1, version: 1 };
+	});
+	await db
+		.insert(schema.workspaceUnfinishedMove)
+		.values(stuck.map((workspaceId) => ({ workspaceId })))
+		.run();
+	// With nothing else to move, every place goes to them.
+	await expect(moveWorkspaces(db)).rejects.toThrow("3 moves");
+
+	await outside(["fine"]);
+	await expect(moveWorkspaces(db)).rejects.toThrow("2 moves");
+	expect(await where("fine")).toMatchObject({ jurisdiction: "eu" });
 });
 
 it("retains the old copy's location when the deployment changes jurisdictions again", async () => {
