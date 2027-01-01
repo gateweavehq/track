@@ -8,6 +8,30 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.67.2] - 2027-01-01
+
+Notices reach the person they are for, and deleting, removing and automations do what they say.
+
+### Fixed
+
+- **Mails about your own account or workspace**, such as a changed password or a digest, no longer share a limit with mails
+  that others can ask for.
+- **Digests** leave out what is no longer so: a proposal already answered, a deleted comment, an assignment undone. A long
+  one lists 20 items and counts the rest.
+- **Panels** tell every seat, also one that does not follow the issue.
+- **Sources and the intake** say when nobody hears of what comes in.
+- **The unread count** on the installed app's icon goes when you sign out or leave the workspace.
+- **Replacing or turning off** a form link, an intake address or a source key asks first. Deleting a label, a status or a
+  template, and removing a member, say how many rules stop with it.
+- **Automations** that close or archive old issues count comments as activity.
+- **The intake address** takes requests that a group address or a helpdesk passes on.
+
+All in [#684](https://github.com/gateweavehq/track/pull/684), [#685](https://github.com/gateweavehq/track/pull/685) and [#687](https://github.com/gateweavehq/track/pull/687).
+
+### If you run your own
+
+- No database migration and no new setting.
+
 ## [0.67.1] - 2027-01-01
 
 Imports keep their dates and rows, and confirming an address now takes a press.
