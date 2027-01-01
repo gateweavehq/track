@@ -34,6 +34,7 @@ describe("slugify", () => {
 		expect(slugify("Işık Yazılım")).toBe("isik-yazilim");
 		expect(slugify("Đặng Văn")).toBe("dang-van");
 		expect(slugify("Straße")).toBe("strasse");
+		expect(slugify("\u01fern")).toBe("orn");
 		expect(slugify("Søren Łukasz Æther Œuvre Þór")).toBe("soren-lukasz-aether-oeuvre-thor");
 		expect(slugify("İstanbul Ğ")).toBe("istanbul-g");
 	});
