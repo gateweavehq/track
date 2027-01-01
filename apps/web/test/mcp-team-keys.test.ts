@@ -485,6 +485,18 @@ const CASES: Record<string, () => Promise<void>> = {
 		// Copying a private link to a visible issue must not expand a key's grant.
 		await asPerson("add_comment", { key: "ENG-1", body: text.body });
 		expect(await read("ENG-1", text.path)).toMatchObject(missing);
+		// A private reference can use a full URL, a title and an equivalent filename encoding.
+		const shared = await upload("text/plain", new TextEncoder().encode("sample"));
+		await asPerson("add_comment", { key: "ENG-1", body: shared.body });
+		const issued = (await read("ENG-1", shared.path)).structuredContent as typeof address;
+		await asPerson("add_comment", {
+			key: "OPS-1",
+			body: `[private](${origin}${shared.path.replace("/agent", "/%61gent")} "report")`,
+		});
+		expect(await read("ENG-1", shared.path)).toMatchObject(missing);
+		expect(
+			(await track.fetch(issued.downloadUrl, { headers: issued.downloadHeaders })).status,
+		).toBe(404);
 		const other = text.path.replace(/^\/api\/files\/[^/]+/, "/api/files/other");
 		await asPerson("add_comment", { key: "ENG-1", body: "[other](" + other + ")" });
 		expect(await read("ENG-1", other)).toMatchObject(missing);

@@ -384,17 +384,26 @@ export function canReadAttachment(
 		select 1 from ${comments} where ${comments.issueId} = ${issues.id}
 		and ${comments.deletedAt} is null and (instr(${comments.body}, ${target}) > 0 or instr(${comments.body}, ${video}) > 0)
 	))`;
-	const hasLink = (scope: SQL) =>
+	const hasLink = (scope: SQL, reference: SQL) =>
 		!!db
 			.select({ id: issues.id })
 			.from(issues)
-			.where(and(isNull(issues.deletedAt), scope, linked))
+			.where(and(isNull(issues.deletedAt), scope, reference))
 			.limit(1)
 			.get();
-	if (!hasLink(and(eq(issues.id, issueId), teamIds && isOneOf(issues.teamId, teamIds))!))
+	if (!hasLink(and(eq(issues.id, issueId), teamIds && isOneOf(issues.teamId, teamIds))!, linked))
 		return false;
 	// Attachments have no team column. A copied link cannot override a private reference.
-	return !teamIds || !hasLink(sql`not (${isOneOf(issues.teamId, teamIds)})`);
+	if (!teamIds) return true;
+	// Only the canonical Markdown above can grant access. For denial, match the file UUID
+	// independently of the link style, host, title or filename encoding.
+	const fileId = path.split("/")[4];
+	if (!fileId) return false;
+	const mentionsFile = sql`(instr(${issues.description},${fileId}) > 0 or exists (
+		select 1 from ${comments} where ${comments.issueId} = ${issues.id}
+		and ${comments.deletedAt} is null and instr(${comments.body},${fileId}) > 0
+	))`;
+	return !hasLink(sql`not (${isOneOf(issues.teamId, teamIds)})`, mentionsFile);
 }
 
 /** A live issue by its human-readable key, such as `ENG` and 42 for `ENG-42`. */

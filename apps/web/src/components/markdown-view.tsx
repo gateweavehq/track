@@ -98,25 +98,13 @@ function MarkdownLink({
 					preload="metadata"
 					className="max-h-96 max-w-full rounded-md border bg-black"
 				/>
-				<span className="inline-flex flex-wrap items-baseline gap-x-3">
-					<a
-						href={href}
-						title={title}
-						className="font-medium text-primary underline underline-offset-2 hover:no-underline"
-					>
-						{children}
-					</a>
-					{/* Opening the video's link in a tab of its own shows nothing useful; this saves it. */}
-					{!waiting && (
-						<a
-							href={`${href}?download=1`}
-							download
-							className="text-muted-foreground text-sm underline underline-offset-2 hover:no-underline"
-						>
-							Download
-						</a>
-					)}
-				</span>
+				<a
+					href={href}
+					title={title}
+					className="font-medium text-primary underline underline-offset-2 hover:no-underline"
+				>
+					{children}
+				</a>
 				{waiting && <Waiting />}
 			</span>
 		);
