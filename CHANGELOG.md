@@ -8,6 +8,26 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.67.5] - 2027-01-01
+
+Track works from a phone, with the keyboard alone and with a screen reader.
+
+### Fixed
+
+- **On a touch screen**, the inbox's actions and the boxes that select issues are always shown.
+- **Closing a dialog** gives the focus back to what opened it, or to the section's heading when that is gone.
+- **The phone's menu** takes the focus, closes with Escape and gives the focus back.
+- **Status, assignee, priority, project and label lists** say which value is the current one, and each property button says
+  what it changes.
+- **The number of issues found** is read out as the filter changes, and so is an empty list.
+- **Search boxes and the comment box** have larger letters on a phone, so that it does not zoom in on them.
+
+All in [#695](https://github.com/gateweavehq/track/pull/695).
+
+### If you run your own
+
+- No database migration and no new setting.
+
 ## [0.67.4] - 2027-01-01
 
 Work that stops half-way is finished or counted, and late news changes nothing old.
