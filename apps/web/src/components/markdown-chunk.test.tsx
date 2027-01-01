@@ -48,3 +48,15 @@ it("renders the text once the chunk can be loaded, with one request for all text
 	await act(() => vi.advanceTimersByTimeAsync(600_000));
 	expect(load).toHaveBeenCalledTimes(3);
 });
+
+// The chunk of a build that is gone never comes: asking for ever helps nobody.
+it("stops asking for a chunk that does not come, and says to reload", async () => {
+	vi.useFakeTimers();
+	const load = vi.fn<() => Promise<typeof renderer>>().mockImplementation(failed);
+	const { default: View } = await loadMarkdownView(load);
+	const page = render(<View source={TEXT} members={new Map()} />);
+	await act(() => vi.advanceTimersByTimeAsync(3_600_000));
+	expect(load).toHaveBeenCalledTimes(6);
+	expect(page.getByText(TEXT)).toBeTruthy();
+	expect(page.getByText("Reload the page to see formatting.")).toBeTruthy();
+});
