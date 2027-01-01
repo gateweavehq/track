@@ -1,4 +1,4 @@
-import { gt } from "drizzle-orm";
+import { eq, gt } from "drizzle-orm";
 import type { Database } from "./db";
 import * as schema from "./db/schema";
 
@@ -49,8 +49,35 @@ export async function runDailyStep(
  */
 export const ALARM_NOTE_MS = 13 * 60 * 60 * 1000;
 
+/** The `job_run` row that says the request form's robot check is set up wrong. */
+const ROBOT_CHECK = "request-form-check";
+
+/** How long that note counts without another try that fails the same way. */
+export const ROBOT_CHECK_NOTE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Notes that Turnstile refused the deployment's secret, or, once it checks a token again, takes
+ * the note away. A note that cannot be kept never stops the request.
+ */
+export async function noteRobotCheck(db: Database, works: boolean): Promise<void> {
+	const { jobRun } = schema;
+	try {
+		if (works) {
+			await db.delete(jobRun).where(eq(jobRun.name, ROBOT_CHECK)).run();
+			return;
+		}
+		await db
+			.insert(jobRun)
+			.values({ name: ROBOT_CHECK, lastRunAt: Date.now(), ok: false })
+			.onConflictDoUpdate({ target: jobRun.name, set: { lastRunAt: Date.now() } })
+			.run();
+	} catch {
+		console.error("intake form: the state of the robot check could not be kept");
+	}
+}
+
 export type JobHealth = {
-	name: DailyStep | "workspace-alarm";
+	name: DailyStep | "workspace-alarm" | typeof ROBOT_CHECK;
 	ageMinutes: number | null;
 	state: "ok" | "late" | "failed";
 };
@@ -59,8 +86,9 @@ export type JobHealth = {
  * Each step's age and state: failed when its last run failed, late when it never ran or is older than
  * the cron's interval plus an hour, or twice the interval plus 15 minutes where that is sooner. The
  * first keeps a failed run that could not be recorded from reading ok for two days. After them, one
- * entry for all workspaces' alarms: failed while a step of one is noted as failing. Null when the
- * database cannot be read.
+ * entry for all workspaces' alarms: failed while a step of one is noted as failing. The request
+ * form's robot check has an entry only while its secret is noted as wrong. Null when the database
+ * cannot be read.
  */
 export async function jobsHealth(
 	db: Database,
@@ -95,6 +123,11 @@ export async function jobsHealth(
 		ageMinutes: newest ? Math.max(0, Math.floor((now - newest) / 60_000)) : null,
 		state: newest ? "failed" : "ok",
 	});
+	const check = byName.get(ROBOT_CHECK);
+	if (check && check.lastRunAt > now - ROBOT_CHECK_NOTE_MS) {
+		const ageMinutes = Math.max(0, Math.floor((now - check.lastRunAt) / 60_000));
+		jobs.push({ name: ROBOT_CHECK, ageMinutes, state: "failed" });
+	}
 	return { ok: jobs.every((job) => job.state === "ok"), jobs };
 }
 

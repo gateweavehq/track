@@ -12,7 +12,8 @@ import { db } from "./auth";
 import { readText } from "./body";
 import { schema } from "./db";
 import { demoEnabled } from "./demo/mode";
-import { limitRequests } from "./rate-limit";
+import { noteRobotCheck } from "./jobs";
+import { limitRequests, mayFileRequest } from "./rate-limit";
 import { findWorkspaceStub } from "./workspaces";
 
 const FORM_ROUTE = /^\/request\/([\w-]{1,64})\/([0-9a-f]{32})$/;
@@ -21,6 +22,15 @@ const FORM_ROUTE = /^\/request\/([\w-]{1,64})\/([0-9a-f]{32})$/;
 const MAX_FORM_BODY = 128 * 1024;
 
 const TURNSTILE_VERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+
+/** The person waits on the form while Turnstile is asked, so not for long. */
+const TURNSTILE_TIMEOUT_MS = 10_000;
+
+/** Turnstile's error codes that mean the deployment's secret is wrong, not the person's token. */
+const SECRET_ERRORS = new Set(["missing-input-secret", "invalid-input-secret"]);
+
+/** Codes that mean Turnstile did not judge the token. */
+const UNJUDGED_ERRORS = new Set(["bad-request", "internal-error"]);
 
 /** What a person types into the form. */
 export const submission = rejectArrays(
@@ -136,11 +146,27 @@ export async function handleIntakeFormRequest(request: Request): Promise<Respons
 
 	// Cloudflare sets this to the address it saw; clients cannot choose it.
 	const address = request.headers.get("cf-connecting-ip") ?? "unknown";
-	if (!(await limitRequests(address)).allowed) {
-		return formPage(429, where, values, "You have sent a lot of requests. Try again later.");
-	}
+	const tooMany = () =>
+		formPage(429, where, values, "You have sent a lot of requests. Try again later.");
+	if (!(await mayFileRequest(address))) return tooMany();
 	const token = fields.get("cf-turnstile-response") ?? "";
-	if (!(await verifyTurnstile(secret, token, address, url.hostname))) {
+	const check = await verifyTurnstile(secret, token, address, url.hostname);
+	if (check === "misconfigured") await noteRobotCheck(db, false);
+	// Any answer about the token itself, a refusal too, shows that the secret works.
+	if (check === "passed" || (check === "refused" && isAskable(token))) {
+		await noteRobotCheck(db, true);
+	}
+	// A request the check could not judge does not use up any of the address's requests.
+	if (check === "unavailable" || check === "misconfigured") {
+		return formPage(
+			503,
+			where,
+			values,
+			"Your request cannot be sent now: the check that you are a person is unavailable. Try again in some minutes.",
+		);
+	}
+	if (!(await limitRequests(address)).allowed) return tooMany();
+	if (check === "refused") {
 		return formPage(403, where, values, "We could not tell you are a person. Try again.");
 	}
 
@@ -170,9 +196,19 @@ export function describe(description: string, email: string): string | null {
 }
 
 /**
+ * What Turnstile says of a token. Only "passed" files anything: "unavailable" and
+ * "misconfigured" (the secret is wrong) say nothing about the person.
+ */
+export type RobotCheck = "passed" | "refused" | "unavailable" | "misconfigured";
+
+/** Whether a token is worth asking Turnstile about; any other is refused here. */
+function isAskable(token: string): boolean {
+	return token !== "" && token.length <= 2048;
+}
+
+/**
  * Asks Turnstile whether a token is a passed challenge, solved on this host: a token from a page
- * elsewhere that uses the same widget does not count. Each token works once. Anything but a clear
- * yes, including Turnstile being unreachable, is a no.
+ * elsewhere that uses the same widget does not count. Each token works once.
  */
 export async function verifyTurnstile(
 	secret: string,
@@ -180,24 +216,45 @@ export async function verifyTurnstile(
 	address: string,
 	hostname: string,
 	fetcher: typeof fetch = fetch,
-): Promise<boolean> {
-	if (!token || token.length > 2048) return false;
+): Promise<RobotCheck> {
+	if (!isAskable(token)) return "refused";
 	try {
 		const response = await fetcher(TURNSTILE_VERIFY, {
 			method: "POST",
 			body: new URLSearchParams({ secret, response: token, remoteip: address }),
+			signal: AbortSignal.timeout(TURNSTILE_TIMEOUT_MS),
 		});
-		if (!response.ok) return false;
-		const outcome = (await response.json()) as { success?: unknown; hostname?: unknown };
+		// An answer that cannot be read is judged by the checks below.
+		const outcome = (await response.json().catch(() => null)) as {
+			success?: unknown;
+			hostname?: unknown;
+			"error-codes"?: unknown;
+		} | null;
+		const errors = Array.isArray(outcome?.["error-codes"]) ? outcome["error-codes"] : [];
+		const wrongSecret = errors.some((code) => SECRET_ERRORS.has(code));
+		if (
+			wrongSecret ||
+			!response.ok ||
+			typeof outcome?.success !== "boolean" ||
+			errors.some((code) => UNJUDGED_ERRORS.has(code))
+		) {
+			console.error("intake form: Turnstile did not check a token", {
+				status: response.status,
+				errors,
+			});
+			return wrongSecret ? "misconfigured" : "unavailable";
+		}
 		// Cloudflare's always-pass test token names example.com, whatever page served it. Real
 		// widgets keep their host checked. Only an explicit test environment skips that check for
 		// the exact published test secret; a production copy with the same secret keeps rejecting it.
 		const alwaysPassTestKey =
 			turnstileTestMode(env) && secret === turnstileTestKeys.alwaysPass.secretKey;
-		return outcome.success === true && (alwaysPassTestKey || outcome.hostname === hostname);
+		return outcome.success && (alwaysPassTestKey || outcome.hostname === hostname)
+			? "passed"
+			: "refused";
 	} catch (error) {
 		console.error("intake form: Turnstile could not be reached", error);
-		return false;
+		return "unavailable";
 	}
 }
 

@@ -390,6 +390,8 @@ export async function startTrack(
 					},
 					outboundService: async (request: Request) => {
 						const url = new URL(request.url);
+						const answered = await standIn?.(request, url);
+						if (answered) return answered;
 						if (url.host === TURNSTILE_HOST && url.pathname === "/turnstile/v0/siteverify") {
 							const form = new URLSearchParams(await request.text());
 							const secret = form.get("secret");
@@ -412,8 +414,6 @@ export async function startTrack(
 							// Turnstile names the host the challenge was solved on.
 							return Response.json({ success, hostname: TURNSTILE_HOSTNAME });
 						}
-						const answered = await standIn?.(request, url);
-						if (answered) return answered;
 						const github = await githubStandIn(request, url);
 						if (github) return github;
 						if (url.host === RECEIVER_HOST) {
