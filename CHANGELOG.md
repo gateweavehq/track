@@ -8,6 +8,22 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.67.3] - 2027-01-01
+
+Readers, devices and mails are told apart as the docs describe.
+
+### Fixed
+
+- **A machine reader** gets members without their email addresses, as an outside read-only assistant does.
+- **Push notifications** of a browser move to another person only with that browser's keys.
+- **A mail sent to the intake** is recognized as delivered twice by its text as well as its headers.
+
+All in [#690](https://github.com/gateweavehq/track/pull/690).
+
+### If you run your own
+
+- No database migration and no new setting.
+
 ## [0.67.2] - 2027-01-01
 
 Notices reach the person they are for, and deleting, removing and automations do what they say.
