@@ -17,7 +17,12 @@ import type { MemberProfile, WebhookResult, WorkspaceLink } from "../src";
 import { advanceCycles } from "../src/cycles";
 import * as schema from "../src/db/schema";
 import { fromBase64, sealedKeyId, toBase64, webhookSealer } from "../src/webhook-secrets";
-import { claimDue, pruneDeliveries, RETRY_DELAYS_MS } from "../src/webhooks";
+import {
+	claimDue,
+	MAX_WEBHOOK_SENDS_PER_HOUR,
+	pruneDeliveries,
+	RETRY_DELAYS_MS,
+} from "../src/webhooks";
 import { freshWorkspace, holdAlarm, type Workspace } from "./client";
 import { webhookSecretSettings } from "./worker";
 
@@ -2327,5 +2332,59 @@ describe("taking back a connection", () => {
 		);
 		expect(log).toHaveLength(2);
 		expect(log.every((event) => event.actorId === null)).toBe(true);
+	});
+});
+
+describe("the sends a workspace has in an hour", () => {
+	const spend = (workspace: Workspace, sent: number, since = Date.now()) =>
+		runInDurableObject(workspace, (_, state) =>
+			state.storage.kv.put("webhook_sends", { since, sent }),
+		);
+
+	it("puts off what is over, drops nothing, and sends it in the next hour", async () => {
+		const received = receiver();
+		const workspace = await workspaceWithTeams();
+		await createHook(workspace);
+		await spend(workspace, MAX_WEBHOOK_SENDS_PER_HOUR);
+		const before = Date.now();
+		await createIssue(workspace, owner, "issue-1");
+		await vi.waitFor(async () => {
+			await runDurableObjectAlarm(workspace);
+			expect((await deliveries(workspace))[0]?.error).toMatch(/^Waiting: /);
+		});
+
+		expect(received).toHaveLength(0);
+		const [waiting] = await deliveries(workspace);
+		expect(waiting).toMatchObject({ status: "pending", attempts: 0 });
+		expect(waiting?.nextAttemptAt).toBeGreaterThan(before + 59 * 60 * 1000);
+
+		await spend(workspace, MAX_WEBHOOK_SENDS_PER_HOUR, Date.now() - 60 * 60 * 1000);
+		// The hour is over: what was put off is due.
+		await runInDurableObject(workspace, (_, state) => {
+			drizzle(state.storage, { schema })
+				.update(schema.webhookDeliveries)
+				.set({ nextAttemptAt: 0 })
+				.run();
+		});
+		await deliver(workspace);
+		expect(received).toHaveLength(1);
+		expect(await deliveries(workspace)).toMatchObject([{ status: "delivered", error: null }]);
+	});
+
+	it("sends up to the number and no further", async () => {
+		const workspace = await workspaceWithTeams();
+		const alarm = await holdAlarm(workspace);
+		await createHook(workspace);
+		await createIssue(workspace, owner, "issue-1");
+		await createIssue(workspace, owner, "issue-2");
+
+		await runInDurableObject(workspace, (_, state) => {
+			const db = drizzle(state.storage, { schema });
+			const { kv } = state.storage;
+			kv.put("webhook_sends", { since: Date.now(), sent: MAX_WEBHOOK_SENDS_PER_HOUR - 1 });
+			expect(claimDue(db, Date.now(), kv)).toHaveLength(1);
+			expect(claimDue(db, Date.now(), kv)).toHaveLength(0);
+		});
+		alarm.mockRestore();
 	});
 });

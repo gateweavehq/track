@@ -1,7 +1,9 @@
-import { isAdminRole } from "@gateweave/track-protocol";
+import { isAdminRole, type WebhookInput } from "@gateweave/track-protocol";
 import type { WorkspaceLink } from "@gateweave/track-sync-server";
 import { appOrigin, db, getAuth } from "./auth";
 import { demoEnabled } from "./demo/mode";
+import { mailer } from "./email";
+import { limitWebhookTests } from "./rate-limit";
 import { findMembership, workspaceStub } from "./workspaces";
 
 /**
@@ -16,6 +18,7 @@ export async function webhookAccess(slug: string, request: Request) {
 	return {
 		member: membership.profile,
 		admin: isAdminRole(membership.profile.role),
+		verified: session.user.emailVerified,
 		link,
 		stub: workspaceStub(membership),
 	};
@@ -26,3 +29,34 @@ export async function webhookAccess(slug: string, request: Request) {
  * URLs on their behalf.
  */
 export const webhooksEnabled = () => !demoEnabled();
+
+type Access = NonNullable<Awaited<ReturnType<typeof webhookAccess>>>;
+
+/** Adds a webhook. Where this server sends email, its admin has confirmed their address first. */
+export function addWebhook(found: Access, input: WebhookInput) {
+	if (mailer && !found.verified) {
+		return {
+			ok: false as const,
+			reason: "forbidden" as const,
+			message: "Confirm your email address before you add a webhook",
+		};
+	}
+	return found.stub.createWebhook(found.member, found.link, input);
+}
+
+/** Queues a test delivery, within the tests a workspace can ask for. */
+export async function sendTestDelivery(found: Access, id: string) {
+	// Only an admin's tests count: anyone else is refused by the workspace, and uses nothing.
+	if (found.admin) {
+		const allowance = await limitWebhookTests(found.link.id);
+		if (!allowance.allowed) {
+			const minutes = Math.ceil((allowance.retryAfter ?? 60) / 60);
+			return {
+				ok: false as const,
+				reason: "forbidden" as const,
+				message: `This workspace has sent a lot of test deliveries. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}`,
+			};
+		}
+	}
+	return found.stub.testWebhook(found.member, found.link, id);
+}

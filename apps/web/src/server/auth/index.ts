@@ -1,4 +1,5 @@
 import { env, waitUntil } from "cloudflare:workers";
+import { readText } from "../body";
 import { createDb } from "../db";
 import { demoEnabled } from "../demo/mode";
 import { mailer } from "../email";
@@ -155,8 +156,31 @@ function buildAuth() {
  * first of all, before anything in it can step in.
  */
 export async function handleAuthRequest(request: Request): Promise<Response> {
-	const checked = await checkedAuthorizeBody(await countedByWhoSentIt(request));
+	const sized = await checkedRegistrationBody(await countedByWhoSentIt(request));
+	if (sized instanceof Response) return sized;
+	const checked = await checkedAuthorizeBody(sized);
 	return checked instanceof Response ? checked : getAuth().handler(checked);
+}
+
+/**
+ * What a client registration may send. A tool's registration is a name and a few addresses, a few
+ * kilobytes at most, and every accepted one is a row in the database.
+ */
+export const MAX_REGISTRATION_BYTES = 16 * 1024;
+
+/** Reads a registration itself, so that one over the size is refused before it is parsed or stored. */
+async function checkedRegistrationBody(request: Request): Promise<Request | Response> {
+	const { pathname } = new URL(request.url);
+	if (request.method !== "POST" || !/^\/api\/auth\/oauth2\/register\/*$/.test(pathname)) {
+		return request;
+	}
+	const body = await readText(request, MAX_REGISTRATION_BYTES);
+	if (body !== null) return new Request(request, { body });
+	const message = "A client registration can be at most 16 KB";
+	return Response.json(
+		{ error: "invalid_client_metadata", error_description: message, message },
+		{ status: 413 },
+	);
 }
 
 /**

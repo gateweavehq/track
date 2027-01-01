@@ -64,3 +64,15 @@ describe("LocalLimiter", () => {
 		expect(limiter.consume("c", [rule], 0).allowed).toBe(false);
 	});
 });
+
+describe("a request that counts as several", () => {
+	const rules = [{ window: 60, max: 10 }];
+
+	it("uses that much of the allowance, and nothing when it does not fit", () => {
+		const first = take({}, rules, 0, 8);
+		expect(first.decision.allowed).toBe(true);
+		const over = take(first.allowance, rules, 0, 3);
+		expect(over.decision).toEqual({ allowed: false, retryAfter: 6 });
+		expect(take(over.allowance, rules, 0, 2).decision.allowed).toBe(true);
+	});
+});

@@ -32,6 +32,8 @@ async function setUpTrack(
 		body: JSON.stringify({ name: "Ines", email: "ines@track.test", password: "a-long-password" }),
 	});
 	const { user } = (await signUp.json()) as { user: { id: string } };
+	// A requester is emailed only from a workspace whose admin has confirmed their address.
+	await instance.db.prepare("UPDATE user SET email_verified = 1 WHERE id = ?").bind(user.id).run();
 	const cookie = signUp.headers
 		.getSetCookie()
 		.map((each) => each.split(";")[0])

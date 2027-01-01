@@ -12,8 +12,10 @@ import { invitationLink } from "../../lib/invitation-link";
 import { slugProblem } from "../../lib/slug";
 import type { Database } from "../db";
 import { schema } from "../db";
+import { VISITOR_DOMAIN } from "../demo/visitor-domain";
 import type { Mailer } from "../email/mailer";
 import { invitationEmail, passwordResetEmail, verificationEmail } from "../email/templates";
+import { toRole } from "../roles";
 import { refuseWebAddress, tellOfChangedPassword, validName, validRename } from "./account-changes";
 import { agentMembers } from "./agents";
 import { auditEventOf, isAuditedPath, type Replaced } from "./audit";
@@ -484,6 +486,7 @@ export function createAuth(config: AuthConfig) {
 					await mailer.send({
 						to: user.email,
 						...passwordResetEmail({ url: passwordResetLink(url) }),
+						allowance: "password-reset",
 					});
 				},
 				// Without email no address is ever confirmed, so there this would say nothing.
@@ -740,6 +743,12 @@ export function createAuth(config: AuthConfig) {
 					]
 				: []),
 			organization({
+				// A demo visitor gets one sandbox, made by the server. More would each be a workspace
+				// that the limits on sandboxes never counted.
+				...(config.demo && {
+					allowUserToCreateOrganization: (user: { email: string }) =>
+						!user.email.endsWith(`@${VISITOR_DOMAIN}`),
+				}),
 				invitationExpiresIn: INVITATION_LIFETIME_SECONDS,
 				// Proving the invited address is what makes an invitation safe to hold: without it,
 				// anyone with the link can sign up under that address and join. Servers without
@@ -777,7 +786,8 @@ export function createAuth(config: AuthConfig) {
 					},
 				}),
 				organizationHooks: {
-					beforeCreateOrganization: async ({ organization }) => {
+					beforeCreateOrganization: async ({ organization, user }) => {
+						await assertMayOwnAnother(config.db, user.id);
 						assertSlug(organization.slug ?? "");
 						refuseWebAddress(organization.name ?? "");
 					},
@@ -970,6 +980,26 @@ export const INVITATION_LIFETIME_SECONDS = 7 * 24 * 60 * 60;
 
 /** How long an emailed verification link works. */
 export const VERIFICATION_LIFETIME_SECONDS = 24 * 60 * 60;
+
+/**
+ * Workspaces one person can own before no more can be made: far above what anyone runs, and each
+ * is storage of its own. Those already owned, or handed over since, stay.
+ */
+export const OWNED_WORKSPACES_MAX = 20;
+
+async function assertMayOwnAnother(db: Database, userId: string) {
+	const memberships = await db
+		.select({ role: schema.member.role })
+		.from(schema.member)
+		.where(eq(schema.member.userId, userId))
+		.all();
+	const owned = memberships.filter(({ role }) => toRole(role) === "owner").length;
+	if (owned >= OWNED_WORKSPACES_MAX) {
+		throw new APIError("FORBIDDEN", {
+			message: `You own ${owned} workspaces, the most one account can. Delete one, or hand one over, to make another.`,
+		});
+	}
+}
 
 /** How many invitation emails one person can send in a day. More invitations still work as links. */
 export const INVITATION_EMAILS_PER_DAY = 100;

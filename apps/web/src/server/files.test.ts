@@ -6,7 +6,7 @@ import { handleIntakeEmail } from "./intake-email";
 // the files. Only a bucket that takes the workspace away in the middle of a write can show that, so
 // everything the two gateways reach is a stand-in.
 
-const { DOMAIN, WORKSPACE, KEY, state, files, bucket, release } = vi.hoisted(() => {
+const { DOMAIN, WORKSPACE, KEY, state, files, bucket, release, uploads } = vi.hoisted(() => {
 	const state = { deleted: false, deleteDuringPut: false };
 	const files = new Map<string, true>();
 	return {
@@ -28,6 +28,7 @@ const { DOMAIN, WORKSPACE, KEY, state, files, bucket, release } = vi.hoisted(() 
 			},
 		},
 		release: vi.fn(),
+		uploads: vi.fn(async () => ({ allowed: true, retryAfter: null as number | null })),
 	};
 });
 
@@ -53,6 +54,7 @@ vi.mock("./file-quota", () => ({
 vi.mock("./rate-limit", () => ({
 	limitEmailedReplies: async () => true,
 	limitEmailedRequests: async () => true,
+	limitUploads: uploads,
 }));
 vi.mock("./workspaces", () => ({
 	findMembershipById: async () => ({ workspaceId: WORKSPACE }),
@@ -136,5 +138,20 @@ describe("a file that arrives while its workspace is deleted", () => {
 		expect([...files.keys()]).toEqual([OLDER]);
 		expect(put).toHaveBeenCalledTimes(1);
 		expect(release).not.toHaveBeenCalled();
+	});
+});
+
+describe("the uploads a person has in a day", () => {
+	it("refuses a file past them, says how long to wait and stores nothing", async () => {
+		uploads.mockResolvedValueOnce({ allowed: false, retryAfter: 600 });
+		const stored = files.size;
+
+		const response = await upload();
+
+		expect(response.status).toBe(429);
+		expect(response.headers.get("Retry-After")).toBe("600");
+		expect(await response.text()).toContain("Try again in 10 minutes");
+		expect(files.size).toBe(stored);
+		expect(uploads).toHaveBeenLastCalledWith("maya", 5);
 	});
 });

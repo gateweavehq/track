@@ -286,3 +286,18 @@ describe("inboxDigestEmail", () => {
 		expect(email.text).toContain("5 more updates are in your inbox.");
 	});
 });
+
+describe("what a stranger typed, in the email about a decision", () => {
+	it("does not link, while a link the team wrote in its reply stays", () => {
+		const email = requestDecisionEmail({
+			workspace: "Acme",
+			team: "Support",
+			title: "Read https://evil.example/now and www.evil.example",
+			accepted: false,
+			reply: "See https://acme.example/help",
+		});
+		expect(email.subject).not.toMatch(/https:\/\/|evil\.example|www\./);
+		expect(email.text).not.toContain("evil.example");
+		expect(email.text).toContain("https://acme.example/help");
+	});
+});

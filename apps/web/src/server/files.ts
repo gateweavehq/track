@@ -14,6 +14,7 @@ import { hasConsent } from "./auth/grants";
 import { schema } from "./db";
 import { demoEnabled } from "./demo/mode";
 import { releaseFileStorage, reserveFileStorage } from "./file-quota";
+import { limitUploads } from "./rate-limit";
 import { findMembershipById } from "./workspaces";
 
 const FILE_ROUTE = /^\/api\/files\/([^/]+)\/([^/]+)\/([^/]+)$/;
@@ -108,6 +109,17 @@ async function upload(
 	// A retry sends the whole file again; when it is there already, say so before reading it.
 	const existing = await bucket.head(key);
 	if (existing) return taken(existing, userId);
+
+	const allowance = await limitUploads(userId, length);
+	if (!allowance.allowed) {
+		const wait = allowance.retryAfter ?? 60;
+		const response = error(
+			429,
+			`You have uploaded a lot today. Try again in ${Math.ceil(wait / 60)} minutes`,
+		);
+		response.headers.set("Retry-After", String(wait));
+		return response;
+	}
 
 	if (!(await reserveFileStorage(bucket, workspaceId, length))) {
 		return error(
