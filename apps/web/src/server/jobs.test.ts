@@ -146,6 +146,19 @@ it("shows a push key that cannot be read until one can", async () => {
 	expect(await entry()).toBeUndefined();
 });
 
+it("says nothing of email or push once the server no longer offers them", async () => {
+	await noteEmail(db, false);
+	await notePushKey(db, false);
+	const names = async (offers: { email: boolean; push: boolean }) =>
+		(
+			(await (await handleJobsHealth(db, false, offers)).json()) as { jobs: { name: string }[] }
+		).jobs
+			.map((job) => job.name)
+			.filter((name) => name === "email" || name === "push-key");
+	expect(await names({ email: true, push: true })).toEqual(["push-key", "email"]);
+	expect(await names({ email: false, push: false })).toEqual([]);
+});
+
 it("GET /health/jobs: 200 when all are ok, names and ages only, cached a minute; 503 without a database", async () => {
 	for (const name of DAILY_STEPS) {
 		await db.insert(schema.jobRun).values({ name, lastRunAt: Date.now(), ok: true }).run();

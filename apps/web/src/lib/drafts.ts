@@ -18,31 +18,38 @@ function inStorage<T>(read: (storage: Storage) => T): T | undefined {
 	}
 }
 
+/** What storage did not take, for as long as this page lives. */
+const held = new Map<string, string>();
+
 export function readDraft(userId: string, name: string): string | undefined {
+	const kept = held.get(keyOf(userId, name));
+	if (kept) return kept;
 	return inStorage((storage) => storage.getItem(keyOf(userId, name)) ?? undefined);
 }
 
 /** Empty text is no draft. */
 export function writeDraft(userId: string, name: string, text: string): void {
-	inStorage((storage) => {
-		if (text) storage.setItem(keyOf(userId, name), text);
-		else storage.removeItem(keyOf(userId, name));
+	const key = keyOf(userId, name);
+	const stored = inStorage((storage) => {
+		if (text) storage.setItem(key, text);
+		else storage.removeItem(key);
+		return true;
 	});
+	if (stored || !text) held.delete(key);
+	else held.set(key, text);
 }
 
 /** The names of this person's drafts that start with `start`. */
 export function draftNames(userId: string, start: string): string[] {
 	const prefix = keyOf(userId, "");
-	return (
-		inStorage((storage) =>
-			Object.keys(storage)
-				.filter((key) => key.startsWith(prefix + start))
-				.map((key) => key.slice(prefix.length)),
-		) ?? []
-	);
+	const stored = inStorage((storage) => Object.keys(storage)) ?? [];
+	return [...new Set([...stored, ...held.keys()])]
+		.filter((key) => key.startsWith(prefix + start))
+		.map((key) => key.slice(prefix.length));
 }
 
 export function forgetDrafts(): void {
+	held.clear();
 	inStorage((storage) => {
 		for (const key of Object.keys(storage)) {
 			if (key.startsWith(PREFIX)) storage.removeItem(key);

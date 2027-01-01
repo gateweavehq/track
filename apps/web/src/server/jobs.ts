@@ -140,6 +140,8 @@ export async function jobsHealth(
 	steps: readonly DailyStep[],
 	intervalMinutes: number,
 	now = Date.now(),
+	/** What this server does not offer now: a fault noted while it did is no fault any more. */
+	off: readonly string[] = [],
 ): Promise<{ ok: boolean; jobs: JobHealth[] } | null> {
 	let rows: Array<{ name: string; lastRunAt: number; ok: boolean }>;
 	let notes: Array<{ failedAt: number }>;
@@ -170,6 +172,7 @@ export async function jobsHealth(
 	});
 	for (const name of [ROBOT_CHECK, PUSH_KEY, EMAIL] as const) {
 		const note = byName.get(name);
+		if (off.includes(name)) continue;
 		if (!note || note.lastRunAt <= now - (note.ok ? EMAIL_SHOWN_MS : ROBOT_CHECK_NOTE_MS)) continue;
 		const ageMinutes = Math.max(0, Math.floor((now - note.lastRunAt) / 60_000));
 		jobs.push({ name, ageMinutes, state: "failed" });
@@ -178,9 +181,16 @@ export async function jobsHealth(
 }
 
 /** GET /health/jobs: public, no cookies, cached for a minute; 503 with an empty list without a database. */
-export async function handleJobsHealth(db: Database, demo: boolean): Promise<Response> {
+export async function handleJobsHealth(
+	db: Database,
+	demo: boolean,
+	offers: { email: boolean; push: boolean } = { email: true, push: !demo },
+): Promise<Response> {
 	const steps = demo ? DAILY_STEPS : DAILY_STEPS.filter((step) => step !== "demo-cleanup");
-	const health = await jobsHealth(db, steps, demo ? 10 : 24 * 60);
+	const health = await jobsHealth(db, steps, demo ? 10 : 24 * 60, Date.now(), [
+		...(offers.email ? [] : [EMAIL]),
+		...(offers.push ? [] : [PUSH_KEY]),
+	]);
 	const body = health ?? { ok: false, jobs: [] };
 	return Response.json(body, {
 		status: body.ok ? 200 : 503,

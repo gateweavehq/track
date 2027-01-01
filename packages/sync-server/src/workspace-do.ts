@@ -2583,7 +2583,7 @@ export class WorkspaceDO extends DurableObject {
 		const task = this.#mutationQueue.then(async () => {
 			if (!from) return apply();
 			if (this.#stalled.has(from)) throw new ChangeWaits();
-			const key = `${clientId}:${mutationId}`;
+			const key = JSON.stringify([clientId, mutationId]);
 			try {
 				const result = await apply();
 				this.#changeSettled(key);
