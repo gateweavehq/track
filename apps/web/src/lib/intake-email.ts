@@ -35,21 +35,17 @@ export function parseIntakeAddress(to: string, domain: string): IntakeAddress | 
 }
 
 /**
- * Whether a message was sent by a machine on its own, such as an out-of-office reply, a bounce
- * or a mailing list. Such mail files no request: a vacation reply to every person who wrote
- * would fill a team's intake.
+ * Whether a message was sent by a machine on its own, such as an out-of-office reply or a bounce.
+ * Such mail files no request: a vacation reply to every person who wrote would fill a team's
+ * intake, and answering one could start a loop. List headers alone do not count: a support
+ * address that is a group, and many helpdesk tools, add them to mail a person wrote.
  */
 export function isAutomated(headers: Headers): boolean {
 	const auto = headers.get("auto-submitted")?.trim().toLowerCase();
 	if (auto && auto !== "no") return true;
 	const precedence = headers.get("precedence")?.trim().toLowerCase();
-	if (precedence && ["bulk", "junk", "list", "auto_reply"].includes(precedence)) return true;
-	return (
-		headers.has("x-autoreply") ||
-		headers.has("x-autorespond") ||
-		headers.has("list-id") ||
-		headers.has("list-unsubscribe")
-	);
+	if (precedence && ["bulk", "junk", "auto_reply"].includes(precedence)) return true;
+	return headers.has("x-autoreply") || headers.has("x-autorespond");
 }
 
 /**

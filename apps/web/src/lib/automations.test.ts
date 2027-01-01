@@ -5,6 +5,7 @@ import {
 	closeTarget,
 	dueToArchive,
 	dueToClose,
+	lastCommentAt,
 	monthsLabel,
 } from "./automations";
 
@@ -70,6 +71,18 @@ describe("team automations", () => {
 		const noCanceled = statuses.filter((status) => status.category !== "canceled");
 		expect(closeTarget(noCanceled)).toBeUndefined();
 		expect(dueToClose(issues, noCanceled, 3, NOW)).toEqual([]);
+	});
+
+	// A comment touches its issue, as on the server: one still discussed is not untouched.
+	it("leave out an issue people still comment on, for closing and for archiving", () => {
+		const recent = NOW - 86_400_000;
+		const commented = lastCommentAt([
+			{ issueId: "backlog-old", createdAt: recent },
+			{ issueId: "done-old", createdAt: recent },
+			{ issueId: "todo-old", createdAt: NOW - 400 * 86_400_000 },
+		]);
+		expect(ids(dueToClose(issues, statuses, 3, NOW, commented))).toEqual(["todo-old"]);
+		expect(ids(dueToArchive(issues, statuses, 3, NOW, commented))).toEqual(["canceled-old"]);
 	});
 
 	it("keep an issue due past the end of a shorter month", () => {

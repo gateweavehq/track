@@ -56,7 +56,22 @@ describe("isAutomated", () => {
 		expect(isAutomated(new Headers({ "Auto-Submitted": "no" }))).toBe(false);
 		expect(isAutomated(new Headers({ "Auto-Submitted": "auto-replied" }))).toBe(true);
 		expect(isAutomated(new Headers({ Precedence: "bulk" }))).toBe(true);
-		expect(isAutomated(new Headers({ "List-Id": "<news.example.com>" }))).toBe(true);
+		expect(isAutomated(new Headers({ "X-Autoreply": "yes" }))).toBe(true);
+	});
+
+	it("files mail forwarded from a group support address, or sent with a helpdesk's list headers", () => {
+		expect(
+			isAutomated(new Headers({ "List-Id": "<support.example.com>", Precedence: "list" })),
+		).toBe(false);
+		expect(
+			isAutomated(new Headers({ "List-Unsubscribe": "<mailto:leave@helpdesk.example>" })),
+		).toBe(false);
+		// A bounce or an automatic answer on a list still files nothing, so no loop starts.
+		expect(
+			isAutomated(
+				new Headers({ "List-Id": "<support.example.com>", "Auto-Submitted": "auto-replied" }),
+			),
+		).toBe(true);
 		expect(isAutomated(new Headers({ "X-Autoreply": "yes" }))).toBe(true);
 	});
 });

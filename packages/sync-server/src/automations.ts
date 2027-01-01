@@ -5,7 +5,7 @@ import {
 	monthsPassed,
 	SYSTEM_ACTOR_ID,
 } from "@gateweave/track-protocol";
-import { and, asc, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { recordActivity } from "./activity";
 import { syncArchive } from "./archive";
 import * as schema from "./db/schema";
@@ -196,10 +196,39 @@ function untouched(
 	const due: schema.IssueRow[] = [];
 	for (let offset = 0; due.length < limit; offset += AUTOMATION_BATCH) {
 		const page = candidates.offset(offset).all();
-		due.push(...page.filter((issue) => monthsPassed(issue.updatedAt, months, now)));
+		// A comment touches its issue too: one still discussed is not untouched.
+		const commented = lastCommentAt(
+			db,
+			page.map((issue) => issue.id),
+		);
+		due.push(
+			...page.filter((issue) =>
+				monthsPassed(Math.max(issue.updatedAt, commented.get(issue.id) ?? 0), months, now),
+			),
+		);
 		if (page.length < AUTOMATION_BATCH) break;
 	}
 	return due.slice(0, limit);
+}
+
+/** When each of these issues last got a live comment, in one query whatever their number. */
+function lastCommentAt(db: Db, issueIds: string[]): Map<string, number> {
+	if (issueIds.length === 0) return new Map();
+	const rows = db
+		.select({
+			issueId: schema.comments.issueId,
+			at: sql<number>`max(${schema.comments.createdAt})`,
+		})
+		.from(schema.comments)
+		.where(
+			and(
+				isNull(schema.comments.deletedAt),
+				sql`${schema.comments.issueId} IN (SELECT value FROM json_each(${JSON.stringify(issueIds)}))`,
+			),
+		)
+		.groupBy(schema.comments.issueId)
+		.all();
+	return new Map(rows.map((row) => [row.issueId, Number(row.at)]));
 }
 
 function setDue(db: Db, at: number): void {
