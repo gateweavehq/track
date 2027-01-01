@@ -24,6 +24,14 @@ const STATE_WORD: Record<BoardRow["state"], string> = {
 	attention: "Needs attention",
 };
 
+const TURKISH_STATE: typeof STATE_WORD = {
+	ok: "Tamam",
+	working: "Çalışıyor",
+	waiting: "Bekliyor",
+	attention: "Bakılmalı",
+};
+type BoardContext = { lang: StatusBoard["lang"]; now: number };
+
 const STATE_STYLE: Record<BoardRow["state"], string> = {
 	ok: "border-border text-muted-foreground",
 	working: "border-blue-500/50 text-blue-700 dark:text-blue-300",
@@ -43,13 +51,13 @@ function orderedRows(rows: BoardRow[]): BoardRow[] {
 		.map(({ row }) => row);
 }
 
-function Row({ row }: { row: BoardRow }) {
+function Row({ row, lang, now }: { row: BoardRow } & BoardContext) {
 	const body = (
 		<>
 			<span
 				className={`mt-0.5 inline-block shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide ${STATE_STYLE[row.state]}`}
 			>
-				{STATE_WORD[row.state]}
+				{(lang === "tr" ? TURKISH_STATE : STATE_WORD)[row.state]}
 			</span>
 			<span className="min-w-0 flex-1">
 				<span className="block break-words">{row.title}</span>
@@ -58,7 +66,9 @@ function Row({ row }: { row: BoardRow }) {
 				)}
 				{row.since !== undefined && (
 					<span className="mt-0.5 block text-muted-foreground text-xs tabular-nums">
-						since {formatRelative(row.since)}
+						{lang === "tr"
+							? formatRelative(row.since, now, lang) + " başladı"
+							: "since " + formatRelative(row.since, now)}
 					</span>
 				)}
 			</span>
@@ -82,7 +92,7 @@ function Row({ row }: { row: BoardRow }) {
 	);
 }
 
-function Section({ section }: { section: BoardSection }) {
+function Section({ section, lang, now }: { section: BoardSection } & BoardContext) {
 	const [all, setAll] = useState(false);
 	const rows = orderedRows(section.rows);
 	const shown = all ? rows : rows.slice(0, BOARD_FIRST_ROWS);
@@ -91,13 +101,19 @@ function Section({ section }: { section: BoardSection }) {
 			<h4 className="px-3 pt-2 font-medium text-muted-foreground text-xs">{section.title}</h4>
 			<ul className="divide-y divide-border/50">
 				{shown.map((row, n) => (
-					<Row key={`${row.title}-${row.since ?? n}`} row={row} />
+					<Row key={`${row.title}-${row.since ?? n}`} row={row} lang={lang} now={now} />
 				))}
 			</ul>
 			{rows.length > BOARD_FIRST_ROWS && (
 				<div className="px-3 pb-2">
 					<Button variant="ghost" size="sm" onClick={() => setAll(!all)}>
-						{all ? "Show fewer" : `Show all ${rows.length}`}
+						{lang === "tr"
+							? all
+								? "Daha az göster"
+								: "Tümünü göster (" + rows.length + ")"
+							: all
+								? "Show fewer"
+								: `Show all ${rows.length}`}
 					</Button>
 				</div>
 			)}
@@ -121,11 +137,11 @@ function Board({
 	const [removing, setRemoving] = useState(false);
 	const old = now - board.asOf > BOARD_OLD_AFTER_MS;
 	return (
-		<div className="overflow-hidden rounded-lg border">
+		<div lang={board.lang} className="overflow-hidden rounded-lg border">
 			<div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 px-3 py-2">
 				<h3 className="min-w-0 flex-1 basis-40 break-words font-medium text-sm">{board.title}</h3>
 				<span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-					{formatRelative(board.asOf, now)}
+					{formatRelative(board.asOf, now, board.lang)}
 				</span>
 				{admin && (
 					<Button
@@ -142,13 +158,15 @@ function Board({
 							}
 						}}
 					>
-						Remove
+						{board.lang === "tr" ? "Kaldır" : "Remove"}
 					</Button>
 				)}
 			</div>
 			{old && (
 				<p className="border-t px-3 py-1.5 text-amber-700 text-xs dark:text-amber-300">
-					This board may be old: nothing has posted it for over half an hour.
+					{board.lang === "tr"
+						? "Bu tablo eski olabilir: yarım saatten uzun süredir yeni bilgi gelmedi."
+						: "This board may be old: nothing has posted it for over half an hour."}
 				</p>
 			)}
 			<div>
@@ -156,6 +174,8 @@ function Board({
 					<Section
 						key={`${section.title}-${section.rows.length}-${section.rows[0]?.title ?? "empty"}`}
 						section={section}
+						lang={board.lang}
+						now={now}
 					/>
 				))}
 			</div>

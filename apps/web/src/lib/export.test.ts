@@ -23,6 +23,7 @@ import {
 	issuesToCsv,
 	workspaceToJson,
 } from "./export";
+import { readJsonImport } from "./import/json";
 
 const eng: Team = {
 	id: "t1",
@@ -437,6 +438,7 @@ describe("workspaceToJson", () => {
 		const boards = [
 			{
 				key: "nightly",
+				lang: "tr" as const,
 				title: "Nightly import",
 				asOf: 1,
 				sections: [{ title: "Steps", rows: [{ state: "ok" as const, title: "r" }] }],
@@ -446,6 +448,7 @@ describe("workspaceToJson", () => {
 		const withBoards = { ...full, statusBoards: boards };
 		const whole = JSON.parse(workspaceToJson(withBoards));
 		expect(whole.statusBoards).toEqual(boards);
+		expect(readJsonImport(workspaceToJson(withBoards)).source.statusBoards).toEqual(boards);
 		const oneTeam = JSON.parse(workspaceToJson(withBoards, "t1"));
 		expect(oneTeam).not.toHaveProperty("statusBoards");
 	});

@@ -46,6 +46,19 @@ async function setup() {
 }
 
 describe("putStatusBoard", () => {
+	it("retains supported languages, rejects unknown values and accepts legacy boards", async () => {
+		const workspace = await setup();
+		for (const lang of ["en", "tr"]) {
+			expect((await workspace.putStatusBoard("news", board({ lang, sections: [] }))).status).toBe(
+				200,
+			);
+			expect((await workspace.readStatusBoards(owner))?.[0]).toMatchObject({ lang, sections: [] });
+		}
+		expect((await workspace.putStatusBoard("news", board({ lang: "fr" }))).status).toBe(400);
+		expect((await workspace.readStatusBoards(owner))?.[0]?.lang).toBe("tr");
+		expect((await workspace.putStatusBoard("news", board())).status).toBe(200);
+		expect((await workspace.readStatusBoards(owner))?.[0]).not.toHaveProperty("lang");
+	});
 	it("writes a board whole and replaces it whole", async () => {
 		const workspace = await setup();
 		expect((await workspace.putStatusBoard("nightly", board())).status).toBe(200);
@@ -176,12 +189,13 @@ describe("the moments of a board", () => {
 describe("restoreStatusBoards", () => {
 	it("restores what an export carried, dropping what fails the shape, admins only", async () => {
 		const workspace = await setup();
-		const good = { key: "nightly", ...board() };
+		const good = { key: "nightly", ...board({ lang: "tr" }) };
 		const bad = { key: "bad", title: "x" };
 		const named = { key: "not a key/../x", ...board() };
 		const answer = await workspace.restoreStatusBoards(owner, [good, bad, named]);
 		expect(answer).toEqual({ restored: 1, dropped: 2 });
 		expect((await workspace.readStatusBoards(owner))?.map((b) => b.key)).toEqual(["nightly"]);
+		expect((await workspace.readStatusBoards(owner))?.[0]?.lang).toBe("tr");
 		// A plain member restores nothing.
 		const refuse = await workspace.restoreStatusBoards(member, [good]);
 		expect(refuse.restored).toBe(0);

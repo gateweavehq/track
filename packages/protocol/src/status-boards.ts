@@ -40,6 +40,7 @@ export const boardSection = v.object({
 export type BoardSection = v.InferOutput<typeof boardSection>;
 
 export const boardPost = v.object({
+	lang: v.optional(v.picklist(["en", "tr"])),
 	title: v.pipe(v.string(), v.minLength(1), v.maxLength(BOARD_TITLE_LENGTH)),
 	asOf: moment,
 	sections: v.pipe(v.array(boardSection), v.maxLength(SECTIONS_PER_BOARD)),
@@ -47,10 +48,7 @@ export const boardPost = v.object({
 export type BoardPost = v.InferOutput<typeof boardPost>;
 
 /** What a member reads of one board. */
-export interface StatusBoard {
+export interface StatusBoard extends BoardPost {
 	key: string;
-	title: string;
-	asOf: number;
-	sections: BoardSection[];
 	updatedAt: number;
 }
