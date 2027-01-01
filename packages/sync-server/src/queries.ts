@@ -370,6 +370,32 @@ export function findIssueRowById(db: Db, id: string): schema.IssueRow | undefine
 		.get();
 }
 
+/** Check current links in one workspace snapshot before reading the bucket. */
+export function canReadAttachment(
+	db: Db,
+	issueId: string,
+	path: string,
+	teamIds?: readonly string[],
+): boolean {
+	const { issues, comments } = schema;
+	const target = "](" + path + ")";
+	const linked = sql`(instr(${issues.description}, ${target}) > 0 or exists (
+		select 1 from ${comments} where ${comments.issueId} = ${issues.id}
+		and ${comments.deletedAt} is null and instr(${comments.body}, ${target}) > 0
+	))`;
+	const hasLink = (scope: SQL) =>
+		!!db
+			.select({ id: issues.id })
+			.from(issues)
+			.where(and(isNull(issues.deletedAt), scope, linked))
+			.limit(1)
+			.get();
+	if (!hasLink(and(eq(issues.id, issueId), teamIds && isOneOf(issues.teamId, teamIds))!))
+		return false;
+	// Attachments have no team column. A copied link cannot override a private reference.
+	return !teamIds || !hasLink(sql`not (${isOneOf(issues.teamId, teamIds)})`);
+}
+
 /** A live issue by its human-readable key, such as `ENG` and 42 for `ENG-42`. */
 export function findIssueByKey(db: Db, teamKey: string, number: number): Issue | undefined {
 	const row = findIssueRowByKey(db, teamKey, number);

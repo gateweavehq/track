@@ -17,6 +17,76 @@ import { releaseFileStorage, reserveFileStorage } from "./file-quota";
 import { limitUploads } from "./rate-limit";
 import { findMembershipById } from "./workspaces";
 
+export type AttachmentRead =
+	| { type: "text"; text: string }
+	| { type: "error"; text: string }
+	| { type: "image"; mimeType: string; data: string };
+const READ_LIMIT = 1024 * 1024;
+const TEXT_TYPES = new Set(["text/plain", "text/markdown", "text/csv", "application/json"]);
+
+function matchesImage(type: string, bytes: Uint8Array): boolean {
+	const header = String.fromCharCode(...bytes.subarray(0, 12));
+	switch (type) {
+		case "image/png":
+			return header.startsWith("\x89PNG\r\n\x1a\n");
+		case "image/jpeg":
+			return header.startsWith("\xff\xd8\xff");
+		case "image/gif":
+			return header.startsWith("GIF87a") || header.startsWith("GIF89a");
+		case "image/webp":
+			return header.startsWith("RIFF") && header.endsWith("WEBP");
+		default:
+			return false;
+	}
+}
+
+export async function readAttachment(
+	workspaceId: string,
+	path: string,
+	visible: () => Promise<boolean>,
+): Promise<AttachmentRead | null> {
+	const match = FILE_ROUTE.exec(path);
+	const fileId = match?.[2];
+	const name = decoded(match?.[3] ?? "");
+	if (
+		!fileId ||
+		!isFileId(fileId) ||
+		!name ||
+		attachmentName(name) !== name ||
+		attachmentPath(workspaceId, fileId, name) !== path ||
+		!env.FILES ||
+		!(await visible())
+	)
+		return null;
+	const object = await env.FILES.get(`${workspaceId}/${fileId}/${name}`, {
+		range: { offset: 0, length: READ_LIMIT + 1 },
+	});
+	if (!object) return null;
+	if (object.size > READ_LIMIT) {
+		await object.body.cancel();
+		return { type: "error", text: "The file exceeds the 1 MiB limit." };
+	}
+	const mimeType = mediaType(object.httpMetadata?.contentType ?? null);
+	const bytes = new Uint8Array(await object.arrayBuffer());
+	const unsupported = {
+		type: "error",
+		text: "This file is unsupported. Use UTF-8 text or a supported image.",
+	} as const;
+	if (TEXT_TYPES.has(mimeType)) {
+		try {
+			const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+			return text.includes("\0") ? unsupported : { type: "text", text };
+		} catch {
+			return unsupported;
+		}
+	}
+	if (!matchesImage(mimeType, bytes)) return unsupported;
+	let binary = "";
+	for (let offset = 0; offset < bytes.length; offset += 8192)
+		binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+	return { type: "image", mimeType, data: btoa(binary) };
+}
+
 const FILE_ROUTE = /^\/api\/files\/([^/]+)\/([^/]+)\/([^/]+)$/;
 
 /** Said with 501: trying again does not help, so no browser keeps trying. */

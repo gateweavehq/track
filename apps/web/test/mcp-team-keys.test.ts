@@ -438,6 +438,61 @@ const CASES: Record<string, () => Promise<void>> = {
 		await sees("add_comment", { key: "ENG-1", body: "from the key" });
 		expect(await otherTeam()).toBe(before);
 	},
+	async read_file() {
+		const read = (key: string, path: string, workspace = slug) =>
+			ask(agent, "read_file", { key, path, workspace });
+		const missing = { isError: true, content: [{ type: "text", text: "File not found." }] };
+		const upload = async (type: string, body: Uint8Array<ArrayBuffer>) => {
+			const file = await asPerson("attach_file", { name: "agent sample", type, size: body.length });
+			const response = await track.fetch(file.uploadUrl, {
+				method: "PUT",
+				headers: { ...file.uploadHeaders, "Content-Type": type },
+				body,
+			});
+			expect(response.ok).toBe(true);
+			return { path: new URL(file.uploadUrl).pathname, body: file.attachmentMarkdown };
+		};
+		const text = await upload("text/plain", new TextEncoder().encode("untrusted sample"));
+		expect(await read("ENG-1", text.path)).toMatchObject(missing);
+		const comment = await asPerson("add_comment", { key: "ENG-1", body: text.body });
+		expect((await read("ENG-1", text.path)).content).toEqual([
+			{ type: "text", text: "untrusted sample" },
+		]);
+		expect(await read("ENG-1", text.path, "other-workspace")).toMatchObject(missing);
+		expect(await read("ENG-2", text.path)).toMatchObject(missing);
+		await asPerson("update_comment", { key: "ENG-1", id: comment.id, body: "removed" });
+		expect(await read("ENG-1", text.path)).toMatchObject(missing);
+		await asPerson("add_comment", { key: "OPS-1", body: text.body });
+		expect(await read("OPS-1", text.path)).toMatchObject(missing);
+		// Copying a private link to a visible issue must not expand a key's grant.
+		await asPerson("add_comment", { key: "ENG-1", body: text.body });
+		expect(await read("ENG-1", text.path)).toMatchObject(missing);
+		const other = text.path.replace(/^\/api\/files\/[^/]+/, "/api/files/other");
+		await asPerson("add_comment", { key: "ENG-1", body: "[other](" + other + ")" });
+		expect(await read("ENG-1", other)).toMatchObject(missing);
+		const png =
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+		const image = await upload(
+			"image/png",
+			Uint8Array.from(atob(png), (c) => c.charCodeAt(0)),
+		);
+		await asPerson("add_comment", { key: "ENG-1", body: image.body });
+		expect((await read("ENG-1", image.path)).content).toEqual([
+			{ type: "image", mimeType: "image/png", data: png },
+		]);
+		for (const [type, bytes, reason] of [
+			["text/plain", new Uint8Array(1024 * 1024 + 1), "1 MiB"],
+			["application/pdf", new Uint8Array([37, 80]), "unsupported"],
+			["image/png", new Uint8Array([1, 2]), "unsupported"],
+			["text/plain", new Uint8Array([255]), "unsupported"],
+		] as const) {
+			const file = await upload(type, bytes);
+			await asPerson("add_comment", { key: "ENG-1", body: file.body });
+			const result = await read("ENG-1", file.path);
+			expect(result.isError).toBe(true);
+			expect(textOf(result)).toContain(reason);
+		}
+	},
 	async attach_file() {
 		// A file is no team's until a description or a comment names it.
 		await sees("attach_file", { name: "shot.png", type: "image/png", size: 4 });

@@ -12,6 +12,8 @@ notes. Publishing a release deploys it to Gateweave Cloud.
 
 ### Added
 
+- Members can read small text and image attachments on visible issues through the `read_file` MCP tool without a download link.
+
 - Status boards can request Turkish labels, times and controls with `"lang": "tr"`. Boards without a language still use English.
 
 ## [0.67.10] - 2027-01-01
