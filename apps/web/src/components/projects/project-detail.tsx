@@ -13,7 +13,7 @@ import { isAdmin, useMyRole, useWorkspace } from "#/components/workspace/context
 import { formatDay } from "#/lib/dates";
 import { send } from "#/lib/mutations";
 import { isOverdue, progressPercent, projectProgress } from "#/lib/projects";
-import { useAllProjectIssues, useMembersById, useStatuses } from "#/lib/queries";
+import { useAllProjectIssues, useMembersById, useProjectUpdates, useStatuses } from "#/lib/queries";
 import { cn } from "#/lib/utils";
 import { PROJECT_STATUS_META, ProjectStatusIcon } from "./meta";
 
@@ -146,6 +146,7 @@ export function DeleteProjectButton({
 	const navigate = useNavigate();
 	const { slug } = useWorkspace();
 	const [confirming, setConfirming] = useState(false);
+	const updates = useProjectUpdates(project.id).length;
 	const admin = isAdmin(useMyRole());
 	if (!admin) return null;
 
@@ -178,6 +179,8 @@ export function DeleteProjectButton({
 					{issueCount === 0
 						? "The project will be deleted for everyone in the workspace."
 						: `The project will be deleted for everyone in the workspace. Its ${issueCount === 1 ? "issue stays" : `${issueCount} issues stay`}, without a project.`}
+					{updates > 0 &&
+						` Its ${updates === 1 ? "project update is" : `${updates} project updates are`} deleted with it.`}
 				</ConfirmDialog>
 			)}
 		</>

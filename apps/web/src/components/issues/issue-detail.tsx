@@ -630,7 +630,8 @@ function DeleteIssueDialog({
 				<DialogHeader>
 					<DialogTitle>Delete {key}?</DialogTitle>
 					<DialogDescription>
-						“{issue.title}” will be deleted for everyone in the workspace.
+						“{issue.title}” will be deleted for everyone in the workspace. Attached files stay
+						stored, and members of the workspace can still open their links.
 					</DialogDescription>
 				</DialogHeader>
 				<DialogFooter className="gap-2">

@@ -11,6 +11,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "#/components/ui/dialog";
+import { ConfirmDialog } from "#/components/workspace/confirm-dialog";
 import { useWorkspace } from "#/components/workspace/context";
 import { getIntakeOptions, intakeFormUrl } from "#/lib/intake";
 import { intakeAddress } from "#/lib/intake-email";
@@ -153,6 +154,7 @@ export function IntakeChannelsDialog({
 					on={team.intakeForm}
 					offText="The form is off."
 					renewLabel="New link"
+					thing="form link"
 					unavailable={
 						options?.forms === false &&
 						"This server takes no requests through forms until its admin sets Turnstile's keys (TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY). See the self-hosting guide."
@@ -167,6 +169,7 @@ export function IntakeChannelsDialog({
 					on={team.intakeEmail}
 					offText="The address is off."
 					renewLabel="New address"
+					thing="intake address"
 					unavailable={
 						options !== null &&
 						domain === null &&
@@ -187,6 +190,7 @@ function Channel({
 	on,
 	offText,
 	renewLabel,
+	thing,
 	unavailable,
 	onTurn,
 }: {
@@ -197,10 +201,13 @@ function Channel({
 	on: boolean;
 	offText: string;
 	renewLabel: string;
+	/** What is retired by a new one or by turning this off. */
+	thing: string;
 	unavailable: ReactNode;
 	onTurn: (on: boolean) => void;
 }) {
 	const heading = useId();
+	const [asking, setAsking] = useState<"renew" | "off" | null>(null);
 
 	async function copy() {
 		if (!value) return;
@@ -225,10 +232,10 @@ function Channel({
 					{on ? (
 						<>
 							{/* Keyed, so no button turns into another and fades between their colors. */}
-							<Button key="renew" variant="ghost" size="sm" onClick={() => onTurn(true)}>
+							<Button key="renew" variant="ghost" size="sm" onClick={() => setAsking("renew")}>
 								{renewLabel}
 							</Button>
-							<Button key="off" variant="outline" size="sm" onClick={() => onTurn(false)}>
+							<Button key="off" variant="outline" size="sm" onClick={() => setAsking("off")}>
 								Turn off
 							</Button>
 						</>
@@ -267,6 +274,16 @@ function Channel({
 				<p className="text-xs text-muted-foreground">
 					A new one retires this one, as turning it off does.
 				</p>
+			)}
+			{asking && (
+				<ConfirmDialog
+					title={asking === "off" ? `Turn off the ${thing}?` : `Replace the ${thing}?`}
+					confirmLabel={asking === "off" ? "Turn off" : renewLabel}
+					onConfirm={() => onTurn(asking === "renew")}
+					onClose={() => setAsking(null)}
+				>
+					The current {thing} stops working at once and never comes back.
+				</ConfirmDialog>
 			)}
 		</section>
 	);

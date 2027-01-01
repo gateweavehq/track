@@ -39,6 +39,7 @@ import { formatFullDay, formatShortDay } from "#/lib/dates";
 import { send } from "#/lib/mutations";
 import { useActiveMembers, useMembersById, useTeams, useTemplates } from "#/lib/queries";
 import { repeatLabel, sameRepeat } from "#/lib/templates";
+import { StoppedRules } from "./stopped-rules";
 
 const SELECT =
 	"flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:text-sm";
@@ -159,7 +160,8 @@ export function TemplatesSettings() {
 					}}
 					onClose={() => setDeleting(null)}
 				>
-					Issues made from it stay as they are.
+					Issues made from it stay as they are.{deleting.repeat && " Its schedule ends too."}
+					<StoppedRules use={{ kind: "template", id: deleting.id }} />
 				</ConfirmDialog>
 			)}
 		</section>

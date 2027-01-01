@@ -36,6 +36,7 @@ import { authClient } from "#/lib/auth-client";
 import { formatDateTime, formatRelative, formatShortDate } from "#/lib/dates";
 import { send } from "#/lib/mutations";
 import { useMembersById, useTeams } from "#/lib/queries";
+import { StoppedRules } from "./stopped-rules";
 
 /** A key just made, shown once. */
 interface NewKey {
@@ -491,6 +492,7 @@ function AgentRow({ agent, onNewKey }: { agent: AgentInfo; onNewKey: (key: NewKe
 					onClose={() => setAction(null)}
 				>
 					Its keys stop working right away. Issues it created or was assigned keep its name.
+					<StoppedRules use={{ kind: "member", id: agent.id }} />
 				</ConfirmDialog>
 			)}
 			{action === "rename" && <RenameAgentDialog agent={agent} onClose={() => setAction(null)} />}

@@ -9,6 +9,7 @@ import {
 	selectClass,
 	shownKey,
 } from "#/components/settings/source-form";
+import { KeyList, type SourceKey } from "#/components/settings/source-keys";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { isAdmin, useMyRole } from "#/components/workspace/context";
@@ -24,8 +25,6 @@ export const Route = createFileRoute("/$workspace/settings/sources")({
 	},
 	component: SourcesPage,
 });
-
-type SourceKey = { id: string; start: string; sourceId: string };
 
 function SourcesPage() {
 	const { workspace } = Route.useParams();
@@ -186,23 +185,5 @@ function SourceRow({ source, keys, run }: { source: Source; keys: SourceKey[]; r
 				Make key
 			</Button>
 		</section>
-	);
-}
-
-function KeyList({ keys, run }: { keys: SourceKey[]; run: Run }) {
-	return (
-		<ul>
-			{keys.map((key) => (
-				<li key={key.id} className="flex items-center gap-3">
-					<code>{key.start}…</code>
-					<Button
-						variant="ghost"
-						onClick={() => run({ kind: "revokeKey", id: key.sourceId, keyId: key.id })}
-					>
-						Revoke
-					</Button>
-				</li>
-			))}
-		</ul>
 	);
 }

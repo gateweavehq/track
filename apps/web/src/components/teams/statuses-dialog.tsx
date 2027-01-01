@@ -12,6 +12,7 @@ import { ArrowDown, ArrowUp, Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useId, useMemo, useState } from "react";
 import * as v from "valibot";
 import { StatusIcon } from "#/components/issues/meta";
+import { StoppedRules } from "#/components/settings/stopped-rules";
 import { Button } from "#/components/ui/button";
 import {
 	Dialog,
@@ -424,6 +425,7 @@ function RemoveStatusDialog({
 							: count === 1
 								? "Its one issue moves to another status, and history keeps its name."
 								: `Its ${count} issues move to another status, and history keeps its name.`}
+						<StoppedRules use={{ kind: "status", key: status.key, teamId: team.id }} />
 					</DialogDescription>
 				</DialogHeader>
 				{count > 0 && (
