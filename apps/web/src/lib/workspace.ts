@@ -1,4 +1,4 @@
-import { isAdminRole } from "@gateweave/track-protocol";
+import { isAdminRole, isTimeZone } from "@gateweave/track-protocol";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import * as v from "valibot";
@@ -45,13 +45,22 @@ export const getWorkspace = createServerFn({ method: "GET" })
 		};
 	});
 
+const slugInput = v.pipe(v.string(), v.minCodePoints(1));
+const guideInput = v.union([
+	slugInput,
+	v.object({ slug: slugInput, timeZone: v.optional(v.pipe(v.string(), v.maxLength(64))) }),
+]);
+
 /**
  * Adds the guided start to the workspace with this slug: a team named after it, and a few issues
  * that show Track by doing, assigned to the caller. For admins; a workspace gets it once.
  */
 export const startGuidedTeam = createServerFn({ method: "POST" })
-	.validator(serverInput(v.pipe(v.string(), v.minCodePoints(1))))
-	.handler(async ({ data: slug }) => {
+	.validator(serverInput(guideInput))
+	.handler(async ({ data }) => {
+		// A tab opened before the zone came along sends the slug alone.
+		const { slug, timeZone } =
+			typeof data === "string" ? { slug: data, timeZone: undefined } : data;
 		const { getAuth, db, mcpResource } = await import("#/server/auth");
 		const { findMembership } = await import("#/server/workspaces");
 		const { startGuide } = await import("#/server/starter");
@@ -69,5 +78,7 @@ export const startGuidedTeam = createServerFn({ method: "POST" })
 			},
 			membership.profile,
 			mcpResource ?? null,
+			// The browser names it, so one this server does not know is left out.
+			timeZone && isTimeZone(timeZone) ? timeZone : undefined,
 		);
 	});

@@ -23,6 +23,7 @@ import {
 	type Subscription,
 	type SyncedIssue,
 	type Team,
+	teamTimeZone,
 	type WorkflowStatus,
 } from "@gateweave/track-protocol";
 import type { SyncState } from "@gateweave/track-sync-client";
@@ -830,4 +831,10 @@ const selectPullRequests = (state: SyncState) => state.pullRequests;
 /** Every pull request linked to an issue of the workspace. */
 export function usePullRequestsById(): ReadonlyMap<string, PullRequest> {
 	return useQuery(selectPullRequests);
+}
+
+/** The time zone a team counts its days in, or null where it has none. */
+export function useTeamZone(teamId: string | undefined): string | null {
+	const teams = useTeamsById();
+	return teamTimeZone(teamId === undefined ? undefined : teams.get(teamId));
 }

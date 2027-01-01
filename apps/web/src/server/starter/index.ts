@@ -13,11 +13,13 @@ export async function startGuide(
 	workspace: { id: string; name: string; jurisdiction: string | null },
 	owner: MemberProfile,
 	mcpUrl: string | null,
+	timeZone?: string,
 ): Promise<GuideOutcome> {
 	const stub = workspaceStub({ workspaceId: workspace.id, jurisdiction: workspace.jurisdiction });
 	const { teamKey, mutations } = guideSteps({
 		workspace,
 		ownerId: owner.id,
+		timeZone,
 		mcpUrl,
 		newId: () => crypto.randomUUID(),
 	});

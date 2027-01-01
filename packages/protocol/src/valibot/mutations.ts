@@ -414,7 +414,7 @@ const sortOrderTwin = sortOrder;
 export const mutationSchema = v.variant("name", [
 	v.object({
 		name: v.literal("team.create"),
-		args: plain(v.object({ id, key: teamKey, name: teamName })),
+		args: plain(v.object({ id, key: teamKey, name: teamName, timeZone: v.optional(timeZone) })),
 	}),
 	v.object({
 		name: v.literal("team.update"),
@@ -424,6 +424,7 @@ export const mutationSchema = v.variant("name", [
 				patch: nonEmptyPatch({
 					key: teamKey,
 					name: teamName,
+					timeZone,
 					cycles: v.nullable(cycleSettings),
 					archiveAfterMonths: v.nullable(automationMonths),
 					closeAfterMonths: v.nullable(automationMonths),

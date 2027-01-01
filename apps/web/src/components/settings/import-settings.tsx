@@ -6,6 +6,7 @@ import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { isAdmin, useMyRole, useWorkspace } from "#/components/workspace/context";
+import { localZone } from "#/lib/cycles";
 import { readCsvImport } from "#/lib/import/csv";
 import { parseRepository, readGitHubImport } from "#/lib/import/github";
 import { readJsonImport } from "#/lib/import/json";
@@ -458,6 +459,7 @@ function ReviewAndRun({
 		setPlan(null);
 		void planImport(loaded.source, importTargetFrom(client.getState()), teamId, {
 			keepTeams,
+			timeZone: localZone(),
 		}).then((next) => {
 			if (current) setPlan(next);
 		});

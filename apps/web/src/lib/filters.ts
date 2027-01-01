@@ -4,6 +4,8 @@ import {
 	type IssueFilterKey,
 	type IssueFilters,
 	RELATIVE_CYCLES,
+	type Team,
+	teamTimeZone,
 } from "@gateweave/track-protocol";
 import { NO_RELATIVE_CYCLES, type RelativeCycles } from "./cycles";
 import { matchesDue } from "./issues";
@@ -88,7 +90,8 @@ export function sameFilters(a: IssueFilters, b: IssueFilters): boolean {
 /**
  * Whether an issue passes filters, best made active first (see `activeFilters`). `cycles` says
  * which cycles are current and next, for the filters that name them so, and `statusMap` which
- * statuses close an issue, for the due-date filters that skip closed issues.
+ * statuses close an issue, for the due-date filters that skip closed issues. `teams` gives the
+ * time zone each issue's days are counted in.
  */
 export function matchesFilters(
 	issue: Issue,
@@ -96,6 +99,7 @@ export function matchesFilters(
 	now = new Date(),
 	cycles: RelativeCycles = NO_RELATIVE_CYCLES,
 	statusMap: StatusMap = new Map(),
+	teams: ReadonlyMap<string, Pick<Team, "cycles" | "timeZone">> = new Map(),
 ): boolean {
 	const { teamIds, statuses, priorities, assigneeIds, projectIds, labelIds, due } = filters;
 	const inCycle = (value: string | null) => {
@@ -112,7 +116,14 @@ export function matchesFilters(
 		(!projectIds || projectIds.includes(issue.projectId)) &&
 		(!filters.cycles || filters.cycles.some(inCycle)) &&
 		(!labelIds || issue.labelIds.some((id) => labelIds.includes(id))) &&
-		(!due || matchesDue(issue, isIssueClosed(statusMap, issue), due, now))
+		(!due ||
+			matchesDue(
+				issue,
+				isIssueClosed(statusMap, issue),
+				due,
+				now,
+				teamTimeZone(teams.get(issue.teamId)),
+			))
 	);
 }
 

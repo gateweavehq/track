@@ -1,5 +1,5 @@
 import type { Issue, StatusCategory, Team } from "@gateweave/track-protocol";
-import { isClosedCategory } from "@gateweave/track-protocol";
+import { isClosedCategory, teamTimeZone } from "@gateweave/track-protocol";
 import { Link } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
@@ -16,7 +16,7 @@ import { formatMonth } from "#/lib/calendar";
 import { addDays, formatShortDay, formatWeekday, today } from "#/lib/dates";
 import { isIssueOverdue, issueKey } from "#/lib/issues";
 import { useUpdateIssue } from "#/lib/mutations";
-import { useIssueStatus, useStatuses, useTeamsById } from "#/lib/queries";
+import { useIssueStatus, useStatuses, useTeamsById, useTeamZone } from "#/lib/queries";
 import { isIssueClosed } from "#/lib/statuses";
 import {
 	barColumns,
@@ -327,6 +327,7 @@ function Bar({ issue, issueLabel, start }: { issue: Issue; issueLabel: string; s
 	const update = useUpdateIssue();
 	const status = useIssueStatus(issue);
 	const closed = isClosedCategory(status.category);
+	const timeZone = useTeamZone(issue.teamId);
 	const [drag, setDrag] = useState<Drag | null>(null);
 	// The press that may become a drag: where it began, and what it grabbed.
 	const press = useRef<{ x: number; mode: DragMode; moved: boolean } | null>(null);
@@ -339,7 +340,7 @@ function Bar({ issue, issueLabel, start }: { issue: Issue; issueLabel: string; s
 	if (!span || !columns) return null;
 
 	const openEnded = dates.startDate === null || dates.dueDate === null;
-	const overdue = isIssueOverdue(dates, closed);
+	const overdue = isIssueOverdue(dates, closed, new Date(), timeZone);
 	const label = `${issueLabel}, ${describeDates(dates)}${overdue ? ", overdue" : ""}`;
 
 	function begin(event: PointerEvent<HTMLDivElement>) {
@@ -484,7 +485,9 @@ function PhoneList({ rows, teams }: { rows: TimelineRow[]; teams: Teams }) {
 		<ul className="flex flex-col gap-0.5">
 			{rows.map(({ issue }) => {
 				const key = issueKey(teams.get(issue.teamId), issue);
-				const overdue = isIssueOverdue(issue, isIssueClosed(statuses, issue));
+				const team = teams.get(issue.teamId);
+				const closed = isIssueClosed(statuses, issue);
+				const overdue = isIssueOverdue(issue, closed, new Date(), teamTimeZone(team));
 				return (
 					<li key={issue.id}>
 						<Link

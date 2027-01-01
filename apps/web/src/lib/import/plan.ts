@@ -242,6 +242,8 @@ export interface ImportOptions {
 	 * import, and only admins add statuses). Issues the source puts in no team still go to that one.
 	 */
 	keepTeams?: boolean;
+	/** The importer's time zone, which the teams the import creates take. */
+	timeZone?: string;
 }
 
 /** The id an imported item gets in Track: the same for the same source item, every time. */
@@ -256,7 +258,7 @@ export async function planImport(
 	source: ImportSource,
 	target: ImportTarget,
 	teamId: string,
-	{ keepTeams = false }: ImportOptions = {},
+	{ keepTeams = false, timeZone }: ImportOptions = {},
 ): Promise<ImportPlan> {
 	const mutations: MutationInput[] = [];
 	const teams = [...target.teams];
@@ -286,7 +288,10 @@ export async function planImport(
 		const id = crypto.randomUUID();
 		// Cleaned before the check below, which would otherwise refuse a NUL or half an emoji.
 		const name = cutText(cleanText(issue.team.name).trim(), 64).trim() || key;
-		const create: MutationInput = { name: "team.create", args: { id, key, name } };
+		const create: MutationInput = {
+			name: "team.create",
+			args: { id, key, name, ...(timeZone && { timeZone }) },
+		};
 		// A key the server would refuse sends the issue to the one team instead.
 		if (!v.safeParse(mutationSchema, create).success) return null;
 		mutations.push(create);

@@ -26,11 +26,14 @@ export function formatRelative(time: number, now = Date.now()): string {
 }
 
 const short = new Intl.DateTimeFormat(UI_LOCALE, { month: "short", day: "numeric" });
+const year = new Intl.DateTimeFormat(UI_LOCALE, { year: "numeric" });
 const long = new Intl.DateTimeFormat(UI_LOCALE, { dateStyle: "medium", timeStyle: "short" });
 
-/** "Oct 27". */
-export function formatShortDate(time: number): string {
-	return short.format(time);
+/** "Oct 27", with the year when it is not this year's. */
+export function formatShortDate(time: number, now = Date.now()): string {
+	// By a formatter, whose zone is set when it is made: the year has to be that of the text.
+	const sameYear = year.format(time) === year.format(now);
+	return sameYear ? short.format(time) : day.format(time);
 }
 
 /** "Oct 27, 2026, 5:31 PM", for tooltips. */

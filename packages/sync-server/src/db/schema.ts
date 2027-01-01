@@ -66,6 +66,8 @@ export const teams = sqliteTable(
 		key: text("key").notNull().unique(),
 		name: text("name").notNull(),
 		cycles: text("cycles", { mode: "json" }).$type<CycleSettings>(),
+		/** The team's IANA time zone; null where nobody has set one. */
+		timeZone: text("time_zone"),
 		archiveAfterMonths: integer("archive_after_months"),
 		closeAfterMonths: integer("close_after_months"),
 		/** The secret in the link to the team's public request form, sealed where the deployment
