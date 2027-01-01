@@ -11,7 +11,7 @@ afterEach(async () => {
 });
 
 /** A page whose dialog is opened by state, as every dialog here is; `remove` takes its button away. */
-function Page({ remove = false }: { remove?: boolean }) {
+function Page({ remove = false, field = false }: { remove?: boolean; field?: boolean }) {
 	const [open, setOpen] = useState(false);
 	const [gone, setGone] = useState(false);
 	return (
@@ -35,6 +35,7 @@ function Page({ remove = false }: { remove?: boolean }) {
 					<DialogContent>
 						<DialogTitle>Delete ENG-12?</DialogTitle>
 						<DialogDescription>It goes for good.</DialogDescription>
+						{field && <input aria-label="Reason" autoFocus />}
 					</DialogContent>
 				</Dialog>
 			)}
@@ -64,4 +65,14 @@ it("gives it to the page's heading when what opened the dialog is gone", async (
 	await waitFor(() =>
 		expect(document.activeElement).toBe(page.getByRole("heading", { name: "Issues" })),
 	);
+});
+
+it("gives it back to the opener when a field took the focus as the dialog opened", async () => {
+	const page = render(<Page field />);
+	const opener = page.getByRole("button", { name: "Delete ENG-12" });
+	opener.focus();
+	fireEvent.click(opener);
+	await waitFor(() => expect(document.activeElement).toBe(page.getByLabelText("Reason")));
+	fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+	await waitFor(() => expect(document.activeElement).toBe(opener));
 });

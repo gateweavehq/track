@@ -281,7 +281,11 @@ function InboxRow({
 				<time
 					dateTime={new Date(item.updatedAt).toISOString()}
 					title={formatDateTime(item.updatedAt)}
-					className="text-xs whitespace-nowrap text-muted-foreground group-focus-within:hidden group-hover:hidden group-has-data-[state=open]:hidden pointer-coarse:hidden"
+					className={cn(
+						"text-xs whitespace-nowrap text-muted-foreground group-focus-within:hidden group-hover:hidden group-has-data-[state=open]:hidden",
+						// When a snoozed item comes back is said nowhere else, so it stays beside the actions.
+						tab !== "snoozed" && "pointer-coarse:hidden",
+					)}
 				>
 					{tab === "snoozed" && item.snoozedUntil !== null
 						? `Until ${formatDateTime(item.snoozedUntil)}`

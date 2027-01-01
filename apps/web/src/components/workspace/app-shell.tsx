@@ -92,7 +92,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 		frame = requestAnimationFrame(focusFirst);
 		const openButton = openButtonRef.current;
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") setMenuOpen(false);
+			// A dialog or a menu above this one has taken the press for itself.
+			if (event.key === "Escape" && !event.defaultPrevented) setMenuOpen(false);
 		};
 		document.addEventListener("keydown", onKeyDown);
 		// Wide enough for the sidebar to stand beside the page, it is no overlay to close.

@@ -51,10 +51,21 @@ export function returnFocus(before: Element | null): void {
 	heading.focus();
 }
 
+/**
+ * Notes what has the focus while the dialog's content is first rendered. Any later is too late: a field
+ * with `autoFocus` takes the focus as the content is put on the page, before Radix moves it.
+ */
+function RememberOpener({ before }: { before: React.RefObject<Element | null> }) {
+	React.useState(() => {
+		before.current = document.activeElement;
+	});
+	return null;
+}
+
 const DialogContent = React.forwardRef<
 	React.ComponentRef<typeof DialogPrimitive.Content>,
 	React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, onOpenAutoFocus, onCloseAutoFocus, ...props }, ref) => {
+>(({ className, children, onCloseAutoFocus, ...props }, ref) => {
 	const before = React.useRef<Element | null>(null);
 	return (
 		<DialogPortal>
@@ -62,11 +73,6 @@ const DialogContent = React.forwardRef<
 			<DialogPrimitive.Content
 				ref={ref}
 				className={cn(DIALOG_CONTENT_CLASS, className)}
-				onOpenAutoFocus={(event) => {
-					// Still on what opened the dialog: Radix moves the focus after this.
-					before.current = document.activeElement;
-					onOpenAutoFocus?.(event);
-				}}
 				onCloseAutoFocus={(event) => {
 					onCloseAutoFocus?.(event);
 					// A dialog that places the focus itself has said so.
@@ -76,6 +82,7 @@ const DialogContent = React.forwardRef<
 				}}
 				{...props}
 			>
+				<RememberOpener before={before} />
 				{children}
 				<DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground">
 					<X className="h-4 w-4" />
