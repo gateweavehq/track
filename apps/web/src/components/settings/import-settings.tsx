@@ -369,7 +369,14 @@ function FileForm({ onLoaded }: SourceFormProps) {
 	async function read(file: File) {
 		setError(null);
 		try {
-			const text = await file.text();
+			const bytes = await file.arrayBuffer();
+			let text: string;
+			try {
+				// Strictly: another encoding would lose letters such as ş and ğ without a word.
+				text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+			} catch {
+				throw new Error('This file is not UTF-8 text. Save it as "CSV UTF-8" and choose it again.');
+			}
 			if (isJson(file, text)) {
 				onLoaded(readJsonImport(text));
 				return;

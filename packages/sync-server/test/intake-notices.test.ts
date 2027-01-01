@@ -645,13 +645,17 @@ describe("sealing reply keys", () => {
 	it("finds a known key and refuses a missing one among many requesters", async () => {
 		webhookSecretSettings.SECRETS_KEY = KEY_A;
 		const { workspace, as, file, sent } = await setup();
+		// Each decision asks for an alarm now, which fires on its own: it would still be mailing some
+		// when the count is taken. So none runs until all are decided.
+		const held = await holdAlarm(workspace);
 		const ids: string[] = [];
 		for (let n = 0; n < 60; n++) {
 			const issue = await file(`Request ${n}`, `customer-${n}@customer.test`);
 			ids.push(issue.id);
 			await as(owner, { name: "issue.accept", args: { id: issue.id } });
 		}
-		await runAlarm(workspace);
+		held.mockRestore();
+		await runInDurableObject(workspace, (object) => object.alarm());
 		expect(sent).toHaveLength(60);
 		const known = sent[41]?.replyKey;
 		if (!known) throw new Error("No key");

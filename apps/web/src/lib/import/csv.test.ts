@@ -17,6 +17,23 @@ describe("parseCsv", () => {
 		]);
 	});
 
+	it("takes semicolons or tabs when the header line has them and no commas", () => {
+		expect(parseCsv('Title;Labels\r\nFix it;"a, b"\r\n')).toEqual([
+			["Title", "Labels"],
+			["Fix it", "a, b"],
+		]);
+		expect(parseCsv('"Title";"Note, long"\nA;B')[0]).toEqual(["Title", "Note, long"]);
+		expect(parseCsv("Title\tStatus\nA, then B\tDone")).toEqual([
+			["Title", "Status"],
+			["A, then B", "Done"],
+		]);
+		// A comma outside quotes in the header keeps the comma as the separator.
+		expect(parseCsv("Title,a;b\nx,y;z")).toEqual([
+			["Title", "a;b"],
+			["x", "y;z"],
+		]);
+	});
+
 	it("takes LF or CRLF, a last row without a line break, and skips blank rows", () => {
 		expect(parseCsv("a,b\n\n1,2\r\n3,")).toEqual([
 			["a", "b"],
