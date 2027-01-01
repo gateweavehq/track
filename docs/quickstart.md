@@ -15,7 +15,7 @@ This is the shortest path: no custom domain, no sign-in provider and no email. T
   password sign-in; [self-hosting.md](self-hosting.md) has the numbers. R2 must be turned on once in
   the dashboard, under R2 Object Storage, because Track keeps attached files there.
 - [Git](https://git-scm.com/downloads).
-- [Node.js](https://nodejs.org) 24, the version in `.node-version`, and [Bun](https://bun.com/docs/installation) 1.5. Bun installs the packages; Node runs Wrangler and Vite.
+- [Node.js](https://nodejs.org) 26, the version in `.node-version`, and [Bun](https://bun.com/docs/installation) 1.5. Bun installs the packages; Node runs Wrangler and Vite.
 - A browser, for signing in to Cloudflare and for Track itself.
 
 ## For AI agents

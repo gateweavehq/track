@@ -164,7 +164,8 @@ Every tool, with what it takes, returns and needs, is on the [MCP reference](doc
 
 An agent that works on its own, such as a triage bot, should not act as you. An admin creates
 an agent member for it under Settings, Agents: it joins the workspace under its own name, can do
-what members do, and connects with a key instead of signing in:
+what members do except create or change projects and approve issues, and connects with a key
+instead of signing in:
 
 ```sh
 claude mcp add --transport http track https://track.gateweave.com/mcp \
@@ -182,17 +183,17 @@ an issue assigned, answered 26 seconds later, and a pull request open after 3 mi
 
 ## Scripts
 
-| Command             | What it does                                             |
-| ------------------- | -------------------------------------------------------- |
-| `bun run dev`       | Run the app locally with Workers, D1 and Durable Objects |
-| `bun run dev:seed`  | Fill the running app with a sample workspace             |
-| `bun run doctor`    | Check the local toolchain and setup                      |
-| `bun run check`     | Lint and format check (Oxlint and Biome)                 |
-| `bun run format`    | Apply formatting and safe lint fixes                     |
-| `bun run typecheck` | Type-check every package                                 |
-| `bun run test`      | Run the test suites                                      |
-| `bun run build`     | Production build                                         |
-| `bun run verify`    | Everything CI runs: check, typecheck, test and build     |
+| Command             | What it does                                                                                                                                                                                                          |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun run dev`       | Run the app locally with Workers, D1 and Durable Objects                                                                                                                                                              |
+| `bun run dev:seed`  | Fill the running app with a sample workspace                                                                                                                                                                          |
+| `bun run doctor`    | Check the local toolchain and setup                                                                                                                                                                                   |
+| `bun run check`     | Lint and format check (Oxlint and Biome)                                                                                                                                                                              |
+| `bun run format`    | Apply formatting and safe lint fixes                                                                                                                                                                                  |
+| `bun run typecheck` | Type-check every package                                                                                                                                                                                              |
+| `bun run test`      | Run the test suites                                                                                                                                                                                                   |
+| `bun run build`     | Production build                                                                                                                                                                                                      |
+| `bun run verify`    | Check, typecheck, test and build. CI also runs the dependency audit, `test:bun`, the browser tests (`test:e2e`), the performance budgets (`test:perf`), the migration check against the base branch and a Windows run |
 
 ## Deploying
 
