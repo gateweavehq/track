@@ -18,4 +18,5 @@ export function withoutLinks(text: string): string {
 	return text.replaceAll("://", "[://]").replace(ADDRESS_DOT, "[.]");
 }
 
-export const NAME_HOLDS_ADDRESS = "A name cannot contain a web address.";
+export const NAME_HOLDS_ADDRESS =
+	"A name cannot contain a web address. A space after the dot helps.";

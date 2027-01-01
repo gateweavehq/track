@@ -13,13 +13,25 @@ import type {
 // way out of Jira that a browser can read, repeats a column for each label and each comment,
 // writes dates its own way and names parents by its numeric issue id; all of that is read too.
 
-/** Rows of an RFC 4180 file: quoted fields may hold commas, quotes and line breaks. */
+/**
+ * What separates the columns: a comma, unless the header line has semicolons or tabs outside
+ * quotes and no comma. Excel saves with semicolons where the comma is the decimal sign.
+ */
+function separatorOf(input: string): string {
+	const header = /^[\r\n]*((?:"[^"]*"|[^"\r\n])*)/.exec(input)?.[1] ?? "";
+	const bare = header.replace(/"[^"]*"/g, "");
+	if (bare.includes(",")) return ",";
+	return [";", "\t"].find((separator) => bare.includes(separator)) ?? ",";
+}
+
+/** Rows of an RFC 4180 file: quoted fields may hold separators, quotes and line breaks. */
 export function parseCsv(text: string): string[][] {
 	const rows: string[][] = [];
 	let row: string[] = [];
 	let field = "";
 	let quoted = false;
 	const input = text.startsWith("﻿") ? text.slice(1) : text;
+	const separator = separatorOf(input);
 	for (let i = 0; i < input.length; i++) {
 		const char = input[i];
 		if (quoted) {
@@ -29,7 +41,7 @@ export function parseCsv(text: string): string[][] {
 				i++;
 			} else quoted = false;
 		} else if (char === '"' && field === "") quoted = true;
-		else if (char === ",") {
+		else if (char === separator) {
 			row.push(field);
 			field = "";
 		} else if (char === "\n" || char === "\r") {

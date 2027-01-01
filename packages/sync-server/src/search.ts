@@ -191,14 +191,38 @@ export function matchExpression(text: string): string | undefined {
 	return wordExpressions(words).join(" AND ");
 }
 
-/** A word of a query, folded as `tokenize` folds it, and as typed with dotless ı kept. */
+/**
+ * A word of a query, folded as `tokenize` folds it, and as typed with dotless ı kept. `native`
+ * holds the terms the index makes of the composed spelling, where folding changes it.
+ */
 interface QueryWord {
 	folded: string;
 	typed: string;
+	native?: string[];
 }
 
-/** The words of a query. SQLite's tokenizer keeps dotless ı distinct from i, including in older index rows. */
+/**
+ * The words of a query. The index's tokenizer removes marks from Latin letters only: other
+ * scripts keep their composed letters, such as أ, й or 김, and a mark that stands alone, as in
+ * Thai, ends a word there. So a word that folding changes is also searched as the index holds it.
+ */
 function queryWords(text: string): QueryWord[] {
+	const chunks = text.normalize("NFC").match(/[\p{L}\p{M}\p{N}\p{S}]+/gu) ?? [];
+	return chunks.flatMap((chunk) => {
+		const words = foldedWords(chunk);
+		// The combining accents of Latin letters stay in a word, as in the tokenizer.
+		const native = chunk.match(/[\p{L}\p{N}][\p{L}\p{N}\u0300-\u036f]*/gu) ?? [];
+		const [first, ...others] = words;
+		if (!first || native.join(" ").toLowerCase() === words.map((word) => word.typed).join(" ")) {
+			return words;
+		}
+		// A chunk that folds to several words keeps them all, and needs no second spelling.
+		return others.length > 0 ? words : [{ ...first, native }];
+	});
+}
+
+/** SQLite's tokenizer keeps dotless ı distinct from i, including in older index rows. */
+function foldedWords(text: string): QueryWord[] {
 	const typed =
 		text
 			.normalize("NFKD")
@@ -230,7 +254,7 @@ function wordExpressions(words: QueryWord[]): string[] {
 		typed === folded ? [folded] : [folded, typed],
 	);
 	let extras = Math.max(0, 64 - required.reduce((sum, terms) => sum + terms.length, 0));
-	return words.map(({ folded }, index) => {
+	return words.map(({ folded, native }, index) => {
 		const terms = new Set(required[index]);
 		const more = dotlessVariants(folded).filter((variant) => !terms.has(variant));
 		if (more.length <= extras) {
@@ -238,6 +262,10 @@ function wordExpressions(words: QueryWord[]): string[] {
 			extras -= more.length;
 		}
 		const quoted = [...terms].map((term) => `"${term}"*`);
+		if (native?.length) {
+			const all = native.map((term) => `"${term}"*`).join(" AND ");
+			quoted.push(native.length === 1 ? all : `(${all})`);
+		}
 		return quoted.length === 1 ? (quoted[0] as string) : `(${quoted.join(" OR ")})`;
 	});
 }
@@ -263,7 +291,12 @@ export const RANK = sql<number>`bm25(${issueSearch}, ${WEIGHTS})`;
 export function commentMatches(db: Db, text: string): Map<string, number> {
 	const found = new Map<string, number>();
 	const words = wordExpressions([
-		...new Map(queryWords(text).map((word) => [`${word.folded} ${word.typed}`, word])).values(),
+		...new Map(
+			queryWords(text).map((word) => [
+				`${word.folded} ${word.typed} ${word.native?.join(" ") ?? ""}`,
+				word,
+			]),
+		).values(),
 	]);
 	if (words.length === 0) return found;
 	// The comments that match any word, and their issues' rows. Usually none: only issues past

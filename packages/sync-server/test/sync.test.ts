@@ -4404,6 +4404,17 @@ describe("search", () => {
 		expect((await page())?.version).toBeGreaterThan(first.version);
 	});
 
+	it("finds words of other scripts, typed composed or decomposed", async () => {
+		const { workspace, admin } = await withTeam();
+		const words = ["أحمد", "ที่อยู่", "김민준", "Андрей", "ガイド"];
+		for (const [n, word] of words.entries()) await issue(admin, `w-${n}`, `Ask ${word} today`);
+
+		for (const [n, word] of words.entries()) {
+			expect(await found(workspace, word), word).toEqual([`w-${n}`]);
+			expect(await found(workspace, word.normalize("NFD")), word).toEqual([`w-${n}`]);
+		}
+	});
+
 	it("finds issues by words in their key, title, description and comments", async () => {
 		const { workspace, admin } = await withTeam();
 		await issue(admin, "i-1", "Authentication fails on Safari");
