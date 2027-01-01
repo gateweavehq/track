@@ -160,6 +160,20 @@ describe("UploadOutbox", () => {
 		expect(refusing.size).toBe(0);
 	});
 
+	it("does not wait for a server that keeps no files, and offers the copy back", async () => {
+		const outbox = new UploadOutbox({
+			store: memoryOutboxStore(),
+			fetch: gateway(() => 501).fetch,
+		});
+
+		expect(await outbox.add(upload("photo.jpg"))).toEqual({
+			status: "failed",
+			message: "Refused /api/files/ws-1/photo.jpg.",
+			taken: true,
+		});
+		expect(outbox.size).toBe(0);
+	});
+
 	it("keeps a file waiting while the session has run out, and uploads it after signing in", async () => {
 		const store = memoryOutboxStore();
 		let signedIn = false;

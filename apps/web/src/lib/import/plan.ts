@@ -1,4 +1,5 @@
 import {
+	type Activity,
 	type Comment,
 	cleanText,
 	compareStatuses,
@@ -68,6 +69,8 @@ export interface ImportSource {
 	 * Track export). When the import keeps the source's teams, those its team lacks are added.
 	 */
 	teamStatuses?: ReadonlyMap<string, readonly ImportedWorkflowStatus[]>;
+	/** What the importer could not read, said on the review screen. */
+	notes?: string[];
 }
 
 export interface ImportedIssue {
@@ -76,6 +79,18 @@ export interface ImportedIssue {
 	 * made from it, so running an import again skips what it brought in before.
 	 */
 	sourceId: string;
+	/**
+	 * For a source whose numbers are the file's own, such as a spreadsheet: other ids the same
+	 * row may go by, so that two files' rows of one number are two issues.
+	 */
+	identity?: {
+		/** `sourceId` with the title: what a second row of the same number gets. */
+		titled: string;
+		/** `sourceId` holds when the row was created, which by itself tells rows apart. */
+		dated: boolean;
+		/** Ids an earlier import of the same row may have used. */
+		aliases: string[];
+	};
 	title: string;
 	description: string | null;
 	status: ImportedStatus;
@@ -184,6 +199,8 @@ export interface ImportTarget {
 	issues: ReadonlyMap<string, SyncedIssue>;
 	comments: ReadonlyMap<string, Comment>;
 	relations: ReadonlyMap<string, IssueRelation>;
+	/** The history of the issues that are not archived, which says whether one was restored. */
+	history?: ReadonlyMap<string, Activity>;
 	/** Updates an earlier run brought in are skipped. */
 	projectUpdates?: ReadonlyMap<string, ProjectUpdate>;
 	teams: Iterable<Team>;
@@ -199,6 +216,7 @@ export function importTargetFrom(state: SyncState): ImportTarget {
 		issues: state.issues,
 		comments: state.comments,
 		relations: state.relations,
+		history: state.activities,
 		projectUpdates: state.projectUpdates,
 		teams: state.teams.values(),
 		statuses: state.statuses.values(),
@@ -364,6 +382,11 @@ export async function planImport(
 		}
 	};
 
+	const isClosed = (teamId: string, key: string | undefined) => {
+		const status = statuses.find((known) => known.teamId === teamId && known.key === key);
+		return status !== undefined && isClosedCategory(status.category);
+	};
+
 	const statusFor = (teamId: string, wanted: ImportedStatus): string | undefined => {
 		const own = liveStatuses(statuses.filter((status) => status.teamId === teamId));
 		const name = wanted.name.trim().toLowerCase();
@@ -425,23 +448,56 @@ export async function planImport(
 		return id;
 	};
 
+	const own = await ownSourceIds(source.issues, target.issues);
+	const idOf = new Map<ImportedIssue, string>();
+	// What parents and relations name: the last row of each source id.
 	const ids = new Map<string, string>();
-	for (const issue of source.issues) ids.set(issue.sourceId, await importId(issue.sourceId));
+	for (const issue of source.issues) {
+		const id = await importId(own.get(issue) ?? issue.sourceId);
+		idOf.set(issue, id);
+		ids.set(issue.sourceId, id);
+	}
 
 	let issues = 0;
 	let comments = 0;
 	let relations = 0;
 	let skipped = 0;
-	const plannedIssueIds = source.sources?.length ? new Set<string>() : null;
+	const plannedIssueIds = new Set<string>();
 	let repeatedIssues = 0;
 	const toArchive: string[] = [];
+	// Issues an earlier run brought in that are still to be archived, and how many of `toArchive`
+	// come before the last one it did archive.
+	const restored = new Set<string>();
+	for (const { issueId, change } of target.history?.values() ?? []) {
+		if (change.type === "archived") restored.add(issueId);
+	}
+	let archivedThrough = 0;
+	const stillOpen = new Set<string>();
 	let sortOrder = lastSortOrder(target.issues.values());
 	for (const issue of inImportOrder(source.issues)) {
-		const id = ids.get(issue.sourceId);
+		const id = idOf.get(issue);
 		if (!id) continue;
-		if (plannedIssueIds?.has(id)) repeatedIssues++;
-		else if (target.issues.has(id)) skipped++;
-		else {
+		const here = target.issues.get(id);
+		// A second row of one id: its comments would take the first one's ids.
+		if (plannedIssueIds.has(id)) {
+			repeatedIssues++;
+			continue;
+		}
+		if (here) {
+			skipped++;
+			plannedIssueIds.add(id);
+			// A run that stopped leaves the last step, archiving, undone.
+			if (issue.archived && here.archivedAt !== null) archivedThrough = toArchive.length;
+			else if (
+				issue.archived &&
+				!restored.has(id) &&
+				!("intake" in here && here.intake) &&
+				isClosed(here.teamId, here.status)
+			) {
+				toArchive.push(id);
+				stillOpen.add(id);
+			}
+		} else {
 			const assignee = issue.assignee ? findMember(members, issue.assignee) : null;
 			const parentId = issue.parentSourceId ? (ids.get(issue.parentSourceId) ?? null) : null;
 			sortOrder = generateKeyBetween(sortOrder, null);
@@ -475,17 +531,20 @@ export async function planImport(
 					...(issue.createdAt !== null && { createdAt: issue.createdAt }),
 				},
 			});
-			plannedIssueIds?.add(id);
+			plannedIssueIds.add(id);
 			issues++;
 			// Only a closed issue can be archived. Without a status of its own it gets the team's
 			// first, which is open.
-			const category = statuses.find(
-				(known) => known.teamId === issueTeamId && known.key === status,
-			)?.category;
-			if (issue.archived && category && isClosedCategory(category)) toArchive.push(id);
+			if (issue.archived && isClosed(issueTeamId, status)) toArchive.push(id);
 		}
 		for (const comment of [...issue.comments].sort(byCreation)) {
-			const commentId = await importId(comment.sourceId);
+			// A row that goes by another id of its own takes its comments along.
+			const rowId = own.get(issue) ?? issue.sourceId;
+			const commentId = await importId(
+				rowId !== issue.sourceId && comment.sourceId.startsWith(issue.sourceId)
+					? rowId + comment.sourceId.slice(issue.sourceId.length)
+					: comment.sourceId,
+			);
 			if (target.comments.has(commentId)) {
 				skipped++;
 				continue;
@@ -551,8 +610,11 @@ export async function planImport(
 		});
 		relations++;
 	}
+	// An issue of an earlier run that comes before one it archived was reached too: a person has
+	// restored it since, and it stays.
+	const archiving = toArchive.filter((id, at) => at >= archivedThrough || !stillOpen.has(id));
 	// Archived last, once everything that belongs to them is in.
-	for (const id of toArchive)
+	for (const id of archiving)
 		mutations.push({ name: "issue.archive", args: { id, archived: true } });
 	const present = new Set(Array.from(target.sources ?? [], (row) => row.id));
 	const sources: ImportPlan["sources"] = [];
@@ -582,15 +644,18 @@ export async function planImport(
 		sources,
 		presentSources,
 		largeSettings,
-		repeatedNotes: repeatedIssues
-			? [`${repeatedIssues} repeated issue${repeatedIssues === 1 ? "" : "s"} skipped.`]
-			: [],
+		repeatedNotes: [
+			...(source.notes ?? []),
+			...(repeatedIssues
+				? [`${repeatedIssues} repeated issue${repeatedIssues === 1 ? "" : "s"} skipped.`]
+				: []),
+		],
 		missingTeams,
 		mutations,
 		issues,
 		comments,
 		relations,
-		archived: toArchive.length,
+		archived: archiving.length,
 		projectUpdates,
 		skipped,
 		newTeams,
@@ -601,19 +666,72 @@ export async function planImport(
 }
 
 /**
+ * The source id each row goes by. It is `sourceId`, except for a row with an `identity` whose
+ * number another file or another row has taken, or that came in before under another id.
+ */
+async function ownSourceIds(
+	issues: readonly ImportedIssue[],
+	existing: ImportTarget["issues"],
+): Promise<Map<ImportedIssue, string>> {
+	const chosen = new Map<ImportedIssue, string>();
+	/** The ids this file's rows have taken, with the title of each. */
+	const claimed = new Map<string, string>();
+	const take = (issue: ImportedIssue, sourceId: string) => {
+		chosen.set(issue, sourceId);
+		if (!claimed.has(sourceId)) claimed.set(sourceId, titleOf(issue.title));
+	};
+	const at = async (sourceId: string) => existing.get(await importId(sourceId));
+	const open: { issue: ImportedIssue; there: boolean }[] = [];
+	let sameTitle = 0;
+	for (const issue of issues) {
+		if (!issue.identity) continue;
+		let found: string | undefined;
+		for (const other of [issue.identity.titled, ...issue.identity.aliases]) {
+			if (await at(other)) {
+				found = other;
+				break;
+			}
+		}
+		const there = await at(issue.sourceId);
+		if (!found && there && there.title === titleOf(issue.title) && !claimed.has(issue.sourceId)) {
+			found = issue.sourceId;
+			sameTitle++;
+		}
+		if (found) take(issue, found);
+		else open.push({ issue, there: there !== undefined });
+	}
+	// Mostly the same titles under the same numbers: the same file again, some issues renamed since.
+	const sameFile = sameTitle > open.filter((row) => row.there).length;
+	for (const { issue, there } of open) {
+		const { titled, dated } = issue.identity as NonNullable<ImportedIssue["identity"]>;
+		const before = claimed.get(issue.sourceId);
+		const other =
+			before === undefined ? there && !dated && !sameFile : before !== titleOf(issue.title);
+		take(issue, other ? titled : issue.sourceId);
+	}
+	return chosen;
+}
+
+const titleOf = (title: string) => oneLine(cleanText(title)) || "Untitled";
+
+/**
  * Oldest first, so numbers follow the source's order, and every parent before its sub-issues,
  * since the server only takes a parent that exists.
  */
 function inImportOrder(issues: readonly ImportedIssue[]): ImportedIssue[] {
 	const bySource = new Map(issues.map((issue) => [issue.sourceId, issue]));
-	const placed = new Set<string>();
+	// A spreadsheet's rows go by row: two of one id both get here, and the second keeps its own
+	// issue or is reported. Elsewhere one id is one issue.
+	const placed = new Set<ImportedIssue | string>();
+	const markOf = (issue: ImportedIssue) => (issue.identity ? issue : issue.sourceId);
 	const ordered: ImportedIssue[] = [];
 	const place = (issue: ImportedIssue, path: Set<string>) => {
-		if (placed.has(issue.sourceId) || path.has(issue.sourceId)) return;
+		if (placed.has(markOf(issue)) || path.has(issue.sourceId)) return;
 		path.add(issue.sourceId);
 		const parent = issue.parentSourceId ? bySource.get(issue.parentSourceId) : undefined;
 		if (parent) place(parent, path);
-		placed.add(issue.sourceId);
+		if (placed.has(markOf(issue))) return;
+		placed.add(markOf(issue));
 		ordered.push(issue);
 	};
 	for (const issue of [...issues].sort(byCreation)) place(issue, new Set());

@@ -16,6 +16,9 @@ import { findMembershipById } from "./workspaces";
 
 const FILE_ROUTE = /^\/api\/files\/([^/]+)\/([^/]+)\/([^/]+)$/;
 
+/** Said with 501: trying again does not help, so no browser keeps trying. */
+const NOT_SET_UP = "File uploads are not set up on this deployment";
+
 export function isFileRequest(url: URL): boolean {
 	return url.pathname.startsWith("/api/files/");
 }
@@ -72,7 +75,7 @@ export async function handleFileRequest(request: Request): Promise<Response> {
 	if (!membership) return error(404, "Not found");
 
 	const bucket = env.FILES;
-	if (!bucket) return error(503, "File uploads are not set up on this deployment");
+	if (!bucket) return error(501, NOT_SET_UP);
 	const key = `${membership.workspaceId}/${fileId}/${name}`;
 	if (write) {
 		const type = mediaType(request.headers.get("Content-Type"));
@@ -248,7 +251,7 @@ async function uploadByAddress(
 	// outlive the revoke by up to ten minutes. It answers as a removed member does.
 	if (!(await askerIsLive(grant))) return error(404, "Not found");
 	const bucket = env.FILES;
-	if (!bucket) return error(503, "File uploads are not set up on this deployment");
+	if (!bucket) return error(501, NOT_SET_UP);
 	const key = `${membership.workspaceId}/${grant.fileId}/${grant.name}`;
 	return upload(request, bucket, membership.workspaceId, key, grant.userId, grant.type, grant.size);
 }

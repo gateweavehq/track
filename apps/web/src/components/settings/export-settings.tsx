@@ -25,7 +25,8 @@ export function ExportSettings() {
 					activity, relations, sources and their signals. Source keys stay in this workspace. Any
 					member can export. This browser keeps only a short record of archived issues, so they come
 					whole from the server: exporting them needs a connection. Without archived issues, export
-					works offline too.
+					works offline too. Attached files do not travel with an export: CSV and JSON hold links to
+					them, which work only in this workspace.
 				</p>
 			</div>
 			<div className="space-y-2">
