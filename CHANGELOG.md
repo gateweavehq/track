@@ -8,6 +8,13 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.67.9] - 2027-01-01
+
+- Search finds words inside Chinese, Japanese, Thai, Burmese and Arabic text, and people, labels and projects by their name however it is accented. `#12` finds ENG-12.
+- The issue filter also reads the description and the labels, and its words stay in the address, so Back and a shared link keep them.
+- Ctrl K says how many issues match when it shows only the first 20, and that archived issues are searched by key and title only.
+- Two labels whose names differ only by a letter's mark, such as ป่า and ปา, stay two labels.
+
 ## [0.67.8] - 2027-01-01
 
 - A change the server could not save is tried again, and after several failures the text of a comment goes back into its box, also where the browser keeps no storage.
