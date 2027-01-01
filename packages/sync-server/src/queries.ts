@@ -40,6 +40,8 @@ import {
 	matchExpression,
 	matches,
 	RANK,
+	RUN_SCRIPT,
+	runTokens,
 } from "./search";
 import {
 	type Db,
@@ -231,6 +233,36 @@ function findIssueRows(
 	// Text without a single word, such as "?!", has nothing to match.
 	const expression = matchExpression(text);
 	if (!expression) return [];
+
+	// A word of Chinese, Japanese, Thai, Burmese or Arabic rarely starts the run the index made of
+	// it, and FTS5 knows no inside-match: for these the words are looked for inside the raw text
+	// instead. The scan is bounded by the workspace's size — this Durable Object holds only its own
+	// workspace — and by the filters above; a token is sought in the title, the description and the
+	// comments, and every token must be found. No bm25 here: most recently updated first.
+	const tokens = runTokens(text);
+	if (tokens.some((token) => RUN_SCRIPT.test(token))) {
+		const holds = tokens.map(
+			(token) => sql`(
+				instr(lower(${schema.issues.title}), lower(${token})) > 0
+				or instr(lower(coalesce(${schema.issues.description}, '')), lower(${token})) > 0
+				or exists (
+					select 1 from ${schema.comments}
+					where ${schema.comments.issueId} = ${schema.issues.id}
+						and ${schema.comments.deletedAt} is null
+						and instr(lower(${schema.comments.body}), lower(${token})) > 0
+				)
+			)`,
+		);
+		return db
+			.select()
+			.from(schema.issues)
+			.where(and(...filters, ...holds))
+			.orderBy(desc(schema.issues.updatedAt), schema.issues.id)
+			.limit(limit)
+			.offset(offset)
+			.all();
+	}
+
 	const found = db
 		.select({ issue: schema.issues })
 		.from(issueSearch)

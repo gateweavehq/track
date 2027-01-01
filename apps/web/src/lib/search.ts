@@ -76,8 +76,18 @@ function commentsByIssue(comments: ReadonlyMap<string, Comment>): Map<string, Co
 	return groups;
 }
 
+/**
+ * Scripts written without spaces between words — Chinese, Japanese, Thai, Burmese — or whose
+ * letters join inside a word, as Arabic's do. There a word is a run of the script, and a typed
+ * word rarely starts it: it is looked for inside the run, not only at its start.
+ */
+const RUN_SCRIPT =
+	/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Myanmar}\p{Script=Arabic}]/u;
+
 function hasPrefix(tokens: readonly string[], prefix: string): boolean {
-	for (const token of tokens) if (token.startsWith(prefix)) return true;
+	const inside = RUN_SCRIPT.test(prefix);
+	for (const token of tokens)
+		if (inside ? token.includes(prefix) : token.startsWith(prefix)) return true;
 	return false;
 }
 

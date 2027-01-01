@@ -62,3 +62,12 @@ describe("compareLabels", () => {
 		expect(compareLabels({ name: "Bug" }, { name: "bug" })).toBe(0);
 	});
 });
+
+describe("findLabelByName without accents", () => {
+	it("finds Çiçek typed as cicek, instead of offering a second one", () => {
+		const labels = [{ name: "Çiçek" }, { name: "İzmir" }];
+		expect(findLabelByName(labels, "cicek")?.name).toBe("Çiçek");
+		expect(findLabelByName(labels, "izmir")?.name).toBe("İzmir");
+		expect(findLabelByName(labels, "lale")).toBeUndefined();
+	});
+});

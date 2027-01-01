@@ -12,6 +12,7 @@ import {
 	CommandList,
 } from "#/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover";
+import { labelKeywordsFilter } from "#/lib/command-filter";
 import { compareLabels, defaultLabelColor, findLabelByName } from "#/lib/labels";
 import { send } from "#/lib/mutations";
 import { useLabels, useLabelsById } from "#/lib/queries";
@@ -150,7 +151,7 @@ export function LabelMenu({
 		>
 			<PopoverTrigger asChild>{children}</PopoverTrigger>
 			<PopoverContent className="w-60 p-0">
-				<Command loop vimBindings={false}>
+				<Command loop vimBindings={false} filter={labelKeywordsFilter}>
 					<CommandInput placeholder={placeholder} value={search} onValueChange={setSearch} />
 					<CommandList>
 						{/* The create item is always mounted, so cmdk would show this next to it. */}

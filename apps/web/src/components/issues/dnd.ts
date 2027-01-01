@@ -25,7 +25,8 @@ function draggedIssueId(data: Data): string | null {
 type GroupEnd = "start" | "end";
 
 type DropTarget =
-	{ target: "issue"; issueId: string } | { target: "group"; groupKey: string; at: GroupEnd };
+	| { target: "issue"; issueId: string }
+	| { target: "group"; groupKey: string; at: GroupEnd };
 
 function parseDropTarget(data: Data): DropTarget | null {
 	if (data.target === "issue" && typeof data.issueId === "string") {

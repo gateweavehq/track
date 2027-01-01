@@ -26,6 +26,7 @@ import {
 	CommandList,
 } from "#/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover";
+import { labelKeywordsFilter } from "#/lib/command-filter";
 import { cycleName, stateOf } from "#/lib/cycles";
 import { compactFilters, type FiltersUpdate, isPicked, toggleFilter } from "#/lib/filters";
 import { DUE_FILTER_LABELS, DUE_FILTERS } from "#/lib/issues";
@@ -219,7 +220,7 @@ export function FilterMenu({ filters, onChange, offered }: FilterProps) {
 			</PopoverTrigger>
 			<PopoverContent align="end" className="w-64 p-0">
 				{/* Remounted for each step, so the highlight starts at the top of the new list. */}
-				<Command key={filter ?? "filters"} loop vimBindings={false}>
+				<Command key={filter ?? "filters"} loop vimBindings={false} filter={labelKeywordsFilter}>
 					<CommandInput
 						ref={input}
 						placeholder={filter ? `${FILTER_META[filter].label}…` : "Filter…"}

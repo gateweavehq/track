@@ -20,7 +20,8 @@ export const WORK_RUN_EXECUTOR_LABELS: Record<WorkRunExecutor, string> = {
 };
 
 export type ApprovalAnswer =
-	{ ok: true; approval: WorkRunApproval | null } | { ok: false; message: string };
+	| { ok: true; approval: WorkRunApproval | null }
+	| { ok: false; message: string };
 
 const FAILED = "Track could not answer. Try again.";
 
