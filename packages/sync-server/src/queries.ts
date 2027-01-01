@@ -43,6 +43,7 @@ import {
 	RANK,
 	RUN_SCRIPT,
 	runTokens,
+	withoutRunTokens,
 } from "./search";
 import {
 	type Db,
@@ -244,7 +245,7 @@ function findIssueRows(
 	const tokens = runTokens(text);
 	if (tokens.some((token) => RUN_SCRIPT.test(token))) {
 		const inside = tokens.filter((token) => RUN_SCRIPT.test(token));
-		const others = tokens.filter((token) => !RUN_SCRIPT.test(token)).join(" ");
+		const others = withoutRunTokens(text);
 		const otherWords = matchExpression(others);
 		if (otherWords) {
 			const withComments = JSON.stringify([...commentMatches(db, others).keys()]);
