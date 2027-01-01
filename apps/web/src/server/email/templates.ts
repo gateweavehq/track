@@ -202,8 +202,9 @@ export function requestDecisionEmail({
 	/** Whether a reply to this email reaches the team, as a comment on the request. */
 	replies?: boolean;
 }): Message {
-	const who = `${clip(team, 60)} at ${clip(workspace, 60)}`;
-	const request = clip(title, 120);
+	// The names and the title go to an address somebody typed into a form, so none of them links.
+	const who = `${withoutLinks(clip(team, 60))} at ${withoutLinks(clip(workspace, 60))}`;
+	const request = withoutLinks(clip(title, 120));
 	const decided = accepted ? "accepted" : "declined";
 	// Mentions name members by id; a requester only needs the names.
 	const text = reply ? mentionsAsText(reply).replace(/\r\n?/g, "\n").trim() : "";
