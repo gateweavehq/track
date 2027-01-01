@@ -16,7 +16,7 @@ test("a due date and an estimate show on the list, and the due filter finds what
 	await page.getByLabel("Due date").fill("2020-01-15");
 	await page.getByRole("button", { name: "No estimate" }).click();
 	await page.getByRole("option", { name: "3 points", exact: true }).click();
-	await expect(page.getByRole("button", { name: "3 points", exact: true })).toBeVisible();
+	await expect(page.getByRole("button", { name: "3 points Estimate", exact: true })).toBeVisible();
 	await expect(page.getByText("set the due date to")).toBeVisible();
 	await expect(page.getByText("estimated the issue at")).toBeVisible();
 	await expect(syncBadge(page)).toHaveText("Live");

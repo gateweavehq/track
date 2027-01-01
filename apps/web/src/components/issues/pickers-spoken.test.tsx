@@ -19,7 +19,11 @@ vi.mock("#/lib/queries", () => ({
 const { PriorityPicker } = await import("./pickers");
 const { LabelMenu } = await import("./labels");
 
-afterEach(cleanup);
+afterEach(async () => {
+	cleanup();
+	// A closing dialog or menu hands the focus back a moment later, while the page still has to stand.
+	await new Promise((resolve) => setTimeout(resolve));
+});
 
 // The check beside the chosen value is drawn only; cmdk's aria-selected means "highlighted".
 it("says which value of a picker is the current one", () => {

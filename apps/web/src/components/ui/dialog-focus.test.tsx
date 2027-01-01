@@ -4,7 +4,11 @@ import { useState } from "react";
 import { afterEach, expect, it } from "vitest";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./dialog";
 
-afterEach(cleanup);
+afterEach(async () => {
+	cleanup();
+	// A closing dialog or menu hands the focus back a moment later, while the page still has to stand.
+	await new Promise((resolve) => setTimeout(resolve));
+});
 
 /** A page whose dialog is opened by state, as every dialog here is; `remove` takes its button away. */
 function Page({ remove = false }: { remove?: boolean }) {
