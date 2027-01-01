@@ -45,6 +45,8 @@ export const issuePageSearch = plain(
 		columns: lenient(issueDisplayEntries.columns),
 		// A column and a direction, such as `dueDate.desc`.
 		sort: lenient(v.pipe(v.string(), maxChars(40))),
+		// The words in the filter box, kept in the address so Back and a shared link keep them.
+		q: lenient(v.pipe(v.string(), maxChars(200))),
 	}),
 );
 export type IssuePageSearch = v.InferOutput<typeof issuePageSearch>;

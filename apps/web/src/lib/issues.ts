@@ -136,7 +136,11 @@ export function planPlacement<F extends object>(
  * ignoring case. An empty query matches everything.
  */
 export function matchesQuery(query: string, ...fields: readonly string[]): boolean {
-	const terms = normalize(query).split(/\s+/).filter(Boolean);
+	const terms = normalize(query)
+		.split(/\s+/)
+		// "ENG-1" is how the key is written; "#1" is how people type it.
+		.map((term) => term.replace(/^#+/, ""))
+		.filter(Boolean);
 	if (terms.length === 0) return true;
 	const haystack = fields.map(normalize);
 	return terms.every((term) => haystack.some((field) => field.includes(term)));

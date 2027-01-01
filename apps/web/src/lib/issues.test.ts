@@ -207,6 +207,12 @@ describe("matchesQuery", () => {
 	it("matches everything when the query is blank", () => {
 		expect(matchesQuery("   ", "anything")).toBe(true);
 	});
+
+	it("takes #12 for the issue's number, as people write it", () => {
+		expect(matchesQuery("#12", "ENG-12", "Some title")).toBe(true);
+		expect(matchesQuery("##12", "ENG-12", "Some title")).toBe(true);
+		expect(matchesQuery("#12", "ENG-34", "Some title")).toBe(false);
+	});
 });
 
 describe("due dates and estimates", () => {

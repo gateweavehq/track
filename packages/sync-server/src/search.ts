@@ -270,6 +270,20 @@ function wordExpressions(words: QueryWord[]): string[] {
 	});
 }
 
+/**
+ * Scripts written without spaces between words — Chinese, Japanese, Thai, Burmese — or whose
+ * letters join inside a word, as Arabic's do. In the index one run of them is a single word, so a
+ * word typed from inside the run never starts it, and FTS5 knows no inside-match. For these the
+ * query falls back to a bounded scan (see queries.ts).
+ */
+export const RUN_SCRIPT =
+	/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Myanmar}\p{Script=Arabic}]/u;
+
+/** The tokens of a query as written, marks kept: what `instr` can look for in the raw text. */
+export function runTokens(text: string): string[] {
+	return text.normalize("NFC").match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+}
+
 /** Keeps the rows of `issueSearch` that match an expression from `matchExpression`. */
 export function matches(expression: string) {
 	return sql`${issueSearch} match ${expression}`;

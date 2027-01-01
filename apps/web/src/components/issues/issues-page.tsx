@@ -1,4 +1,5 @@
 import type { Issue, IssueDisplay, IssueFilterKey, IssueFilters } from "@gateweave/track-protocol";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
 	CalendarDays,
 	ChartGantt,
@@ -114,7 +115,24 @@ export function IssuesPage({
 	const projects = useProjectsById();
 	const cycles = useCyclesById();
 	const statuses = useStatuses();
-	const [query, setQuery] = useState("");
+	// The words live in the address (`q`): Back and a shared link keep them.
+	const urlSearch = useSearch({ strict: false }) as { q?: string };
+	const navigate = useNavigate();
+	const urlQuery = typeof urlSearch.q === "string" ? urlSearch.q : "";
+	const [query, setQueryState] = useState(urlQuery);
+	const setQuery = (next: string) => {
+		setQueryState(next);
+		void navigate({
+			to: ".",
+			replace: true,
+			search: (previous: Record<string, unknown>) => ({ ...previous, q: next || undefined }),
+		});
+	};
+	// The address can change under the box: Back, Forward, a pasted link.
+	useEffect(() => {
+		if (urlQuery !== query) setQueryState(urlQuery);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [urlQuery]);
 	const deferredQuery = useDeferredValue(query);
 	const filterRef = useRef<HTMLInputElement>(null);
 	const pageRef = useRef<HTMLDivElement>(null);
@@ -160,10 +178,12 @@ export function IssuesPage({
 						text,
 						issueKey(teams.get(issue.teamId), issue),
 						issue.title,
+						issue.description ?? "",
 						(issue.assigneeId && members.get(issue.assigneeId)?.name) || "",
+						issue.labelIds.map((id) => labels.get(id)?.name ?? "").join(" "),
 					)),
 		);
-	}, [issues, deferredQuery, active, filtering, teams, members, cycles, statuses]);
+	}, [issues, deferredQuery, active, filtering, teams, members, labels, cycles, statuses]);
 
 	const text = query.trim();
 	const emptyState =

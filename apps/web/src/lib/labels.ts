@@ -1,4 +1,5 @@
 import type { Label } from "@gateweave/track-protocol";
+import { normalize } from "./normalize";
 
 /** The colors offered for labels. Mid-tone, so they read on light and dark backgrounds. */
 export const LABEL_COLORS = [
@@ -20,13 +21,14 @@ export function defaultLabelColor(name: string): string {
 	return (LABEL_COLORS[Math.abs(hash) % LABEL_COLORS.length] ?? LABEL_COLORS[0]).value;
 }
 
-/** Label names are unique ignoring case, as the server enforces. */
+/** Label names are unique ignoring case, as the server enforces. Compared without accents too,
+so "cicek" finds the existing "Çiçek" instead of offering a second one. */
 export function findLabelByName<L extends Pick<Label, "name">>(
 	labels: Iterable<L>,
 	name: string,
 ): L | undefined {
-	const folded = name.trim().toLowerCase();
-	for (const label of labels) if (label.name.toLowerCase() === folded) return label;
+	const folded = normalize(name.trim());
+	for (const label of labels) if (normalize(label.name) === folded) return label;
 	return undefined;
 }
 
