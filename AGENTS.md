@@ -49,6 +49,8 @@ Use `bun run wrangler …` for Wrangler: commands that use the build output must
 - The Durable Object decides, clients only predict: validate in `packages/sync-server/src/mutations.ts`.
 - A mutation lives in protocol, server and client prediction: change all three, or the replica drifts.
 - A breaking message or entity shape bumps `PROTOCOL_VERSION`, or clients keep a stale cache.
+  `bun run check` compares the shapes with `packages/protocol/shape.json` and says when one
+  changed without a bump; after the bump, `node scripts/check-migrations.mjs --write-shape`.
 - Every op gets the next version and a mutation id applies once: keep both, or replicas diverge.
 - Durable Object writes stay synchronous in `transactionSync`: an `await` splits the write.
 - The Durable Object has no public route. Before touching an entry point, read the
