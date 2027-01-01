@@ -10,6 +10,7 @@ import { demoEnabled } from "./server/demo/mode";
 import { retryErasures } from "./server/erasure";
 import { handleEvent } from "./server/events";
 import { handleFileRequest, isFileRequest } from "./server/files";
+import { finishAnswer } from "./server/finish-answer";
 import { handleFlowsRequest, isFlowsRequest } from "./server/flows-pilot";
 import { handleGitHubRequest, isGitHubRequest } from "./server/github";
 import { handleGitHubAppRequest, isGitHubAppRequest } from "./server/github-app";
@@ -98,7 +99,7 @@ async function route(request: Request, nonce: string): Promise<Response> {
 	// Another server finishing, or taking back, a connection it asked an admin to approve.
 	if (isConnectRequest(url)) return handleConnectRequest(request);
 	if (OAUTH_DISCOVERY.test(url.pathname)) return handleAuthRequest(request);
-	return handler.fetch(request, { context: { nonce } });
+	return finishAnswer(handler.fetch(request, { context: { nonce } }));
 }
 
 export default {
