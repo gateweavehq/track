@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import type { DigestItem, PushNotice, SendResult } from "@gateweave/track-sync-server";
-import { and, desc, eq, gt, inArray, notInArray } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, notInArray, or } from "drizzle-orm";
 import { toBase64Url } from "#/lib/push-services";
 import { db, getAuth } from "../auth";
 import { schema } from "../db";
@@ -51,8 +51,8 @@ export async function pushPublicKey(): Promise<string | null> {
 
 /**
  * Saves a browser's subscription for whoever is signed in, tied to this session. A browser that
- * saves again, or for someone else who signed in there, replaces its row. False without a session
- * or where push is off.
+ * saves again replaces its row, and so does someone else who signed in there and holds its keys.
+ * False without a session, where push is off, or for another person's address without its keys.
  */
 export async function savePushDevice(request: Request, device: PushTarget): Promise<boolean> {
 	if (!(await pushKey())) return false;
@@ -67,7 +67,20 @@ export async function savePushDevice(request: Request, device: PushTarget): Prom
 		auth: device.auth,
 		savedAt: Date.now(),
 	};
-	await db.insert(table).values(row).onConflictDoUpdate({ target: table.endpoint, set: row }).run();
+	const saved = await db
+		.insert(table)
+		.values(row)
+		.onConflictDoUpdate({
+			target: table.endpoint,
+			set: row,
+			setWhere: or(
+				eq(table.userId, session.user.id),
+				and(eq(table.p256dh, device.p256dh), eq(table.auth, device.auth)),
+			),
+		})
+		.returning({ endpoint: table.endpoint })
+		.all();
+	if (saved.length === 0) return false;
 	const newest = db
 		.select({ endpoint: table.endpoint })
 		.from(table)

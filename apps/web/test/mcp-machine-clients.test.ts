@@ -183,8 +183,11 @@ describe("ID machine clients on MCP", () => {
 			"search_issues",
 		]);
 		expect(workspace.structuredContent).toMatchObject({
-			members: [{ email: "machine-owner@example.com", role: "owner" }],
+			members: [
+				{ email: expect.stringMatching(/^member-[0-9a-f]{12}@redacted\.invalid$/), role: "owner" },
+			],
 		});
+		expect(JSON.stringify(workspace)).not.toContain("machine-owner@example.com");
 
 		const write = await writeCall(token);
 		expect(write.status).toBe(403);
