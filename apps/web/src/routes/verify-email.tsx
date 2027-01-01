@@ -11,7 +11,6 @@ import { authClient } from "#/lib/auth-client";
 import { safeRedirect } from "#/lib/redirect";
 import { verifyEmailSearch } from "#/lib/route-search";
 import { getLegalLinks, getSession } from "#/lib/session";
-import { useDocumentTitle } from "#/lib/title";
 
 /**
  * Where the link in a verification email leads. Opening it changes nothing: the address is confirmed
@@ -40,7 +39,6 @@ const TITLE = "Confirm your address";
 const tokenInUrl = () => window.location.hash.slice(1);
 
 function VerifyEmailPage() {
-	useDocumentTitle(TITLE);
 	const { legal } = Route.useLoaderData();
 	const [token, setToken] = useState<string | null>(null);
 
