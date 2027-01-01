@@ -483,10 +483,30 @@ describe("request form", () => {
 			expect(logged).toContain("invalid-input-secret");
 
 			// Never answers while the form waits.
-			answer = () => new Promise((resolve) => setTimeout(() => resolve(Response.json({})), 20_000));
+			answer = () =>
+				new Promise((resolve) =>
+					setTimeout(
+						() => resolve(Response.json({ success: true, hostname: "track.test" })),
+						20_000,
+					),
+				);
 			const slow = await send();
 			expect(slow.status).toBe(503);
 			await slow.text();
+
+			// A missing token is refused without asking, which says nothing about the secret.
+			const missing = await submitTo(instance, workspace, key, { title: "No token" });
+			expect(missing.status).toBe(403);
+			await missing.text();
+			expect(await health()).toBe("failed");
+
+			// A token that is judged and refused shows that the secret works again.
+			answer = async () =>
+				Response.json({ success: false, "error-codes": ["timeout-or-duplicate"] });
+			const refused = await send();
+			expect(refused.status).toBe(403);
+			await refused.text();
+			expect(await health()).toBeUndefined();
 
 			answer = undefined;
 			const sent = await send();

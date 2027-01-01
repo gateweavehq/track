@@ -152,7 +152,10 @@ export async function handleIntakeFormRequest(request: Request): Promise<Respons
 	const token = fields.get("cf-turnstile-response") ?? "";
 	const check = await verifyTurnstile(secret, token, address, url.hostname);
 	if (check === "misconfigured") await noteRobotCheck(db, false);
-	if (check === "passed") await noteRobotCheck(db, true);
+	// Any answer about the token itself, a refusal too, shows that the secret works.
+	if (check === "passed" || (check === "refused" && isAskable(token))) {
+		await noteRobotCheck(db, true);
+	}
 	// A request the check could not judge does not use up any of the address's requests.
 	if (check === "unavailable" || check === "misconfigured") {
 		return formPage(
@@ -198,6 +201,11 @@ export function describe(description: string, email: string): string | null {
  */
 export type RobotCheck = "passed" | "refused" | "unavailable" | "misconfigured";
 
+/** Whether a token is worth asking Turnstile about; any other is refused here. */
+function isAskable(token: string): boolean {
+	return token !== "" && token.length <= 2048;
+}
+
 /**
  * Asks Turnstile whether a token is a passed challenge, solved on this host: a token from a page
  * elsewhere that uses the same widget does not count. Each token works once.
@@ -209,7 +217,7 @@ export async function verifyTurnstile(
 	hostname: string,
 	fetcher: typeof fetch = fetch,
 ): Promise<RobotCheck> {
-	if (!token || token.length > 2048) return "refused";
+	if (!isAskable(token)) return "refused";
 	try {
 		const response = await fetcher(TURNSTILE_VERIFY, {
 			method: "POST",
