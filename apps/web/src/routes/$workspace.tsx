@@ -8,6 +8,7 @@ import { AppShell } from "#/components/workspace/app-shell";
 import { WorkspaceProvider } from "#/components/workspace/context";
 import { Notice } from "#/components/workspace/notice";
 import { SyncGate } from "#/components/workspace/sync-status";
+import { keepRefusedComment } from "#/lib/drafts";
 import { issueKey } from "#/lib/issues";
 import { changeName, rejectionReporter } from "#/lib/mutations";
 import {
@@ -137,7 +138,7 @@ function useWorkspaceClient(slug: string, workspaceId: string, userId: string) {
 			workspace: slug,
 			storageKey: replicaKey(userId, workspaceId),
 			userId,
-			onReject: (error) => report(error),
+			onReject: (error) => report(keepRefusedComment(userId, error)),
 			onStoredLoaded: () => markOnce(MARK_LOCAL_COPY_LOADED),
 			// Another tab deleted this device's copy, and this one cannot go on from memory: tabs opened
 			// after it would read an empty database and wait for it. Reloading lets go of what it holds,

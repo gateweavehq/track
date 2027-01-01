@@ -17,6 +17,8 @@ vi.mock("@tanstack/react-router", async (original) => ({
 afterEach(() => {
 	cleanup();
 	invalidate.mockClear();
+	sessionStorage.clear();
+	vi.restoreAllMocks();
 });
 
 function shown(error: Error) {
@@ -67,5 +69,33 @@ describe("a page that failed to load", () => {
 		expect(text).toContain("You're offline");
 		expect(text).toContain("This page needs a connection.");
 		expect(text).not.toContain("Something went wrong");
+	});
+});
+
+// A tab open since before a release asks for a file of the page that is no longer there.
+describe("a page whose files a release took away", () => {
+	const gone = () =>
+		new TypeError("Failed to fetch dynamically imported module: https://x/assets/a.js");
+	const watchReload = () => vi.spyOn(window.location, "reload").mockImplementation(() => {});
+
+	it("loads the document again by itself, once, and then when asked", () => {
+		const reload = watchReload();
+		const first = shown(gone());
+		expect(reload).toHaveBeenCalledTimes(1);
+		expect(first.text).not.toContain("You're offline");
+		cleanup();
+
+		const second = shown(new TypeError("Importing a module script failed."));
+		expect(reload).toHaveBeenCalledTimes(1);
+		second.retry.click();
+		expect(reload).toHaveBeenCalledTimes(2);
+		expect(invalidate).not.toHaveBeenCalled();
+	});
+
+	it("is left as it is without a connection", () => {
+		const reload = watchReload();
+		vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+		expect(shown(gone()).text).toContain("You're offline");
+		expect(reload).not.toHaveBeenCalled();
 	});
 });

@@ -22,3 +22,20 @@ it("takes the unread count off the app's icon when the person signs out", async 
 	await forgetEverything();
 	expect(clearAppBadge).toHaveBeenCalledTimes(1);
 });
+
+it("drops comment text that was not sent", async () => {
+	const kept = new Map([
+		["track:draft:u1:new:i1", "text"],
+		["other", "stays"],
+	]);
+	const storage = Object.fromEntries(kept);
+	Object.defineProperty(storage, "removeItem", {
+		value: (key: string) => {
+			delete storage[key];
+		},
+	});
+	vi.stubGlobal("window", { sessionStorage: storage });
+	const { forgetEverything } = await import("./replica");
+	await forgetEverything();
+	expect(Object.keys(storage)).toEqual(["other"]);
+});

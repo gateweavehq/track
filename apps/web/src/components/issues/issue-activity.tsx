@@ -38,7 +38,15 @@ import {
 	Tag,
 	UserRound,
 } from "lucide-react";
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import { Markdown } from "#/components/markdown";
 import { MemberAvatar } from "#/components/members/member-avatar";
 import { useMentions } from "#/components/mention-menu";
@@ -57,6 +65,7 @@ import { isAdmin, useMyRole, useWorkspace } from "#/components/workspace/context
 import { actorName } from "#/lib/actors";
 import { cycleName } from "#/lib/cycles";
 import { formatDateTime, formatDay, formatRelative } from "#/lib/dates";
+import { draftNames, readDraft, restoredDrafts, writeDraft } from "#/lib/drafts";
 import { MOD_LABEL } from "#/lib/hotkeys";
 import { estimateLabel, issueKey } from "#/lib/issues";
 import { send } from "#/lib/mutations";
@@ -154,7 +163,7 @@ function ActivitySection({
 			comments.filter((comment) => !inLog.has(comment.id)),
 		);
 	}, [issue, activity, comments, logged]);
-	const edits = useCommentEdits();
+	const edits = useCommentEdits(issue.id);
 	const role = useMyRole();
 	const canUndo = !readOnly && issue.archivedAt === null && role !== "agent";
 	const reverted = useMemo(
@@ -405,24 +414,43 @@ function ActivitySection({
 interface CommentEdits {
 	editing: ReadonlySet<string>;
 	drafts: Map<string, string>;
+	/** Holds the text of an edit, also past a reload; `saved` is what the comment says now. */
+	keep(id: string, body: string, saved: string): void;
 	start(id: string): void;
 	stop(id: string): void;
 }
 
-function useCommentEdits(): CommentEdits {
-	const [editing, setEditing] = useState<ReadonlySet<string>>(() => new Set());
-	const drafts = useRef(new Map<string, string>());
+function useCommentEdits(issueId: string): CommentEdits {
+	const { userId } = useWorkspace();
+	const prefix = `edit:${issueId}:`;
+	// An edit that was open when the page was loaded again is open again, with its text.
+	const [stored] = useState(
+		() =>
+			new Map(
+				draftNames(userId, prefix).map((name) => [
+					name.slice(prefix.length),
+					readDraft(userId, name) ?? "",
+				]),
+			),
+	);
+	const [editing, setEditing] = useState<ReadonlySet<string>>(() => new Set(stored.keys()));
+	const drafts = useRef(stored);
 	return useMemo(
 		() => ({
 			editing,
 			drafts: drafts.current,
+			keep: (id, body, saved) => {
+				drafts.current.set(id, body);
+				writeDraft(userId, prefix + id, body === saved ? "" : body);
+			},
 			start: (id) => setEditing((ids) => new Set(ids).add(id)),
 			stop: (id) => {
 				drafts.current.delete(id);
+				writeDraft(userId, prefix + id, "");
 				setEditing((ids) => new Set([...ids].filter((other) => other !== id)));
 			},
 		}),
-		[editing],
+		[editing, userId, prefix],
 	);
 }
 
@@ -1020,7 +1048,7 @@ function CommentItem({
 			{editing ? (
 				<CommentForm
 					initial={edits.drafts.get(comment.id) ?? comment.body}
-					onDraft={(body) => edits.drafts.set(comment.id, body)}
+					onDraft={(body) => edits.keep(comment.id, body, comment.body)}
 					submitLabel="Save"
 					label="Edit comment"
 					autoFocus
@@ -1055,8 +1083,18 @@ function CommentItem({
 
 function CommentComposer({ issueId }: { issueId: string }) {
 	const client = useSyncClient();
+	const { userId } = useWorkspace();
+	const name = `new:${issueId}`;
+	const restored = useSyncExternalStore(
+		restoredDrafts.subscribe,
+		restoredDrafts.count,
+		restoredDrafts.count,
+	);
 	return (
 		<CommentForm
+			key={restored}
+			initial={readDraft(userId, name)}
+			onDraft={(body) => writeDraft(userId, name, body)}
 			submitLabel="Comment"
 			label="Comment"
 			placeholder="Leave a comment…"
