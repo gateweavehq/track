@@ -3,12 +3,20 @@ import type { BetterAuthClientPlugin } from "better-auth/client";
 import { organizationClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 import type { agentMembers } from "#/server/auth/agents";
+import type { confirmAddress } from "#/server/auth/confirm-address";
 
 /** The agent members plugin's endpoints, typed from the server plugin (a type-only import). */
 const agentMembersClient = () =>
 	({
 		id: "agent-members",
 		$InferServerPlugin: {} as ReturnType<typeof agentMembers>,
+	}) satisfies BetterAuthClientPlugin;
+
+/** The address confirmation plugin's endpoints, typed from the server plugin (a type-only import). */
+const confirmAddressClient = () =>
+	({
+		id: "confirm-address",
+		$InferServerPlugin: {} as ReturnType<typeof confirmAddress>,
 	}) satisfies BetterAuthClientPlugin;
 
 /** What a page says when a request did not reach Track, in the words of its other requests. */
@@ -35,7 +43,12 @@ export async function fetchOrAnswer(
 export const authClient = createAuthClient({
 	fetchOptions: { customFetchImpl: fetchOrAnswer },
 	// oauthProviderClient carries an agent's pending authorization through sign-in and consent.
-	plugins: [organizationClient(), oauthProviderClient(), agentMembersClient()],
+	plugins: [
+		organizationClient(),
+		oauthProviderClient(),
+		agentMembersClient(),
+		confirmAddressClient(),
+	],
 });
 
 /**
