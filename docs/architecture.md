@@ -909,6 +909,7 @@ Settings, Agents ("Machine readers"); no row is the same invalid-token answer as
 and removing the row ends access even before the token expires. One client id can be added to more
 than one workspace. The caller has no member row: it gets only the read tools that do not need one,
 and direct calls to write tools are refused with `403` naming `track:read` before dispatch.
+Members' email addresses are redacted in what it reads, as for an outside read-only assistant.
 `get_panel` is left out because reading a panel upserts the caller as a member. OAuth tokens and
 agent keys are unchanged.
 
@@ -1761,7 +1762,7 @@ sends every address at the domain to the Worker's `email` handler, from one catc
 - **A mail is filed once.** Email Routing delivers at least once: a handler that fails gets the
   sender a `421` and the mail comes back, and one cancelled after about five minutes runs again.
   A delivery's raw bytes differ each time, so the gateway identifies a mail by a SHA-256 of its
-  sender's `Message-ID`, `From` and `Date` with the address it came to. The object files a request
+  sender's `Message-ID`, `From` and `Date`, its body and the address it came to. The object files a request
   or a reply with that id once (`email-deliveries.ts`, kept as an applied mutation `email:<id>`
   for as long as those are), and the gateway asks first, so a mail filed already is taken with
   nothing counted against a limit or stored again. Its attachments go under file ids made from

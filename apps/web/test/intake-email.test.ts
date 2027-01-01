@@ -452,6 +452,16 @@ describe("intake email", () => {
 		expect((await track.fileKeys(`${workspaceId}/`)).length - before.length).toBe(1);
 	});
 
+	it("files two mails with the same headers and different text", async () => {
+		const to = await turnOn();
+		const sent = message("kim@customer.test", to, "Same headers");
+		const other = sent.replace("The export stops", "The import stops");
+		expect((await track.email("kim@customer.test", to, sent)).outcome).toBe("ok");
+		expect((await track.email("kim@customer.test", to, other)).outcome).toBe("ok");
+
+		expect((await titles()).filter((title) => title === "Same headers")).toHaveLength(2);
+	});
+
 	it("files a reply delivered again once", async () => {
 		const { id, replyTo } = await decidedRequest("ola@customer.test", "Dark mode flicker");
 		const sent = replyWithFile("Ola <ola@customer.test>", replyTo, "It happens on reload.");

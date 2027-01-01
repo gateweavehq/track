@@ -25,6 +25,7 @@ import {
 	verifyMachineToken,
 } from "./machine";
 import { protectResource } from "./protect";
+import { redactDirectory } from "./redact";
 import { agentRunGroup } from "./run-group";
 import { limitToTeams } from "./team-limit";
 import {
@@ -435,7 +436,8 @@ function machineAccessFor(clientId: string, rows: MachineWorkspace[], origin: st
 			const access: WorkspaceAccess = {
 				slug,
 				me: profile,
-				directory: () => stub.directory(),
+				// A machine reader is not a member, and reads no one's address.
+				directory: async () => redactDirectory(await stub.directory()),
 				// Only members can receive requests. The synthetic machine ID is for display only.
 				waiting: async (_limit, after) =>
 					after === undefined ? { items: [], nextCursor: null } : null,
