@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { INTAKE_FORM_ACTOR_ID, type Issue } from "@gateweave/track-protocol";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Whoever filed a request through a form never sees comments, and a decision whose email did
@@ -71,6 +71,42 @@ describe("the requester on a request's page", () => {
 		expect(
 			await screen.findByText(/It still was not: this server sends no email to them now/),
 		).toBeTruthy();
+	});
+
+	it("keeps saying so when another page is sending it, until the server says it went", async () => {
+		const unsent = { accepted: true, at: 1 };
+		getRequester.mockResolvedValue({ email: "sam@customer.test", unsent });
+		resendRequesterDecision.mockResolvedValue("none");
+		render(<RequesterNote issue={issue(INTAKE_FORM_ACTOR_ID)} />);
+		const again = await screen.findByRole("button", { name: "Send it again" });
+		fireEvent.click(again);
+		await waitFor(() => expect(getRequester).toHaveBeenCalledTimes(2));
+		expect(screen.getByRole("status").textContent).toContain("was not sent");
+
+		getRequester.mockResolvedValue({ email: "sam@customer.test", unsent: null });
+		fireEvent.click(await screen.findByRole("button", { name: "Send it again" }));
+		await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+	});
+
+	it("looks again after a decision, whose email goes a little later", async () => {
+		vi.useFakeTimers();
+		try {
+			getRequester.mockResolvedValue({ email: "sam@customer.test", unsent: null });
+			const waiting = { ...issue(INTAKE_FORM_ACTOR_ID), intake: true };
+			const { rerender } = render(<RequesterNote issue={waiting} />);
+			await act(() => vi.advanceTimersByTimeAsync(60_000));
+			expect(getRequester).toHaveBeenCalledTimes(1);
+
+			rerender(<RequesterNote issue={{ ...waiting, intake: false }} />);
+			getRequester.mockResolvedValue({
+				email: "sam@customer.test",
+				unsent: { accepted: true, at: 1 },
+			});
+			await act(() => vi.advanceTimersByTimeAsync(15_000));
+			expect(screen.getByRole("status").textContent).toContain("accepted was not sent");
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("shows nothing for a request a member filed, and asks nothing", () => {

@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getRequestHeaders } from "@tanstack/react-start/server";
+import { getRequestHeaders, setResponseHeader } from "@tanstack/react-start/server";
 import * as v from "valibot";
 import { rejectArrays, serverInput } from "./server-input";
 
@@ -37,6 +37,8 @@ export const getRequester = createServerFn({ method: "GET" })
 		const session = await getAuth().api.getSession({ headers: getRequestHeaders() });
 		const membership = session && (await findMembership(db, data.workspace, session.user.id));
 		if (!membership) return null;
+		// Who may see the address depends on who asks.
+		setResponseHeader("Cache-Control", "no-store");
 		const found = await workspaceStub(membership).requesterOf(data.issueId);
 		if (!found) return null;
 		const unsent = found.unsent && { accepted: found.unsent.accepted, at: found.unsent.at };

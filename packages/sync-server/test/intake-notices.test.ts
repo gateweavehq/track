@@ -434,7 +434,7 @@ describe("a decision whose email did not go", () => {
 			runInDurableObject(workspace, async (_, state) =>
 				JSON.stringify([
 					drizzle(state.storage, { schema }).select().from(schema.requesters).all(),
-					[...state.storage.kv.list()],
+					drizzle(state.storage, { schema }).select().from(schema.meta).all(),
 				]),
 			);
 		expect(await held()).toContain("Alice");
@@ -447,6 +447,38 @@ describe("a decision whose email did not go", () => {
 		expect(asked[0]?.reply).toContain("Deleted member");
 		expect(await held()).not.toContain("instead.");
 	});
+
+	it.each(["skipped", "failed"])(
+		"does not bring back the name of somebody forgotten while the email was on its way, when it is %s",
+		async (end) => {
+			const { workspace, as, file } = await setup();
+			const request = await file("Export to PDF", "sam@customer.test");
+			await runInDurableObject(workspace, (instance: WorkspaceDO) => {
+				const hook = instance as unknown as {
+					sendRequesterNotice(notice: RequesterNotice): Promise<"skipped" | undefined>;
+				};
+				vi.spyOn(hook, "sendRequesterNotice").mockImplementation(async () => {
+					instance.forgetPerson(alice.id);
+					if (end === "failed") throw new Error("down");
+					return "skipped";
+				});
+			});
+			await as(owner, {
+				name: "issue.decline",
+				args: {
+					id: request.id,
+					reply: { id: "c-1", body: `Ask @[Alice](mention:${alice.id}) instead.` },
+				},
+			});
+			await runAlarm(workspace);
+			expect((await requesterOf(workspace, request.id))?.unsent).toMatchObject({ accepted: false });
+			const rows = await runInDurableObject(workspace, async (_, state) =>
+				JSON.stringify(drizzle(state.storage, { schema }).select().from(schema.requesters).all()),
+			);
+			expect(rows).toContain("Deleted member");
+			expect(rows).not.toContain("Alice");
+		},
+	);
 
 	it("leaves nothing of an unsent reply once its request is deleted", async () => {
 		const { workspace, as, file } = await setup();
@@ -461,10 +493,11 @@ describe("a decision whose email did not go", () => {
 		const held = await runInDurableObject(workspace, async (_, state) =>
 			JSON.stringify([
 				drizzle(state.storage, { schema }).select().from(schema.requesters).all(),
-				[...state.storage.kv.list()],
+				drizzle(state.storage, { schema }).select().from(schema.meta).all(),
 			]),
 		);
 		expect(held).not.toContain("Not this year.");
+		expect(held).not.toContain(request.id);
 		expect(await requesterOf(workspace, request.id)).toBeNull();
 	});
 

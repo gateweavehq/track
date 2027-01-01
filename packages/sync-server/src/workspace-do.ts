@@ -186,14 +186,16 @@ import {
 	fileReply,
 	findReplyRequest,
 	findReplyTarget,
+	forgetUnsent,
 	hasRequesterNotices,
-	keepUnsentReply,
+	keepUnsent,
 	maintainReplyKeys,
 	type PreparedReplyKey,
 	prepareReplyKey,
 	type RequesterNotice,
 	readRequester,
 	readRequesterNotices,
+	readUnsent,
 	requesterReply,
 	writeRequesterNotices,
 } from "./requesters";
@@ -455,16 +457,6 @@ export const STEP_FAILURES_NOTED = 3;
 type StepOutcome = "failed" | "idle" | undefined;
 /** What a sender answers when it had nobody to send to, such as with email off. */
 export type SendResult = "skipped" | undefined;
-
-/**
- * A decision on a request whose email did not go, kept in the object's storage by issue. Its reply
- * stays in the requester's row, which is what goes when the request or somebody named in it goes.
- */
-interface UnsentNotice {
-	accepted: boolean;
-	at: number;
-}
-const unsentNoticeKey = (issueId: string) => `requester-unsent:${issueId}`;
 
 /** Who filed a request, for its page. */
 export interface RequesterOfRequest {
@@ -876,7 +868,7 @@ export class WorkspaceDO extends DurableObject {
 	requesterOf(issueId: string): RequesterOfRequest | null {
 		const row = readRequester(this.#db, issueId);
 		if (!row) return null;
-		const unsent = this.ctx.storage.kv.get<UnsentNotice>(unsentNoticeKey(issueId));
+		const unsent = readUnsent(this.#db, issueId);
 		return {
 			email: row.requester.email,
 			// A newer decision that waits for the sweep replaces the one that did not go.
@@ -893,8 +885,7 @@ export class WorkspaceDO extends DurableObject {
 	 */
 	async resendRequesterNotice(issueId: string): Promise<"sent" | "skipped" | "failed" | "none"> {
 		if (this.#resendingNotices.has(issueId)) return "none";
-		const key = unsentNoticeKey(issueId);
-		const unsent = this.ctx.storage.kv.get<UnsentNotice>(key);
+		const unsent = readUnsent(this.#db, issueId);
 		const row = readRequester(this.#db, issueId);
 		if (!unsent || !row || row.requester.notice !== null) return "none";
 		this.#resendingNotices.add(issueId);
@@ -927,18 +918,19 @@ export class WorkspaceDO extends DurableObject {
 				team: row.team,
 				replyKey: prepared.plaintext,
 			};
+			// A request deleted meanwhile took its requester along, and nothing is kept for it.
+			const note = () => this.#noteUnsent(notice);
 			try {
 				const result = await this.sendRequesterNotice(notice);
 				if (result === "skipped") {
-					this.ctx.storage.kv.put(key, { ...unsent, at: Date.now() });
+					note();
 					return "skipped";
 				}
-				this.ctx.storage.kv.delete(key);
-				keepUnsentReply(this.#db, issueId, null);
+				this.ctx.storage.transactionSync(() => forgetUnsent(this.#db, issueId));
 				return "sent";
 			} catch (error) {
 				console.error("email: decision on a request not sent", error);
-				this.ctx.storage.kv.put(key, { ...unsent, at: Date.now() });
+				note();
 				return "failed";
 			}
 		} finally {
@@ -1628,14 +1620,7 @@ export class WorkspaceDO extends DurableObject {
 	 * (skipped or failed), so the request's page can say so and a person can send it once more.
 	 */
 	async #sendNotingUnsent(notice: RequesterNotice): Promise<SendResult> {
-		const key = unsentNoticeKey(notice.issueId);
-		const note = () => {
-			this.ctx.storage.kv.put(key, {
-				accepted: notice.accepted,
-				at: Date.now(),
-			} satisfies UnsentNotice);
-			keepUnsentReply(this.#db, notice.issueId, notice.reply);
-		};
+		const note = () => this.#noteUnsent(notice);
 		let result: SendResult;
 		try {
 			result = await this.sendRequesterNotice(notice);
@@ -1644,8 +1629,16 @@ export class WorkspaceDO extends DurableObject {
 			throw error;
 		}
 		if (result === "skipped") note();
-		else this.ctx.storage.kv.delete(key);
+		else this.ctx.storage.transactionSync(() => forgetUnsent(this.#db, notice.issueId));
 		return result;
+	}
+
+	#noteUnsent(notice: RequesterNotice): void {
+		this.ctx.storage.transactionSync(() => {
+			if (!readRequester(this.#db, notice.issueId)) return;
+			const unsent = { accepted: notice.accepted, at: Date.now() };
+			keepUnsent(this.#db, notice.issueId, unsent, notice.reply);
+		});
 	}
 
 	protected async sendRequesterNotice(_notice: RequesterNotice): Promise<SendResult> {

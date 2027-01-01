@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // A page that failed or is missing said "ask whoever runs this server" and gave no way there.
@@ -20,6 +20,13 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
+/** Waits until the page asked and took the answer in. */
+async function answered() {
+	await vi.waitFor(() => expect(getLegalLinks).toHaveBeenCalled());
+	await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+	getLegalLinks.mockClear();
+}
+
 describe("where to reach whoever runs the server", () => {
 	it("links the legal notice on a page that failed to load", async () => {
 		getLegalLinks.mockResolvedValue({ notice: "https://legal.test/notice" });
@@ -34,13 +41,13 @@ describe("where to reach whoever runs the server", () => {
 		const { container, unmount } = render(
 			<RouteError error={new Error("boom")} reset={() => {}} />,
 		);
-		await Promise.resolve();
+		await answered();
 		expect(container.textContent).not.toContain("To reach whoever runs this server");
 		unmount();
 
 		getLegalLinks.mockRejectedValue(new Error("offline"));
 		const second = render(<RouteError error={new Error("boom")} reset={() => {}} />);
-		await Promise.resolve();
+		await answered();
 		expect(second.container.textContent).not.toContain("To reach whoever runs this server");
 	});
 });

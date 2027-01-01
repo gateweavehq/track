@@ -164,6 +164,9 @@ export function IntakeNotice({ issue, team }: { issue: Issue; team: Team }) {
 	);
 }
 
+/** When the email about a decision has gone or failed, after the decision. */
+const EMAIL_SETTLED_MS = 15_000;
+
 /**
  * Who filed a request through a form or by email, on its page: their address as a mail link, as
  * comments here never reach them, and a decision whose email did not go, which a person can send
@@ -180,15 +183,20 @@ export function RequesterNote({ issue }: { issue: Issue }) {
 	useEffect(() => {
 		if (!filed) return;
 		let live = true;
-		getRequester({ data: { workspace: slug, issueId: issue.id } }).then(
-			(found) => live && setRequester(found),
-			// Without an answer the page stays as it was: the note is extra.
-			() => {},
-		);
+		const read = () =>
+			getRequester({ data: { workspace: slug, issueId: issue.id } }).then(
+				(found) => live && setRequester(found),
+				// Without an answer the page stays as it was: the note is extra.
+				() => {},
+			);
+		void read();
+		// The email goes a little after the decision, so a decided request is read once more.
+		const later = issue.intake ? undefined : setTimeout(read, EMAIL_SETTLED_MS);
 		return () => {
 			live = false;
+			clearTimeout(later);
 		};
-	}, [filed, slug, issue.id]);
+	}, [filed, slug, issue.id, issue.intake]);
 
 	if (!filed || !requester) return null;
 
@@ -198,8 +206,12 @@ export function RequesterNote({ issue }: { issue: Issue }) {
 			const result = await resendRequesterDecision({
 				data: { workspace: slug, issueId: issue.id },
 			});
-			if (result === "sent" || result === "none") {
+			if (result === "sent") {
 				setRequester((current) => current && { ...current, unsent: null });
+				setSending("idle");
+			} else if (result === "none") {
+				// Nothing was sent for this press: it went before, or another page is sending it now.
+				setRequester(await getRequester({ data: { workspace: slug, issueId: issue.id } }));
 				setSending("idle");
 			} else setSending(result === "skipped" ? "skipped" : "failed");
 		} catch {
