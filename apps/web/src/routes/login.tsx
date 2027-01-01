@@ -360,9 +360,15 @@ function SignInForm() {
 							minLength={8}
 							autoComplete={mode === "sign-in" ? "current-password" : "new-password"}
 							aria-invalid={invalidFields.password || undefined}
+							aria-describedby={mode === "sign-up" ? "password-rule" : undefined}
 							className="user-invalid:border-destructive"
 							required
 						/>
+						{mode === "sign-up" && (
+							<p id="password-rule" className="text-xs text-muted-foreground">
+								At least 8 characters
+							</p>
+						)}
 					</div>
 					<LiveButton type="submit" className="w-full" disabled={pending}>
 						{pending ? pendingLabel : submitLabel}

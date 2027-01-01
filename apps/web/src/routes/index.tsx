@@ -16,7 +16,7 @@ import { clearPendingInvitations } from "#/lib/pending-invitation";
 import { forgetEverything } from "#/lib/replica";
 import { homeSearch } from "#/lib/route-search";
 import { getHome } from "#/lib/session";
-import { slugify, slugProblem } from "#/lib/slug";
+import { createWorkspaceRefusal, slugify, slugProblem } from "#/lib/slug";
 import { startGuidedTeam } from "#/lib/workspace";
 
 export const Route = createFileRoute("/")({
@@ -107,7 +107,17 @@ function WorkspacesPage() {
 						))}
 					</ul>
 				) : (
-					<p className="text-sm text-muted-foreground">You are not in any workspace yet.</p>
+					<div className="space-y-2 text-sm text-muted-foreground">
+						<p>
+							You are not in any workspace yet. If someone invited you, open the link they sent.
+						</p>
+						{session.user.emailVerified || linkFailure ? null : (
+							<>
+								<p>Invitations to {session.user.email} show here once you confirm the address.</p>
+								<VerifyEmailButton email={session.user.email} callbackURL="/" size="sm" />
+							</>
+						)}
+					</div>
 				)}
 			</section>
 
@@ -139,7 +149,7 @@ function CreateWorkspace() {
 		const result = await authClient.organization.create({ name, slug: effectiveSlug });
 		if (result.error) {
 			setPending(false);
-			setError(result.error.message ?? "Could not create the workspace");
+			setError(createWorkspaceRefusal(result.error));
 			return;
 		}
 		if (guided) {

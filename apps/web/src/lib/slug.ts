@@ -75,3 +75,12 @@ export function slugify(name: string): string {
 		.slice(0, 48)
 		.replace(/-+$/, "");
 }
+
+/**
+ * What to say when a workspace could not be made. The sign-in library answers a URL somebody already
+ * has with its own words ("Organization already exists"); every other refusal is said as it came.
+ */
+export function createWorkspaceRefusal(error: { code?: string; message?: string }): string {
+	if (error.code === "ORGANIZATION_ALREADY_EXISTS") return "That URL is taken. Choose another.";
+	return error.message ?? "Could not create the workspace";
+}

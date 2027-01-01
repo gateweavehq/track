@@ -151,8 +151,12 @@ function FragmentInvitePage() {
 			<InvitationCard legal={legal} title="Open your invitation link again">
 				<p className="text-sm text-muted-foreground">
 					This browser does not have the invitation. Open your invitation link again in this
-					browser, then sign in or create your account.
+					browser, then sign in or create your account. If you are signed in, your invitations are
+					also listed on the Gateweave Track home page.
 				</p>
+				<Button asChild variant="outline" className="w-full">
+					<Link to="/">Go to Gateweave Track</Link>
+				</Button>
 			</InvitationCard>
 		);
 	}
