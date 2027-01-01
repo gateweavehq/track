@@ -2101,6 +2101,10 @@ links them by the app's path to them, `/api/files/<workspaceId>/<fileId>/<name>`
 table of files: the link is the reference, so a file's name and type travel with it, and a
 workspace's files are one prefix in the bucket.
 
+- **A download is asked again each time.** It carries `Cache-Control: private, no-cache` and the
+  object's ETag: the browser keeps the bytes, but the gateway checks the session and membership
+  before it answers `304`, so a browser that signed out, or whose person left, gets no file.
+
 - **The browser makes the link first.** It picks the file's id (a random UUID), puts the link in
   the text at the caret, and uploads behind it with `PUT`, so typing goes on while a large file
   uploads. A refused upload says so and leaves the link to remove.

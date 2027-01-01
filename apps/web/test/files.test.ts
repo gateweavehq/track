@@ -110,7 +110,11 @@ describe("attached files", () => {
 		expect(new Uint8Array(await shown.arrayBuffer())).toEqual(PIXEL);
 		expect(shown.headers.get("content-type")).toBe("image/png");
 		expect(shown.headers.get("content-disposition")).toMatch(/^inline; /);
-		expect(shown.headers.get("cache-control")).toContain("private");
+		expect(shown.headers.get("cache-control")).toBe("private, no-cache");
+		// Asked again with its ETag, a member gets 304, and a signed-out browser is refused first.
+		const etag = shown.headers.get("etag") ?? "";
+		expect((await download(path, sam, { "if-none-match": etag })).status).toBe(304);
+		expect((await download(path, null, { "if-none-match": etag })).status).toBe(401);
 
 		// Someone else gets what a file that does not exist gets, and so does a stranger.
 		const missing = await download(`/api/files/${acme}/${crypto.randomUUID()}/screenshot.png`, sam);
