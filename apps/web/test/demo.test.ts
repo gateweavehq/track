@@ -446,6 +446,8 @@ describe("on the demo deployment", () => {
 		expect(
 			(await attempt("/change-password", { currentPassword: "a", newPassword: "b" })).status,
 		).toBe(403);
+		expect((await attempt("/confirm-address", { token: "made-up" })).status).toBe(403);
+		expect((await attempt("/confirm-address/link", { token: "made-up" })).status).toBe(403);
 
 		// The sample people have no password to guess in the first place.
 		expect(

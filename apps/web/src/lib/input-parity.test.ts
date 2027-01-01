@@ -32,9 +32,8 @@ const was = {
 	oauthWorkspaceSearch: z.looseObject({}),
 	membersSearch: z.object({ invite: z.boolean().optional().catch(undefined) }),
 	forgotPasswordSearch: z.object({ email: z.string().optional().catch(undefined) }),
-	invitationSearch: z.object({ error: z.string().optional().catch(undefined) }),
+	verifyEmailSearch: z.object({ callbackURL: z.string().optional().catch(undefined) }),
 	inviteSearch: z.object({
-		error: z.string().optional().catch(undefined),
 		flow: z.string().max(128).optional().catch(undefined),
 	}),
 	consentSearch: z.looseObject({
@@ -180,8 +179,12 @@ const pairs: { name: keyof typeof was; next: v.GenericSchema; input: () => unkno
 		next: search.forgotPasswordSearch,
 		input: objectOr(fields("email")),
 	},
-	{ name: "invitationSearch", next: search.invitationSearch, input: objectOr(fields("error")) },
-	{ name: "inviteSearch", next: search.inviteSearch, input: objectOr(fields("error", "flow")) },
+	{
+		name: "verifyEmailSearch",
+		next: search.verifyEmailSearch,
+		input: objectOr(fields("callbackURL")),
+	},
+	{ name: "inviteSearch", next: search.inviteSearch, input: objectOr(fields("flow")) },
 	{
 		name: "consentSearch",
 		next: search.consentSearch,
