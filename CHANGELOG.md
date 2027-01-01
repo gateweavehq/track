@@ -8,6 +8,27 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/track/releases) carries the same
 notes. Publishing a release deploys it to Gateweave Cloud.
 
+## [0.67.7] - 2027-01-01
+
+Whoever files a request hears what became of it, and whoever needs help finds a person.
+
+### Added
+
+- **An email about a request's decision that did not go** is shown on the request, with who filed it. A member can send it
+  once more.
+
+### Fixed
+
+- **The request form** says what happens after a request is sent.
+- **A page that failed or does not exist** links the server's legal pages, where it has them.
+- **The only owner of a workspace** who wants to leave or delete their account reads whom to ask.
+
+All in [#703](https://github.com/gateweavehq/track/pull/703).
+
+### If you run your own
+
+- No database migration and no new setting.
+
 ## [0.67.6] - 2027-01-01
 
 A page that is open during a release loses nothing, and the public doors have limits that hold.
