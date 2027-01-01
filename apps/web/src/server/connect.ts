@@ -377,14 +377,17 @@ async function takeBackAgent(
 /** The sweep beside an approval, which goes on when it fails: the daily run sweeps the rest. */
 async function sweepConnections(max: number): Promise<void> {
 	try {
-		await sweepDue(max);
+		await sweepDue(max, false);
 	} catch (error) {
 		console.error("connect: could not sweep codes that were not used", error);
 	}
 }
 
-/** A lease survives a Worker restart. Its exact row value fences completion by an older worker. */
-async function sweepDue(max: number): Promise<{ rows: number; dropped: number }> {
+/**
+ * A lease survives a Worker restart. Its exact row value fences completion by an older worker. Only
+ * the daily run drops rows for their age, as its step is what tells of it: others leave them.
+ */
+async function sweepDue(max: number, dropOld: boolean): Promise<{ rows: number; dropped: number }> {
 	// Older agent rows have no sweepAt. Their verification expiry is their deadline.
 	const now = Date.now();
 	const oldest = new Date(now - 30 * 86400_000);
@@ -395,12 +398,13 @@ async function sweepDue(max: number): Promise<{ rows: number; dropped: number }>
 	// An agent's row is never dropped for its age: its key would stay live with nobody told.
 	const notAgents = sql`CASE WHEN json_valid(${verification.value})
 		THEN json_extract(${verification.value}, '$.agentId') IS NULL ELSE 1 END`;
+	const tooOld = sql`(${verification.createdAt} < ${oldest.getTime()} AND ${notAgents})`;
 	let dropped = 0;
 	const rows = await db
 		.select()
 		.from(verification)
 		.where(sql`${verification.identifier} GLOB ${CONNECT_PREFIX + "*"}
-			AND ((${verification.createdAt} < ${oldest.getTime()} AND ${notAgents}) OR ${dueAt} < ${now})`)
+			AND ${dropOld ? sql`(${tooOld} OR ${dueAt} < ${now})` : sql`NOT ${tooOld} AND ${dueAt} < ${now}`}`)
 		.orderBy(dueAt, verification.createdAt, verification.id)
 		.limit(max)
 		.all();
@@ -444,7 +448,7 @@ async function sweepDue(max: number): Promise<{ rows: number; dropped: number }>
 export async function sweepAllConnections(): Promise<void> {
 	let dropped = 0;
 	for (let round = 0; round < SWEEP_ROUNDS; round++) {
-		const swept = await sweepDue(SWEEP_ROUND);
+		const swept = await sweepDue(SWEEP_ROUND, true);
 		dropped += swept.dropped;
 		if (swept.rows < SWEEP_ROUND) break;
 	}

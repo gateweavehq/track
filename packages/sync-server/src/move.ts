@@ -540,12 +540,15 @@ export async function moveWorkspace(
 	to: MoveTarget,
 	{
 		label,
+		beforeSeal,
 		record,
 		pageChars,
 		retryMs = 1000,
 	}: {
 		/** Where the workspace is going, as the app names it: kept by the old object once sealed. */
 		label: string;
+		/** Notes that the move may need finishing from here on. If it throws, nothing is sealed. */
+		beforeSeal?: () => Promise<void>;
 		record: () => Promise<void>;
 		/** Smaller pages than usual, for tests. */
 		pageChars?: number;
@@ -579,6 +582,7 @@ export async function moveWorkspace(
 			(table) => theirs[table] !== ours[table],
 		);
 		if (differ.length > 0) throw new Error(`The copy differs in ${differ.join(", ")}.`);
+		await beforeSeal?.();
 		await from.moveSeal(token);
 	} catch (error) {
 		// If this fails too, the freeze lapses on its own. A seal whose answer was lost took effect.

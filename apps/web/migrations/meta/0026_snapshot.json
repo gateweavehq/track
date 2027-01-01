@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "39de746f-88d5-4704-9abe-a9774bfb5617",
+  "id": "2dfa4d7a-a98f-434f-96f5-1d612e17ae84",
   "prevId": "709b2086-dde0-4bc2-8654-9ad51e2cc4aa",
   "tables": {
     "alarm_failure": {
@@ -831,6 +831,37 @@
       },
       "indexes": {},
       "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "workspace_unfinished_move": {
+      "name": "workspace_unfinished_move",
+      "columns": {
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "workspace_unfinished_move_workspace_id_organization_id_fk": {
+          "name": "workspace_unfinished_move_workspace_id_organization_id_fk",
+          "tableFrom": "workspace_unfinished_move",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}

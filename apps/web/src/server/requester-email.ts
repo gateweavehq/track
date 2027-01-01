@@ -23,7 +23,7 @@ export async function emailRequester(notice: RequesterNotice): Promise<SendResul
 		.get();
 	if (!workspace) return "skipped";
 	const domain = intakeEmailDomain();
-	await mailer.send({
+	return mailer.send({
 		to: notice.email,
 		...requestDecisionEmail({
 			workspace: workspace.name,

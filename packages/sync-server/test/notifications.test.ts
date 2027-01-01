@@ -21,6 +21,7 @@ import {
 } from "../src";
 import * as schema from "../src/db/schema";
 import { remindDue } from "../src/reminders";
+import { alarmStepProbe } from "../src/workspace-do";
 import { freshWorkspace, SESSION, settled, type Workspace, whole } from "./client";
 
 const owner: MemberProfile = {
@@ -569,7 +570,20 @@ it("notes the digests when every one fails in three runs, and not for one refuse
 	await round();
 	expect(notes).toEqual([true]);
 
+	// Nor does one after the step threw: the sends before it still failed.
+	const probe = vi.spyOn(alarmStepProbe, "start").mockImplementation((name) => {
+		if (name === "digests") throw new Error("a bad row");
+	});
+	await alarm(workspace);
+	probe.mockRestore();
+	expect(notes).toEqual([true, true]);
+	await runInDurableObject(workspace, (_, state) => {
+		state.storage.kv.delete("alarm-step-pause:digests");
+	});
+	await alarm(workspace);
+	expect(notes).toEqual([true, true]);
+
 	failure = null;
 	await round();
-	expect(notes).toEqual([true, false]);
+	expect(notes).toEqual([true, true, false]);
 });

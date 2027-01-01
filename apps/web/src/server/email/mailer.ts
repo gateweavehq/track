@@ -14,7 +14,12 @@ export interface Email {
 }
 
 export interface Mailer {
-	send(email: Email): Promise<void>;
+	send(email: Email): Promise<"skipped" | void>;
+}
+
+/** Answers `skipped` when the address is over its cap, so nothing was sent. */
+export interface LimitedMailer extends Mailer {
+	send(email: Email): Promise<"skipped" | undefined>;
 }
 
 const address = v.pipe(v.string(), v.regex(emailPattern));

@@ -164,6 +164,17 @@ export const workspaceLocation = sqliteTable("workspace_location", {
 });
 
 /**
+ * Workspaces whose move is about to seal them, or has, with the new place not recorded yet. They are
+ * out of reach until a later run finishes the move, so it takes them first. Recording the place
+ * deletes the row.
+ */
+export const workspaceUnfinishedMove = sqliteTable("workspace_unfinished_move", {
+	workspaceId: text("workspace_id")
+		.primaryKey()
+		.references(() => organization.id, { onDelete: "cascade" }),
+});
+
+/**
  * Deleted workspaces whose data may still be somewhere: the object, a sealed old copy, files
  * ("Deleting a workspace" in docs/architecture.md). Deleting a workspace writes one in the same
  * batch, it goes with the location row once all of that is gone, and the daily run finishes any

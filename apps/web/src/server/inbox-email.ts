@@ -59,5 +59,5 @@ export async function emailInboxDigest(digest: InboxDigest): Promise<SendResult>
 				"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
 			}
 		: undefined;
-	await mailer.send({ to: recipient.email, ...message, ...(headers && { headers }) });
+	return mailer.send({ to: recipient.email, ...message, ...(headers && { headers }) });
 }

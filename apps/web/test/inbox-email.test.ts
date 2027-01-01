@@ -127,6 +127,34 @@ describe("inbox email", () => {
 	});
 });
 
+it("says an email was skipped once its address is over the cap", async () => {
+	await track.db.prepare("UPDATE user SET email_verified = 1 WHERE id = ?").bind(owner.id).run();
+	const answers: unknown[] = [];
+	for (let n = 0; n < 6; n++) {
+		answers.push(await track.rpc(workspaceId, "sendInboxDigest", digest()));
+	}
+	expect(answers.at(-1)).toBe("skipped");
+
+	const decisions: unknown[] = [];
+	for (let n = 0; n < 6; n++) {
+		decisions.push(
+			await track.rpc(workspaceId, "sendRequesterNotice", {
+				workspaceId,
+				email: "sam@customer.test",
+				accepted: true,
+				reply: null,
+				request: { title: "Export to PDF" },
+				team: "Engineering",
+				replyKey: "a".repeat(26),
+			}),
+		);
+	}
+	expect(decisions).toEqual([null, null, null, null, null, "skipped"]);
+	expect((await track.emails()).filter((email) => email.to === "sam@customer.test")).toHaveLength(
+		5,
+	);
+});
+
 async function settings() {
 	const result = await track.rpc<{ ok: boolean; value: Record<string, string> }>(
 		workspaceId,

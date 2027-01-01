@@ -20,6 +20,42 @@ async function runAlarm(ws: Workspace) {
 	expect(await runDurableObjectAlarm(ws)).toBe(true);
 }
 
+it("takes a note away in a later run when that failed at first", async () => {
+	const ws = freshWorkspace();
+	await runInDurableObject(ws, () => {});
+	const notes: boolean[] = [];
+	let reachable = true;
+	await runInDurableObject(ws, (instance: WorkspaceDO) => {
+		vi.spyOn(instance as unknown as Noting, "noteAlarmStep").mockImplementation(
+			async (_, failing) => {
+				if (!reachable) throw new Error("D1 is unavailable");
+				notes.push(failing);
+			},
+		);
+	});
+	vi.spyOn(console, "error").mockImplementation(() => {});
+	let broken = true;
+	vi.spyOn(alarmStepProbe, "start").mockImplementation((name) => {
+		if (broken && name === "automations") throw new Error("a bad row");
+	});
+	for (let run = 0; run < 3; run++) await runAlarm(ws);
+	expect(notes).toEqual([true]);
+
+	broken = false;
+	reachable = false;
+	await runAlarm(ws);
+	await runAlarm(ws);
+	// One new failure is not enough for a note, and does not lose the one still to take away.
+	broken = true;
+	await runAlarm(ws);
+	broken = false;
+	reachable = true;
+	await runAlarm(ws);
+	expect(notes).toEqual([true, false]);
+	await runAlarm(ws);
+	expect(notes).toEqual([true, false]);
+});
+
 it("notes a step after three failures in a row, and takes the note away once it works", async () => {
 	const ws = freshWorkspace();
 	await runInDurableObject(ws, () => {});

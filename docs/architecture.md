@@ -1130,8 +1130,8 @@ address says nothing about who makes the named product. The public demo refuses 
    Each claim has a fresh random nonce and renews D1 retention. Every subsequent D1 write,
    including deletion of a key whose source has gone, compares the exact approval or claim
    value in the same statement. The connect sweep handles its verification rows oldest due first.
-   The general daily prune skips them. After 30 days the connect sweep discards a source's row, logs its ids and fails the daily
-   run's step.
+   The general daily prune skips them. After 30 days the daily run's sweep discards a source's row,
+   logs its ids and fails its step; the sweep beside an Allow leaves such a row to it.
 5. Failed Allow, take-back and undo seal the source in the object before reading its D1 keys.
    In the seal transaction the object checks last-heard time, signals, usage and last-refused
    time. Both seal and finish check whether the approval key has been revoked. A refusal may
@@ -1199,7 +1199,8 @@ aren't there yet.
   object is made outside, and the next move puts it right.
 - **Moving.** The daily Cron Trigger moves up to three workspaces whose row says otherwise, picked
   at random so that moves that keep failing don't hold up the rest, into
-  the deployment's jurisdiction (`apps/web/src/server/move.ts`). The objects do the copying
+  the deployment's jurisdiction (`apps/web/src/server/move.ts`). Unfinished moves (below) go first,
+  in at most two of the three places while others wait. The objects do the copying
   (`packages/sync-server/src/move.ts`): the old one freezes, with triggers that refuse every write
   to its tables, its sockets closed and its alarm waiting; the new one is emptied and migrated,
   and takes its rows a page at a time, tables others refer to first, with their rowids, since
@@ -1214,8 +1215,9 @@ aren't there yet.
   Cloudflare evicts an idle object, as the old one is while its rows are copied, and on waking it
   must not take writes the copy has missed (TRK-132; Agents' registry restarted so on staging).
   A move that dies
-  after the seal leaves it out of reach until the next run, which finds it sealed and only notes
-  the new place; its last two steps are tried five times first. An object never takes a move's
+  after the seal leaves it out of reach until a later run, which finds it sealed and only notes
+  the new place; its last two steps are tried five times first. `workspace_unfinished_move` names it
+  from just before the seal until D1 has the new place, so that run takes it first. An object never takes a move's
   rows while it holds a workspace of its own.
 - **The old copy** is sealed as soon as it moves and refuses all workspace requests. Once the move
   is at least seven days old, the daily run may delete the copy, leaving a seal so the object

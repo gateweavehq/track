@@ -2237,6 +2237,29 @@ describe("connecting a source", () => {
 		expect(log?.message).not.toContain(made.origin);
 	});
 
+	it("leaves a 30-day-old source row to the daily run, whose step then says it was dropped", async () => {
+		const f = await setUp("age-limit-beside-approval");
+		await approved(f);
+		const [row] = await rowsFor(f);
+		if (!row) throw Error("Missing approval");
+		await track.db
+			.prepare(
+				"UPDATE verification SET created_at=?, value=json_set(value,'$.sweepAt',0) WHERE identifier=?",
+			)
+			.bind(Date.now() - 31 * 86400_000, row.identifier)
+			.run();
+
+		const other = await setUp("age-limit-approves");
+		await allow(other.owner, other.slug, newVerifier());
+		expect(await rowsFor(f)).toHaveLength(1);
+
+		await track.runScheduled();
+		expect(await rowsFor(f)).toEqual([]);
+		expect(
+			await track.db.prepare("SELECT ok FROM job_run WHERE name = 'connections'").first(),
+		).toEqual({ ok: 0 });
+	});
+
 	it.each(["replacement", "original"])(
 		"stale cleanup preserves a reclaimed agent with its %s key and webhooks",
 		async (remaining) => {

@@ -435,8 +435,11 @@ export type AlarmStep =
 	| "requester-notices"
 	| "backfill";
 type StepPause = { until: number; failures: number };
-/** Failures in a row of a step, and whether the last was sends that failed rather than a throw. */
-type StepStreak = { failures: number; sends: boolean };
+/**
+ * Failures in a row of a step, whether failed sends are among them, and whether a note of it may
+ * stand. A note that could not be taken away leaves one with no failures, so a later run tries again.
+ */
+type StepStreak = { failures: number; sends: boolean; noted: boolean };
 const stepStreakKey = (name: AlarmStep) => `alarm-step-failing:${name}`;
 /** After this many failures in a row, the object says so through `noteAlarmStep`. */
 export const STEP_FAILURES_NOTED = 3;
@@ -2105,8 +2108,8 @@ export class WorkspaceDO extends DurableObject {
 				const notices = this.ctx.storage.transactionSync(() =>
 					writeRequesterNotices(this.#db, rows, keys),
 				);
-				// With an unusable key every decision waits unsent, which is a failure of ours.
-				if (keysInvalid) return rows.length > 0 ? "failed" : "idle";
+				// With no usable key every decision waits unsent, which is a failure of ours.
+				if (keys.size === 0) return rows.length > 0 ? "failed" : "idle";
 				return sendEach(
 					notices,
 					(notice) => this.sendRequesterNotice(notice),
@@ -2200,21 +2203,33 @@ export class WorkspaceDO extends DurableObject {
 		const streak = this.ctx.storage.kv.get<StepStreak>(key);
 		if (outcome === "failed" || outcome === "threw") {
 			const failures = (streak?.failures ?? 0) + 1;
-			this.ctx.storage.kv.put(key, { failures, sends: outcome === "failed" } satisfies StepStreak);
-			if (failures >= STEP_FAILURES_NOTED) await this.#tellAlarmStep(name, true);
+			const enough = failures >= STEP_FAILURES_NOTED;
+			this.ctx.storage.kv.put(key, {
+				failures,
+				sends: outcome === "failed" || streak?.sends === true,
+				noted: enough || streak?.noted === true,
+			} satisfies StepStreak);
+			if (enough) await this.#tellAlarmStep(name, true);
 		} else if (streak && (outcome === "ok" || !streak.sends)) {
-			this.ctx.storage.kv.delete(key);
-			if (streak.failures >= STEP_FAILURES_NOTED) await this.#tellAlarmStep(name, false);
+			if (!streak.noted || (await this.#tellAlarmStep(name, false))) {
+				this.ctx.storage.kv.delete(key);
+			} else {
+				const owed: StepStreak = { failures: 0, sends: false, noted: true };
+				this.ctx.storage.kv.put(key, owed);
+			}
 		}
 	}
 
-	async #tellAlarmStep(name: AlarmStep, failing: boolean): Promise<void> {
+	/** Returns whether it was noted. */
+	async #tellAlarmStep(name: AlarmStep, failing: boolean): Promise<boolean> {
 		try {
 			await this.noteAlarmStep(name, failing);
+			return true;
 		} catch (error) {
 			console.error(`alarm: step ${name}'s state could not be noted`, {
 				kind: error instanceof Error ? error.name : typeof error,
 			});
+			return false;
 		}
 	}
 
