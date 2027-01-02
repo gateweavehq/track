@@ -1453,8 +1453,8 @@ function auditAny() {
 	};
 }
 
-// Keep all 20,000 seeded inputs per pair. Run them in smaller batches so a busy
-// Windows runner can check the most deeply nested inputs within the normal test limit.
+// Keep all 20,000 seeded inputs per pair. Run them in smaller batches so a busy runner
+// can check the most deeply nested inputs within the normal test limit.
 const BATCH_SIZE = 5_000;
 
 describe("Valibot twins answer as the Zod schemas do", () => {

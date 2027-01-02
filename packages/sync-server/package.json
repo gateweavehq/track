@@ -13,7 +13,8 @@
 		"typegen": "wrangler types --config test/wrangler.jsonc",
 		"typecheck": "wrangler types --config test/wrangler.jsonc && tsc",
 		"test": "vitest run",
-		"db:generate": "drizzle-kit generate"
+		"db:generate": "drizzle-kit generate",
+		"test:windows": "vitest run windows-smoke.test.ts"
 	},
 	"dependencies": {
 		"@gateweave/track-protocol": "workspace:*",

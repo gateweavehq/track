@@ -146,7 +146,8 @@ export function startedBy(call, files) {
 		return inFolder.filter((file) => call.args.some((word) => local(file).includes(word)));
 	}
 	if (call.runner === "vitest") {
-		const list = ask("vitest", call.folder, ["list", "--filesOnly", "--json", ...call.args]);
+		// Vitest can read the word after --json as its output file, so filters come first.
+		const list = ask("vitest", call.folder, ["list", "--filesOnly", ...call.args, "--json"]);
 		return list.map((entry) => fromRoot(entry.file));
 	}
 	const report = ask("playwright", call.folder, [
