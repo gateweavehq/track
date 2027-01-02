@@ -7,6 +7,10 @@
 		},
 		"scripts/shared-parts.test.mjs": {
 			"sha256": "1c1aed9683301f1a80287d4c185d9b746e7b97311beff5e6455c4377fc850c33"
+		},
+		"apps/web/e2e/own-servers.ts": {
+			"from": "gateweavehq/forms",
+			"sha256": "0494b2f0d87fb7d381d1bcad9f389a743a2d53ba0a9ff80e0395b3cd27fd581d"
 		}
 	},
 	"own": {

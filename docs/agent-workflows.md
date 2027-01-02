@@ -229,17 +229,19 @@ starts here, and `bun run check` fails on a copy changed here without a reason u
   files, and `scripts/test-files.test.mjs` fails when a test file runs under neither Bun nor the Workers
   runtime. Under Bun every file shares one process, so a `vi.mock` must not reach another file; run
   `bun run test:bun --reverse` after adding one.
-- `apps/web/e2e` has browser tests: Playwright drives Chromium against the production build
-  (`vite preview`, port 4711, its own empty local database), because the service worker exists
-  only there. They cover what the other suites cannot: sign-up, realtime across tabs and people,
-  and working offline. `bun run test:e2e` builds (`e2e/build.mjs`, which pins `BETTER_AUTH_URL` so
-  `/mcp` is on for tests that play an agent) and runs them; the first time, run
+- `apps/web/e2e` has browser tests: Playwright drives Chromium against the production build,
+  because the service worker exists only there. They cover what the other suites cannot: sign-up,
+  realtime across tabs and people, and working offline. `bun run test:e2e` builds
+  (`e2e/build.mjs`) and runs them; the first time, run
   `bun run --cwd apps/web playwright install chromium`. They are not part of
   `bun run verify`; CI runs them as the `e2e` job. Every test signs up its own user and workspace.
   Go offline with `network.goOffline()` (`e2e/network.ts`), which also closes open sockets.
-  `e2e/provider.mjs` stands in for an OpenID Connect provider, on the app's port plus 40.
+  `e2e/provider.mjs` stands in for an OpenID Connect provider, on the first server's port plus
+  40, for all of them. Every worker has a server and an empty local database of its own, on ports
+  4711, 4811 and so on (`e2e/own-servers.ts`), as many as the machine has cores and memory for, at
+  most eight; `TRACK_E2E_WORKERS` sets another number, and `--workers` can only lower it.
   To run them in two checkouts at once, give each its own port with `TRACK_E2E_PORT` (4712 to
-  4719), set for the build and for Playwright alike.
+  4719).
 - `apps/web/perf` holds the performance budgets. Playwright (its own config, the same server on
   port 4711) fills a workspace with 2,000 issues, then times a reload from the local copy (the
   app's `track:issue-list-shown` mark) and an edit reaching a second browser, five runs each.

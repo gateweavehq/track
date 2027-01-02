@@ -3,16 +3,13 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, newBrowserContext, test } from "./fixtures";
 import { createWorkspace, signUp, startWorkspace, waitForHydration } from "./helpers";
+import { STATE } from "./servers.ts";
 
 // Invitations sent to someone who never opens the link: they are listed after sign-in, and a person
 // who goes straight to a workspace sees the count in its menu.
 
 function openStateDb() {
-	// The same folder server.mjs migrates and serves, wherever TRACK_E2E_STATE_DIR put it.
-	const state = process.env.TRACK_E2E_STATE_DIR
-		? resolve(process.env.TRACK_E2E_STATE_DIR)
-		: resolve(import.meta.dirname, "../.wrangler/e2e-state");
-	const directory = resolve(state, "v3/d1/miniflare-D1DatabaseObject");
+	const directory = resolve(STATE, "v3/d1/miniflare-D1DatabaseObject");
 	const file = readdirSync(directory).find((name) => name.endsWith(".sqlite"));
 	if (!file) throw new Error("No local D1 database found");
 	return new DatabaseSync(join(directory, file));

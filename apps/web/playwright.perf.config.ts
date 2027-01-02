@@ -25,6 +25,8 @@ export default defineConfig({
 	projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 	webServer: {
 		command: "node e2e/server.mjs",
+		// One server for the one worker, and nothing beside it on the machine.
+		env: { TRACK_E2E_WORKERS: "1" },
 		url: `http://localhost:${PORT}/login`,
 		reuseExistingServer: false,
 		timeout: 120_000,
