@@ -18,6 +18,7 @@ export const REWRITE_COMMAND = "bun run docs:mcp";
  */
 export const TOOL_NEEDS: Record<string, string> = {
 	add_comment: "`track`; member",
+	read_file: "`track`; member",
 	attach_file: "`track`; member",
 	create_issue: "`track`; member",
 	create_label: "`track`; member",

@@ -235,6 +235,10 @@ export function limitToTeams(
 		},
 		// A position in the manual order, never shown to anyone.
 		lastSortOrder: workspace.lastSortOrder,
+		async readAttachment(issueId, path, preview) {
+			if (!workspace.readAttachment || !(await has(issueId))) return { refused: "not_found" };
+			return workspace.readAttachment(issueId, path, preview);
+		},
 		// An upload stores a file that no team has until a description or a comment names it.
 		uploadAddress: workspace.uploadAddress,
 		mutate,

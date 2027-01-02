@@ -11,7 +11,7 @@ import { findAgentByKey, isAgentKey } from "../auth/agents";
 import { MCP_SCOPE } from "../auth/config";
 import { hasConsent } from "../auth/grants";
 import { readText } from "../body";
-import { type UploadAsker, uploadAddress } from "../files";
+import { downloadAddress, type UploadAsker, uploadAddress } from "../files";
 import { asMember, findMembership, listWorkspaces, workspaceStub } from "../workspaces";
 import { figuresFor } from "./figures";
 import {
@@ -350,6 +350,16 @@ export function accessFor(
 				relations: (issueId) => stub.relations(issueId),
 				pullRequests: (issueId) => stub.pullRequests(issueId),
 				lastSortOrder: () => stub.lastSortOrder(),
+				readAttachment: async (issueId, path, preview) =>
+					downloadAddress(origin, {
+						workspaceId: membership.workspaceId,
+						userId,
+						asker: await asker(),
+						issueId,
+						path,
+						preview,
+						visible: (canonical) => stub.canReadAttachment(issueId, canonical, teamIds),
+					}),
 				uploadAddress: async (file) =>
 					uploadAddress(origin, {
 						...file,

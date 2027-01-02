@@ -518,6 +518,7 @@ describe("Track MCP tools", () => {
 			"list_workspaces",
 			"open_panel",
 			"post_project_update",
+			"read_file",
 			"search_issues",
 			"submit_position",
 			"triage_request",

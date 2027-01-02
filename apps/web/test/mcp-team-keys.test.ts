@@ -438,6 +438,69 @@ const CASES: Record<string, () => Promise<void>> = {
 		await sees("add_comment", { key: "ENG-1", body: "from the key" });
 		expect(await otherTeam()).toBe(before);
 	},
+	async read_file() {
+		const read = (key: string, path: string, workspace = slug) =>
+			ask(agent, "read_file", { key, path, workspace });
+		const missing = {
+			isError: true,
+			content: [{ type: "text", text: "File not found in this workspace." }],
+		};
+		const upload = async (type: string, body: Uint8Array<ArrayBuffer>) => {
+			const file = await asPerson("attach_file", { name: "agent sample", type, size: body.length });
+			const response = await track.fetch(file.uploadUrl, {
+				method: "PUT",
+				headers: { ...file.uploadHeaders, "Content-Type": type },
+				body,
+			});
+			expect(response.ok).toBe(true);
+			return { path: new URL(file.uploadUrl).pathname, body: file.attachmentMarkdown };
+		};
+		const text = await upload("text/plain", new TextEncoder().encode("untrusted sample"));
+		expect(await read("ENG-1", text.path)).toMatchObject(missing);
+		const comment = await asPerson("add_comment", { key: "ENG-1", body: text.body });
+		const address = (await read("ENG-1", text.path)).structuredContent as {
+			downloadUrl: string;
+			downloadHeaders: Record<string, string>;
+		};
+		const get = () => track.fetch(address.downloadUrl, { headers: address.downloadHeaders });
+		expect(await (await get()).text()).toBe("untrusted sample");
+		const setScope = async (ids: string[]) =>
+			track.db
+				.prepare("UPDATE agent_key SET team_ids = ? WHERE start = ?")
+				.bind(JSON.stringify(ids), agentKey.slice(0, 12))
+				.run();
+		try {
+			await setScope([]);
+			expect((await get()).status).toBe(404);
+		} finally {
+			await setScope([engTeamId]);
+		}
+		expect(await read("ENG-1", text.path, "other-workspace")).toMatchObject(missing);
+		expect(await read("ENG-2", text.path)).toMatchObject(missing);
+		await asPerson("update_comment", { key: "ENG-1", id: comment.id, body: "removed" });
+		expect((await get()).status).toBe(404);
+		expect(await read("ENG-1", text.path)).toMatchObject(missing);
+		await asPerson("add_comment", { key: "OPS-1", body: text.body });
+		expect(await read("OPS-1", text.path)).toMatchObject(missing);
+		// Copying a private link to a visible issue must not expand a key's grant.
+		await asPerson("add_comment", { key: "ENG-1", body: text.body });
+		expect(await read("ENG-1", text.path)).toMatchObject(missing);
+		// A private reference can use a full URL, a title and an equivalent filename encoding.
+		const shared = await upload("text/plain", new TextEncoder().encode("sample"));
+		await asPerson("add_comment", { key: "ENG-1", body: shared.body });
+		const issued = (await read("ENG-1", shared.path)).structuredContent as typeof address;
+		await asPerson("add_comment", {
+			key: "OPS-1",
+			body: `[private](${origin}${shared.path.replace("/agent", "/%61gent")} "report")`,
+		});
+		expect(await read("ENG-1", shared.path)).toMatchObject(missing);
+		expect(
+			(await track.fetch(issued.downloadUrl, { headers: issued.downloadHeaders })).status,
+		).toBe(404);
+		const other = text.path.replace(/^\/api\/files\/[^/]+/, "/api/files/other");
+		await asPerson("add_comment", { key: "ENG-1", body: "[other](" + other + ")" });
+		expect(await read("ENG-1", other)).toMatchObject(missing);
+	},
 	async attach_file() {
 		// A file is no team's until a description or a comment names it.
 		await sees("attach_file", { name: "shot.png", type: "image/png", size: 4 });

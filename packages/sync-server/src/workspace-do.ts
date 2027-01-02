@@ -160,6 +160,7 @@ import {
 } from "./panels";
 import { issueProposals } from "./proposals";
 import {
+	canReadAttachment,
 	type Directory,
 	findComments,
 	findCommentTeam,
@@ -1046,6 +1047,13 @@ export class WorkspaceDO extends DurableObject {
 		if (this.#move || !activeMember(this.#db, memberId) || !this.flowsReviewIssue(issueId))
 			return null;
 		return readFlowsTimeline(this.#db, issueId, flowsReleaseKey.parse(releaseKey));
+	}
+
+	canReadAttachment(issueId: string, path: string, teamIds?: readonly string[]): boolean {
+		return (
+			!this.#move &&
+			canReadAttachment(this.#db, shortId.parse(issueId), z.string().max(2048).parse(path), teamIds)
+		);
 	}
 
 	issueByKey(teamKey: string, number: number): Issue | null {
