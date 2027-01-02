@@ -123,10 +123,12 @@ test("a file attached offline waits on the device and uploads when the connectio
 	await createIssue(page, unique("Fix the export"));
 	await page.goto(`/${slug}/issue/ENG-1`);
 	await waitForServiceWorker(page);
+	// The new page shows the issue first: one that goes offline before it has it never will.
+	const comment = page.getByRole("textbox", { name: "Comment", exact: true });
+	await expect(comment).toBeVisible();
 
 	await network.goOffline();
 	await expect(syncBadge(page)).toContainText("Offline");
-	const comment = page.getByRole("textbox", { name: "Comment", exact: true });
 	await comment.fill("Seen offline:");
 	const chooser = page.waitForEvent("filechooser");
 	await page.getByRole("button", { name: "Attach files to the comment" }).click();
