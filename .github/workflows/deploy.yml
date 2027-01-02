@@ -55,8 +55,8 @@ jobs:
       # The deployment as a visitor finds it (apps/web/smoke). A failure here stops what comes after.
       - name: Install Chromium
         run: |
-          timeout 180 bun run --cwd apps/web playwright install --with-deps chromium ||
-            bun run --cwd apps/web playwright install chromium
+          timeout 180 bun run --cwd apps/web playwright install --with-deps --only-shell chromium ||
+            bun run --cwd apps/web playwright install --only-shell chromium
       - name: Smoke test
         id: smoke
         run: bun run test:smoke
@@ -123,8 +123,8 @@ jobs:
       # The deployment as a visitor finds it (apps/web/smoke). A failure here stops what comes after.
       - name: Install Chromium
         run: |
-          timeout 180 bun run --cwd apps/web playwright install --with-deps chromium ||
-            bun run --cwd apps/web playwright install chromium
+          timeout 180 bun run --cwd apps/web playwright install --with-deps --only-shell chromium ||
+            bun run --cwd apps/web playwright install --only-shell chromium
       - name: Smoke test
         id: smoke
         run: bun run test:smoke
@@ -177,8 +177,8 @@ jobs:
       # The deployment as a visitor finds it (apps/web/smoke). A failure here stops what comes after.
       - name: Install Chromium
         run: |
-          timeout 180 bun run --cwd apps/web playwright install --with-deps chromium ||
-            bun run --cwd apps/web playwright install chromium
+          timeout 180 bun run --cwd apps/web playwright install --with-deps --only-shell chromium ||
+            bun run --cwd apps/web playwright install --only-shell chromium
       - name: Smoke test
         id: smoke
         run: bun run test:smoke
