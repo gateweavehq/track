@@ -16,6 +16,12 @@ notes. Publishing a release deploys it to Gateweave Cloud.
 
 - Status boards can request Turkish labels, times and controls with `"lang": "tr"`. Boards without a language still use English.
 
+## [0.67.13] - 2027-01-02
+
+- Five unsteady tests wait for and count only what they mean
+- Let the checks run on Depot when CI_RUNNER says so
+- Load one small browser for the tests and use half of the cores
+
 ## [0.67.12] - 2027-01-02
 
 - Let agents read attached files with read_file
