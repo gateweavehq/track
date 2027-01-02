@@ -2289,9 +2289,17 @@ describe("views", () => {
 		});
 	}
 
+	// By id: the snapshot lists views by creation time, then id, so two views made in the same
+	// millisecond come in another order than two made one after the other.
 	async function viewsOf(workspace: Workspace) {
 		const { views } = await snapshotOf(workspace);
-		return views.map(({ id, name, ownerId, creatorId }) => ({ id, name, ownerId, creatorId }));
+		return views
+			.map(({ id, name, ownerId, creatorId }) => ({ id, name, ownerId, creatorId }))
+			.sort((a, b) => a.id.localeCompare(b.id));
+	}
+
+	async function viewOf(workspace: Workspace, id: string) {
+		return (await snapshotOf(workspace)).views.find((view) => view.id === id);
 	}
 
 	it("saves shared and personal views, which reach every member", async () => {
@@ -2302,10 +2310,10 @@ describe("views", () => {
 		expect(await createView(author, "view-shared")).toMatchObject({ type: "ack" });
 		expect(await createView(author, "view-mine", true, "  Mine  ")).toMatchObject({ type: "ack" });
 		expect(await viewsOf(workspace)).toEqual([
-			{ id: "view-shared", name: "Urgent work", ownerId: null, creatorId: alice.id },
 			{ id: "view-mine", name: "Mine", ownerId: alice.id, creatorId: alice.id },
+			{ id: "view-shared", name: "Urgent work", ownerId: null, creatorId: alice.id },
 		]);
-		expect((await snapshotOf(workspace)).views[0]).toMatchObject({
+		expect(await viewOf(workspace, "view-shared")).toMatchObject({
 			layout: "board",
 			filters: urgentTodo,
 		});
@@ -2402,8 +2410,11 @@ describe("views", () => {
 		const admin = await TestClient.live(workspace, owner);
 		const author = await TestClient.live(workspace, alice);
 		const other = await TestClient.live(workspace, bob);
+		// Both in one millisecond, where the later one is listed first.
+		vi.useFakeTimers({ toFake: ["Date"] });
 		await createView(author, "view-shared");
 		await createView(author, "view-mine", true);
+		vi.useRealTimers();
 		const rename = (client: TestClient, id: string, name: string) =>
 			client.mutate({ name: "view.update", args: { id, patch: { name } } });
 
@@ -2431,7 +2442,7 @@ describe("views", () => {
 				args: { id: "view-shared", patch: { layout: "table", filters: {} } },
 			}),
 		).toMatchObject({ type: "ack" });
-		expect((await snapshotOf(workspace)).views[0]).toMatchObject({
+		expect(await viewOf(workspace, "view-shared")).toMatchObject({
 			name: "Triage",
 			layout: "table",
 			filters: {},
@@ -2447,8 +2458,8 @@ describe("views", () => {
 			args: { id: "view-shared", patch: { personal: true } },
 		});
 		expect(await viewsOf(workspace)).toEqual([
-			{ id: "view-shared", name: "Triage", ownerId: owner.id, creatorId: alice.id },
 			{ id: "view-mine", name: "Urgent work", ownerId: null, creatorId: alice.id },
+			{ id: "view-shared", name: "Triage", ownerId: owner.id, creatorId: alice.id },
 		]);
 		expect(await rename(author, "view-shared", "Mine again")).toMatchObject({
 			type: "reject",

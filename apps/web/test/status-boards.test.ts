@@ -95,8 +95,18 @@ it("refuses a body that is not JSON, or not a board", async () => {
 
 it("refuses a body past the byte budget before reading it", async () => {
 	const huge = JSON.stringify({ ...post, title: "x".repeat(70 * 1024) });
-	const answer = await send("nightly", huge);
-	expect([400, 413]).toContain(answer.status);
+	// Refused while Node would still be uploading it, which breaks the connection for this request
+	// or the next one (write EPIPE). fetchLarge hands the Worker the same bytes inside workerd.
+	const answer = await track.fetchLarge(url("nightly"), {
+		method: "POST",
+		headers: {
+			authorization: `Bearer ${secret}`,
+			"cf-connecting-ip": "192.0.2.10",
+			"content-type": "application/json",
+		},
+		body: huge,
+	});
+	expect(answer.status).toBe(413);
 });
 
 it("a removed key no longer posts", async () => {
