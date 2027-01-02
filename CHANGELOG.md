@@ -16,6 +16,10 @@ notes. Publishing a release deploys it to Gateweave Cloud.
 
 - Status boards can request Turkish labels, times and controls with `"lang": "tr"`. Boards without a language still use English.
 
+## [0.67.12] - 2027-01-02
+
+- Let agents read attached files with read_file
+
 ## [0.67.11] - 2027-01-01
 
 - Localize status boards by posted language
