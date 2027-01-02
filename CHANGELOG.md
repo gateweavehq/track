@@ -16,6 +16,12 @@ notes. Publishing a release deploys it to Gateweave Cloud.
 
 - Status boards can request Turkish labels, times and controls with `"lang": "tr"`. Boards without a language still use English.
 
+## [0.67.14] - 2027-01-02
+
+- Every browser test worker gets its own server
+- Open the new issue once the workspace has loaded
+- Run platform checks on Windows
+
 ## [0.67.13] - 2027-01-02
 
 - Five unsteady tests wait for and count only what they mean
