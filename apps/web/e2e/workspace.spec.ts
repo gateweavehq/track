@@ -46,6 +46,8 @@ test("the new-issue dialog stays within a short window, its button in reach", as
 	const { slug } = await startWorkspace(page);
 	await page.setViewportSize({ width: 1280, height: 520 });
 	await page.goto(`/${slug}/team/ENG`);
+	// Until the workspace has loaded it has no teams, and the button offers to make one instead.
+	await expect(syncBadge(page)).toHaveText("Live");
 	await page.getByRole("button", { name: "New issue" }).first().click();
 	const dialog = page.getByRole("dialog", { name: "New issue" });
 	const title = unique("Long description");

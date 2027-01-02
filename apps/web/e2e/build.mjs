@@ -1,6 +1,6 @@
 // Builds the app for the end-to-end tests. It is the normal build, plus TRACK_E2E, which makes
-// vite.config.ts pin the address the tests use as BETTER_AUTH_URL. That turns /mcp on, so a test
-// can play an agent. (Run through Node so the variable is set the same way on every platform.)
+// vite.config.ts turn on what the tests need. One build serves every test server: what differs
+// between them is set when they start (e2e/server.mjs). (Run through Node so the variable is set the same way on every platform.)
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 

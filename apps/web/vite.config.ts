@@ -10,10 +10,6 @@ import viteReact from "@vitejs/plugin-react";
 import { defineConfig, type Plugin, transformWithOxc } from "vite";
 import { devSecrets } from "./scripts/dev-secrets";
 
-/** Where the end-to-end tests reach the app (see e2e/server.mjs). */
-const E2E_ORIGIN = `http://localhost:${Number(process.env.TRACK_E2E_PORT) || 4711}`;
-const E2E_PROVIDER = `http://localhost:${(Number(process.env.TRACK_E2E_PORT) || 4711) + 40}`;
-
 export default defineConfig(({ command }) => ({
 	resolve: { tsconfigPaths: true },
 	plugins: [
@@ -22,23 +18,21 @@ export default defineConfig(({ command }) => ({
 			// At the repository root, for the "Deploy to Cloudflare" button (see wrangler.jsonc).
 			configPath: "../../wrangler.jsonc",
 			viteEnvironment: { name: "ssr" },
-			// The end-to-end tests keep their data apart from `bun run dev` (see e2e/server.mjs).
+			// Keeps a dev server's data elsewhere (scripts/seed.ts reads it too).
 			persistState: process.env.TRACK_STATE_DIR ? { path: process.env.TRACK_STATE_DIR } : true,
 			config: (config) => {
-				// The end-to-end build (e2e/build.mjs) pins the address the tests use, which is what
-				// turns /mcp and its external façade on, so the tests can play an agent. It also points at their stand-in for an
-				// OpenID Connect provider (e2e/provider.mjs), and turns push on with a key of its own.
+				// The end-to-end build (e2e/build.mjs) has the external façade of /mcp on, a stand-in for
+				// an OpenID Connect provider (e2e/provider.mjs), and push with a key of its own. The two
+				// addresses that differ between test servers are set when they start (e2e/server.mjs).
 				const e2e = process.env.TRACK_E2E
 					? {
-							// The tests provide every secret through dist/server/.dev.vars, including the
+							// The tests provide every secret through each server's .dev.vars, including the
 							// optional Turnstile pair. Leaving no required secret here lets Wrangler read
 							// those values without writing them into the deployable generated config.
 							secrets: { required: [] },
 							vars: {
 								...config.vars,
-								BETTER_AUTH_URL: E2E_ORIGIN,
 								EXTERNAL_MCP: "1",
-								OIDC_ISSUER: E2E_PROVIDER,
 								OIDC_CLIENT_ID: "track-e2e",
 								OIDC_CLIENT_SECRET: "track-e2e-secret",
 								OIDC_PROVIDER_NAME: "Test Provider",
@@ -46,7 +40,7 @@ export default defineConfig(({ command }) => ({
 								PRIVACY_POLICY_URL: "https://legal.example/privacy",
 								TERMS_URL: "https://legal.example/terms",
 								// Empty placeholders make the optional bindings exist in the generated
-								// test Worker; dist/server/.dev.vars fills them locally, so the published
+								// test Worker; each server's .dev.vars fills them locally, so the published
 								// test pair never enters the deployable config.
 								TURNSTILE_SITE_KEY: "",
 								TURNSTILE_SECRET_KEY: "",

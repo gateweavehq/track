@@ -4,8 +4,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { PROVIDER_PORT } from "./servers.ts";
 
-export const PROVIDER_PORT = (Number(process.env.TRACK_E2E_PORT) || 4711) + 40;
 const issuer = `http://localhost:${PROVIDER_PORT}`;
 // Set for the build in vite.config.ts, whose values these have to match.
 const credentials = Buffer.from("track-e2e:track-e2e-secret").toString("base64");
