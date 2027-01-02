@@ -1,4 +1,4 @@
-import { useSyncClient } from "@gateweave/track-sync-client/react";
+import { useSyncClient, useSyncStatus } from "@gateweave/track-sync-client/react";
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
 	Activity,
@@ -184,6 +184,10 @@ const activeNavLink = "bg-accent font-medium text-foreground";
 function Sidebar() {
 	const { slug, userId } = useWorkspace();
 	const actions = useWorkspaceActions();
+	const { connection } = useSyncStatus();
+	// A connection that failed for good loads nothing more, and the page says so.
+	const issueComing =
+		actions.issueWaiting && ["connecting", "live", "offline"].includes(connection);
 	const teams = useTeams();
 	const views = useSavedViews(userId);
 	const proposalCount = useProposalCount();
@@ -217,7 +221,11 @@ function Sidebar() {
 				>
 					<SquarePen className="size-4" />
 					New issue
-					<Kbd className="ml-auto">C</Kbd>
+					{issueComing ? (
+						<span className="ml-auto text-xs text-muted-foreground">Loading…</span>
+					) : (
+						<Kbd className="ml-auto">C</Kbd>
+					)}
 				</button>
 				<Link
 					to="/$workspace/overview"

@@ -1,6 +1,6 @@
 import type { ActiveIssue, SyncedIssue } from "@gateweave/track-protocol";
 import type { SyncState } from "@gateweave/track-sync-client";
-import { shallowEqual, useQuery } from "@gateweave/track-sync-client/react";
+import { shallowEqual, useQuery, useSyncStatus } from "@gateweave/track-sync-client/react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import {
 	Activity,
@@ -74,6 +74,8 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 	const navigate = useNavigate();
 	const { slug } = useWorkspace();
 	const actions = useWorkspaceActions();
+	// Opened before the workspace is there, it fills up as soon as it is.
+	const { loaded } = useSyncStatus();
 	const teams = useTeams();
 	const teamsById = useTeamsById();
 	const templates = useTemplates();
@@ -267,20 +269,25 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 			keywords: ["settings", "rename", "key"],
 			run: () => void navigate({ to: "/$workspace/settings/teams", params: { workspace: slug } }),
 		},
-		{
-			id: "export-csv",
-			label: "Export issues as CSV",
-			icon: Download,
-			keywords: ["download", "backup", "spreadsheet"],
-			run: () => exportIssues("csv"),
-		},
-		{
-			id: "export-json",
-			label: "Export issues as JSON",
-			icon: Download,
-			keywords: ["download", "backup"],
-			run: () => exportIssues("json"),
-		},
+		// An export of what has not loaded yet would be an empty file.
+		...(loaded
+			? [
+					{
+						id: "export-csv",
+						label: "Export issues as CSV",
+						icon: Download,
+						keywords: ["download", "backup", "spreadsheet"],
+						run: () => exportIssues("csv"),
+					},
+					{
+						id: "export-json",
+						label: "Export issues as JSON",
+						icon: Download,
+						keywords: ["download", "backup"],
+						run: () => exportIssues("json"),
+					},
+				]
+			: []),
 		{
 			id: "switch-workspace",
 			label: "Switch workspace",
@@ -349,7 +356,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 						className="h-12"
 					/>
 					<CommandList className="max-h-96">
-						<CommandEmpty>Nothing matches “{query}”.</CommandEmpty>
+						<CommandEmpty>{loaded ? `Nothing matches “${query}”.` : "Loading…"}</CommandEmpty>
 						{mode === "project" && screenIssue && (
 							<CommandGroup heading={`Set project for ${keyOf(screenIssue)}`}>
 								{projectChoices.map((choice) => (
