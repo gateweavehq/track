@@ -278,9 +278,10 @@ describe("reading attached files over MCP", () => {
 		const head = await get(address.downloadUrl, address.downloadHeaders, "HEAD");
 		expect(head.headers.get("content-length")).toBe(String(CLIP.length));
 
-		// The digest was kept at upload, so reading computed nothing.
+		// Uploading streams straight to storage. Reading does not write a digest back.
 		const metadata = await track.fileMetadata(`${acme}/${path.split("/")[4]}/demo.mp4`);
-		expect(metadata?.sha256).toBe(await sha256(CLIP));
+		expect(metadata?.uploadedBy).toBeTruthy();
+		expect(metadata).not.toHaveProperty("sha256");
 	});
 
 	it("returns a small image in place for the caller alone when asked", async () => {
@@ -304,7 +305,7 @@ describe("reading attached files over MCP", () => {
 		expect(notImage.content).toHaveLength(1);
 	});
 
-	it("computes the digest of a file stored before digests were kept, without writing it", async () => {
+	it("computes the digest of a legacy file without writing it", async () => {
 		const fileId = crypto.randomUUID();
 		const key = `${acme}/${fileId}/old.txt`;
 		await track.putFile(key, new TextEncoder().encode("legacy"), "text/plain", {

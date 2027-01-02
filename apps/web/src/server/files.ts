@@ -151,20 +151,12 @@ async function upload(
 	}
 	let stored: R2Object | null;
 	try {
-		// The file is read whole, at most MAX_FILE_BYTES, so its SHA-256 is kept with it: a reader
-		// can then check the bytes it got against the digest read_file names.
-		const bytes = await request.arrayBuffer();
-		if (bytes.byteLength !== length) {
-			await releaseFileStorage(workspaceId, length);
-			return error(400, "The file's bytes did not match its length");
-		}
-		const sha256 = toHex(await crypto.subtle.digest("SHA-256", bytes));
 		// The browser puts a file's link in the text before the upload ends, so other members can
 		// see the id first. Only the first write stores anything, and R2 decides which was first.
-		stored = await bucket.put(key, bytes, {
+		stored = await bucket.put(key, request.body, {
 			onlyIf: new Headers({ "If-None-Match": "*" }),
 			httpMetadata: { contentType: type },
-			customMetadata: { uploadedBy: userId, sha256 },
+			customMetadata: { uploadedBy: userId },
 		});
 	} catch (cause) {
 		await releaseFileStorage(workspaceId, length);
@@ -353,7 +345,6 @@ const DOWNLOAD_HEADER = "x-track-download";
 const DOWNLOAD_PURPOSE = "track-file-download";
 /** Long enough to fetch a large file over a slow link, short enough that a leaked address soon goes. */
 const DOWNLOAD_TTL_SECONDS = 10 * 60;
-const SHA256 = /^[0-9a-f]{64}$/;
 
 interface DownloadGrant extends UploadFile {
 	issueId: string;
@@ -409,9 +400,8 @@ export function parseAttachmentPath(
 /**
  * An address a member may download one attached file from, without a session, for ten minutes.
  * The caller has checked membership; every download checks it again, and that the key or grant
- * that asked still works. Files uploaded before digests were kept get theirs computed here, from
- * the stored bytes, without writing anything back: R2 can only change an object's metadata by
- * writing the object again, and a file never changes under its id.
+ * that asked still works. Compute the digest only when a member requests an address, from
+ * the stored bytes, without changing the object or buffering uploads.
  */
 export async function downloadAddress(
 	origin: string,
@@ -437,17 +427,21 @@ export async function downloadAddress(
 	if (!head) return { refused: "not_found" };
 	if (head.size > MAX_FILE_BYTES) return { refused: "too_large" };
 	const type = head.httpMetadata?.contentType ?? "application/octet-stream";
-	const stored = head.customMetadata?.sha256;
-	const wantsPreview = request.preview && isImageType(type) && head.size <= PREVIEW_MAX_BYTES;
-	let sha256 = stored && SHA256.test(stored) ? stored : null;
+	// Pin the read to the described object. Only the bounded image preview needs a buffer.
+	const object = await bucket.get(key, { onlyIf: { etagMatches: head.etag } });
+	if (!object || !("body" in object)) return { refused: "not_found" };
+	let sha256: string;
 	let preview: string | undefined;
-	if (!sha256 || wantsPreview) {
-		// Read by etag, so the digest and the preview are of the object the token will name.
-		const object = await bucket.get(key, { onlyIf: { etagMatches: head.etag } });
-		if (!object || !("body" in object)) return { refused: "not_found" };
+	if (request.preview && isImageType(type) && head.size <= PREVIEW_MAX_BYTES) {
 		const bytes = await (object as R2ObjectBody).arrayBuffer();
-		sha256 ??= toHex(await crypto.subtle.digest("SHA-256", bytes));
-		if (wantsPreview) preview = toBase64(new Uint8Array(bytes));
+		sha256 = toHex(await crypto.subtle.digest("SHA-256", bytes));
+		preview = toBase64(new Uint8Array(bytes));
+	} else {
+		// The web app also loads DOM types, whose Crypto omits this Workers extension.
+		const workers = crypto as Crypto & { DigestStream: typeof DigestStream };
+		const digest = new workers.DigestStream("SHA-256");
+		await object.body.pipeTo(digest);
+		sha256 = toHex(await digest.digest);
 	}
 	const grant: DownloadGrant = {
 		issueId: request.issueId,
