@@ -82,7 +82,10 @@ export interface IssueDefaults {
 
 /** Workspace-wide actions, available to pages, the sidebar and keyboard shortcuts. */
 export interface WorkspaceActions {
+	/** Before the workspace has loaded, the dialog opens once it has. */
 	createIssue: (defaults?: IssueDefaults) => void;
+	/** Whether someone asked for a new issue and the workspace is still loading. */
+	issueWaiting: boolean;
 	createTeam: () => void;
 	createProject: () => void;
 	/**

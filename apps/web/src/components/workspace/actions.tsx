@@ -1,6 +1,6 @@
 import { useSyncStatus } from "@gateweave/track-sync-client/react";
 import { useParams } from "@tanstack/react-router";
-import { type ReactNode, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CreateIssueDialog } from "#/components/issues/create-issue-dialog";
 import { CreateProjectDialog } from "#/components/projects/create-project-dialog";
@@ -19,6 +19,8 @@ import {
 import { ShortcutsDialog } from "./shortcuts-dialog";
 
 type OpenDialog =
+	// Asked for a new issue before the workspace was there: what opens depends on its teams.
+	| { kind: "waiting"; defaults: IssueDefaults }
 	| { kind: "issue"; defaults: IssueDefaults }
 	| { kind: "team" }
 	| { kind: "project" }
@@ -29,6 +31,8 @@ type OpenDialog =
 /** Owns the workspace's dialogs and global shortcuts, and offers them to the rest of the UI. */
 export function WorkspaceActionsProvider({ children }: { children: ReactNode }) {
 	const [dialog, setDialog] = useState<OpenDialog>(null);
+	// Until this, the workspace looks empty, as if it had no teams.
+	const { loaded } = useSyncStatus();
 	const hasTeams = useTeams().length > 0;
 	const admin = isAdmin(useMyRole());
 	// New issues go to the team on screen, whether that is a team's list or one of its issues.
@@ -41,10 +45,12 @@ export function WorkspaceActionsProvider({ children }: { children: ReactNode }) 
 	// by, so they show up on it. A ref: a page changing its filters need not rebuild the actions.
 	const pageDefaults = useRef<IssueDefaults | null>(null);
 
-	const actions = useMemo<WorkspaceActions>(
+	const actions = useMemo<Omit<WorkspaceActions, "issueWaiting">>(
 		() => ({
 			createIssue: (defaults = {}) => {
-				if (hasTeams) {
+				if (!loaded) {
+					setDialog({ kind: "waiting", defaults });
+				} else if (hasTeams) {
 					const page = pageDefaults.current ?? {};
 					// `null` is a choice (no assignee, no project), so only `undefined` falls through.
 					const first = <T,>(...values: (T | undefined)[]) =>
@@ -68,6 +74,7 @@ export function WorkspaceActionsProvider({ children }: { children: ReactNode }) 
 					// Issues need a team, so the first one comes first.
 					setDialog({ kind: "team" });
 				} else {
+					setDialog(null);
 					toast.info("No teams yet", { description: "Ask a workspace admin to create one." });
 				}
 			},
@@ -81,26 +88,30 @@ export function WorkspaceActionsProvider({ children }: { children: ReactNode }) 
 			openCommandPalette: () => setDialog({ kind: "palette" }),
 			showShortcuts: () => setDialog({ kind: "shortcuts" }),
 		}),
-		[hasTeams, routeTeamId, routeProjectId, admin],
+		[loaded, hasTeams, routeTeamId, routeProjectId, admin],
 	);
 
-	const { loaded } = useSyncStatus();
-	useHotkeys(
-		{
-			// Toggles the palette, but never replaces another dialog and the work in it.
-			"mod+k": () =>
-				setDialog((open) =>
-					open === null ? { kind: "palette" } : open.kind === "palette" ? null : open,
-				),
-			c: () => actions.createIssue(),
-			"?": actions.showShortcuts,
-		},
-		loaded,
-	);
+	// The page has told its defaults by now: its effects run before this one.
+	useEffect(() => {
+		if (loaded && dialog?.kind === "waiting") actions.createIssue(dialog.defaults);
+	}, [loaded, dialog, actions]);
 
+	useHotkeys({
+		// Toggles the palette, but never replaces another dialog and the work in it.
+		"mod+k": () =>
+			setDialog((open) => {
+				if (open === null || open.kind === "waiting") return { kind: "palette" };
+				return open.kind === "palette" ? null : open;
+			}),
+		c: () => actions.createIssue(),
+		"?": actions.showShortcuts,
+	});
+
+	const issueWaiting = dialog?.kind === "waiting";
+	const value = useMemo(() => ({ ...actions, issueWaiting }), [actions, issueWaiting]);
 	const close = () => setDialog(null);
 	return (
-		<WorkspaceActionsContext value={actions}>
+		<WorkspaceActionsContext value={value}>
 			{children}
 			{dialog?.kind === "issue" && <CreateIssueDialog defaults={dialog.defaults} onClose={close} />}
 			{dialog?.kind === "team" && <CreateTeamDialog onClose={close} />}
