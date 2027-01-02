@@ -101,7 +101,7 @@ jobs:
     runs-on: windows-latest
     defaults:
       run:
-        # The password reset test starts Bash itself. Keep Git for Windows ahead of WSL on PATH.
+        # The reset guide shell test starts Bash itself. Keep Git for Windows ahead of WSL on PATH.
         shell: bash
     steps:
       - uses: actions/checkout@v7
@@ -112,7 +112,10 @@ jobs:
         with:
           bun-version: "1.5.0"
       - run: bun install --frozen-lockfile
-      - run: bun run verify
+      # Linux runs the whole suite in the check job. Windows repeats the build, types, process and
+      # package-manager scripts, the reset guide's shell test and one workerd smoke test: the
+      # parts that can differ there.
+      - run: bun run verify:windows
         env:
           # Deep temporary paths prevent workerd from opening its test databases on Windows.
           TEMP: ${{ runner.temp }}

@@ -63,7 +63,9 @@ test("the test scripts name every node:test file", () => {
 		["apps/web/package.json", "apps/web/"],
 	]) {
 		const { scripts } = JSON.parse(read(manifest));
-		for (const word of scripts.test.split(" "))
+		// The root names them in test:scripts so the Windows job can run them alone.
+		const command = scripts["test:scripts"] ?? scripts.test;
+		for (const word of command.split(" "))
 			if (word.startsWith("scripts/")) named.push(prefix + word);
 	}
 	assert.deepEqual(named.sort(), testsOf("node:test").sort());

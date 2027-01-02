@@ -38,7 +38,7 @@
 		"typecheck": "bun run --workspaces --if-present typecheck",
 		"repair:lock": "node scripts/repair-lock.mjs",
 		"audit:dependencies": "node scripts/check-dependency-audit.mjs",
-		"test": "bun run --parallel --no-exit-on-error --workspaces --if-present test && node --test scripts/update-copy.test.mjs scripts/check-production-turnstile.test.mjs scripts/claim.test.mjs scripts/smoke-signal.test.mjs scripts/doctor.test.mjs scripts/external-grant-cleanup.test.mjs scripts/check-dependency-audit.test.mjs scripts/dependabot-policy.test.mjs scripts/install-policy.test.mjs scripts/repair-lock.test.mjs scripts/test-files.test.mjs scripts/shared-parts.test.mjs scripts/protocol-shape.test.mjs scripts/every-test-runs.test.mjs",
+		"test": "bun run --parallel --no-exit-on-error --workspaces --if-present test && bun run test:scripts",
 		"docs:mcp": "bun run --cwd apps/web docs:mcp",
 		"test:bun": "node scripts/bun-test.mjs",
 		"test:e2e": "bun run --cwd apps/web test:e2e",
@@ -47,7 +47,10 @@
 		"check": "biome check && bun run lint && node scripts/check-migrations.mjs && node scripts/shared-parts.mjs && node scripts/check-kept-promises.mjs --root .",
 		"lint": "bun run --cwd apps/web wrangler types && oxlint --type-aware --deny-warnings",
 		"format": "biome check --write",
-		"verify": "bun run check && bun run typecheck && bun run test && bun run build"
+		"verify": "bun run check && bun run typecheck && bun run test && bun run build",
+		"test:scripts": "node --test scripts/update-copy.test.mjs scripts/check-production-turnstile.test.mjs scripts/claim.test.mjs scripts/smoke-signal.test.mjs scripts/doctor.test.mjs scripts/external-grant-cleanup.test.mjs scripts/check-dependency-audit.test.mjs scripts/dependabot-policy.test.mjs scripts/install-policy.test.mjs scripts/repair-lock.test.mjs scripts/test-files.test.mjs scripts/shared-parts.test.mjs scripts/protocol-shape.test.mjs scripts/every-test-runs.test.mjs",
+		"test:windows": "bun run test:scripts && bun run --cwd packages/sync-server test:windows && bun run --cwd apps/web test:windows",
+		"verify:windows": "bun run check && bun run typecheck && bun run test:windows && bun run build"
 	},
 	"trustedDependencies": [
 		"esbuild",

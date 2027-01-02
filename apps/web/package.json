@@ -15,7 +15,7 @@
 		"deploy:demo": "vite build --mode demo && wrangler deploy --cwd ../..",
 		"typegen": "wrangler types && tsr generate",
 		"typecheck": "wrangler types && tsr generate && tsc && tsc -p scripts && tsc -p test && tsc -p service-worker && tsc -p e2e && tsc -p perf && tsc -p smoke",
-		"test": "vitest run && node --test scripts/turnstile-test-keys.test.mjs scripts/deploy-config.test.mjs",
+		"test": "vitest run && node --test scripts/turnstile-test-keys.test.mjs scripts/deploy-config.test.mjs scripts/reset-guide-shell.test.mjs",
 		"docs:mcp": "tsx src/server/mcp/update-reference.ts",
 		"test:e2e": "node e2e/build.mjs && playwright test",
 		"test:perf": "node e2e/build.mjs && playwright test -c playwright.perf.config.ts",
@@ -25,7 +25,8 @@
 		"db:migrate:remote": "wrangler d1 migrations apply DB --remote",
 		"db:migrate:staging": "wrangler d1 migrations apply DB --remote --env staging",
 		"db:migrate:demo": "wrangler d1 migrations apply DB --remote --env demo",
-		"auth:schema": "bun x auth@1.7.16 generate --config src/server/auth/cli.ts --output src/server/db/auth-schema.ts --yes"
+		"auth:schema": "bun x auth@1.7.16 generate --config src/server/auth/cli.ts --output src/server/db/auth-schema.ts --yes",
+		"test:windows": "node --test scripts/reset-guide-shell.test.mjs"
 	},
 	"dependencies": {
 		"@atlaskit/pragmatic-drag-and-drop": "4.0.2",
