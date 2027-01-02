@@ -46,6 +46,22 @@ const DISCLOSURE = "\n\nDrafted by an AI agent (Triage) and approved by a team m
 const TEAM_ID = "team-1";
 const LINK: WorkspaceLink = { id: "ws-1", slug: "acme", origin: "https://track.example.com" };
 
+// A spy left behind by a failed test would wrap the next one's, and that one calls itself.
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+/** Which of these texts were hashed. The spy sees the whole isolate, other tests' workspaces too. */
+function digestedOf(
+	digest: { mock: { calls: Parameters<SubtleCrypto["digest"]>[] } },
+	texts: (string | null)[],
+): string[] {
+	const own = new Set<string | null>(texts);
+	return digest.mock.calls
+		.map(([, data]) => new TextDecoder().decode(data))
+		.filter((text) => own.has(text));
+}
+
 async function setup({ link = true } = {}) {
 	const workspace = freshWorkspace();
 	for (const member of [owner, alice]) await workspace.syncMember(member);
@@ -832,10 +848,11 @@ describe("sealing reply keys", () => {
 			// Envelope-shaped input never reaches the verification path at all: the format gate
 			// turns it away before a digest is even computed. Purely synthetic, never stored.
 			const digest = vi.spyOn(crypto.subtle, "digest");
-			for (const synthetic of ["v1.not-a-key.never-stored", "v1..", ".envelope-shaped."]) {
+			const synthetics = ["v1.not-a-key.never-stored", "v1..", ".envelope-shaped."];
+			for (const synthetic of synthetics) {
 				expect(await broken.replyTarget(synthetic)).toBeNull();
 			}
-			expect(digest).not.toHaveBeenCalled();
+			expect(digestedOf(digest, synthetics)).toEqual([]);
 			vi.restoreAllMocks();
 		}
 	});
@@ -1310,15 +1327,26 @@ it("does not restart the backfill chain on an ordinary alarm after a completed l
 				.filter((row) => row.replyKeyHash !== null).length,
 	);
 	expect(hashed).toBe(120);
-	// Control: without the completed-pass gate this alarm would re-scan and re-digest rows.
-	// The spy proves no crypto starts, and the alarm stays on the slow cadence.
+	// The spy proves no row of this workspace is hashed again, and the alarm stays on the slow
+	// cadence. Workspaces of earlier tests share this isolate and may hash their own rows now.
+	const keys = (
+		await runInDurableObject(restarted, (_, state) =>
+			drizzle(state.storage, { schema }).select().from(schema.requesters).all(),
+		)
+	).map((row) => row.replyKey);
 	const digest = vi.spyOn(crypto.subtle, "digest");
 	const before = Date.now();
 	await runAlarm(restarted);
 	const alarm = await runInDurableObject(restarted, (_, state) => state.storage.getAlarm());
 	expect((alarm as number) - before).toBeGreaterThan(60_000);
-	expect(digest).not.toHaveBeenCalled();
-	vi.restoreAllMocks();
+	expect(digestedOf(digest, keys)).toEqual([]);
+	// Control: with its rows and its marker back at the start, the same alarm does hash them.
+	await runInDurableObject(restarted, async (_, state) => {
+		drizzle(state.storage, { schema }).update(schema.requesters).set({ replyKeyHash: null }).run();
+		await state.storage.delete("replyKeyBackfill");
+	});
+	await runAlarm(restarted);
+	expect(digestedOf(digest, keys)).not.toEqual([]);
 });
 
 it("restarts a pass from zero when the seal context changes in flight", async () => {
