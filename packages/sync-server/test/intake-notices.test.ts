@@ -54,9 +54,9 @@ afterEach(() => {
 /** Which of these texts were hashed. The spy sees the whole isolate, other tests' workspaces too. */
 function digestedOf(
 	digest: { mock: { calls: Parameters<SubtleCrypto["digest"]>[] } },
-	texts: string[],
+	texts: (string | null)[],
 ): string[] {
-	const own = new Set(texts);
+	const own = new Set<string | null>(texts);
 	return digest.mock.calls
 		.map(([, data]) => new TextDecoder().decode(data))
 		.filter((text) => own.has(text));
